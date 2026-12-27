@@ -1,25 +1,31 @@
-"""Phase 0 evaluation harness scaffold (build-plan §15).
+"""Phase 0 evaluation harness (build-plan §15).
 
 Runs a JSONL evaluation set against the in-process PipelineEngine and reports:
-- fact exact-match rate (substring match on expected_answer)
-- abstain rate
+- retrieval hit@1
+- fact exact-match rate (case-insensitive substring on expected_answer)
+- abstain rate (overall) and abstain accuracy (on labeled rows)
+- route class accuracy
 - latency p50 and p95 (ms)
-- language / script / romanized / mixed accuracy
-- incorrect-English classification rate (romanized text misread as English)
-- retrieval hit@1 placeholder (populated when retrieval citations are wired)
+- language, script, romanized, and mixed-language accuracy
+- incorrect-English classification rate (romanized non-English misread as en)
+- per-category summary
 
-Usage:
-    python3 eval/run_eval.py --dataset eval/questions.jsonl
+Supports multi-turn `setup_turns`, baseline report saving (`--save-report`),
+regression comparison (`--compare`), and deterministic 30-answer human fluency
+rating export (`--fluency-md`).
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime as dt
 import json
 import math
+import random
 import sys
 import tempfile
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +37,24 @@ from assistant.config import Config
 from assistant.pipeline.engine import PipelineEngine
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest
+
+VALID_CATEGORIES = frozenset(
+    {
+        "factoid",
+        "definition",
+        "live_data",
+        "maths",
+        "place",
+        "comparison",
+        "pragmatic",
+        "memory",
+        "creative",
+        "procedural",
+        "social",
+        "abstain",
+        "language_id",
+    }
+)
 
 
 def percentile(values: list[float], pct: float) -> float:
@@ -54,7 +78,69 @@ def load_dataset(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
-async def evaluate(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def select_fluency_sample(
+    records: list[dict[str, Any]], *, sample_size: int = 30, seed: int = 42
+) -> list[dict[str, Any]]:
+    """Deterministically select a stratified sample across categories."""
+    if len(records) <= sample_size:
+        return list(records)
+    rng = random.Random(seed)
+    by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for rec in records:
+        by_cat[rec["category"]].append(rec)
+    for items in by_cat.values():
+        rng.shuffle(items)
+
+    chosen: list[dict[str, Any]] = []
+    cats = sorted(by_cat.keys())
+    round_idx = 0
+    while len(chosen) < sample_size:
+        added_any = False
+        for cat in cats:
+            bucket = by_cat[cat]
+            if round_idx < len(bucket) and len(chosen) < sample_size:
+                chosen.append(bucket[round_idx])
+                added_any = True
+        if not added_any:
+            break
+        round_idx += 1
+    return chosen
+
+
+def render_fluency_markdown(sample: list[dict[str, Any]], dataset_path: Path) -> str:
+    lines = [
+        "# Human Fluency Review Sheet (Phase 0)",
+        "",
+        f"- Dataset: `{dataset_path.name}`",
+        f"- Sample size: **{len(sample)}** answers (stratified, seed=42)",
+        "- Scale: **1** = broken/garbled · **2** = awkward/wrong shape · **3** = understandable · **4** = natural · **5** = crisp and natural",
+        "",
+        "| # | Category | Question | Answer (truncated) | Route | Conf | Fluency (1–5) | Notes |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for idx, rec in enumerate(sample, start=1):
+        q = rec["question"].replace("|", "\\|").replace("\n", " ")[:70]
+        a = rec["answer"].replace("|", "\\|").replace("\n", " ")[:120]
+        lines.append(
+            f"| {idx} | {rec['category']} | {q} | {a} | {rec['route_class']} | {rec['confidence']:.2f} | _pending_ |  |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Summary",
+            "",
+            "- Mean fluency: `_pending_`",
+            "- Count rated <= 2: `_pending_`",
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def _rate(num: int, den: int) -> float | None:
+    return round(num / den, 4) if den else None
+
+
+async def evaluate(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         cfg = Config(data_dir=tmp_path, web_dir=REPO_ROOT / "web")
@@ -63,38 +149,63 @@ async def evaluate(rows: list[dict[str, Any]]) -> dict[str, Any]:
         engine = PipelineEngine(cfg, sessions)
 
         latencies: list[float] = []
+        abstain_count = 0
         fact_total = fact_hit = 0
         retrieval_total = retrieval_hit = 0
         abstain_total = abstain_hit = 0
+        route_total = route_hit = 0
         lang_total = lang_hit = 0
         script_total = script_hit = 0
         roman_total = roman_hit = roman_misread_en = 0
         mixed_total = mixed_hit = 0
+        cat_stats: dict[str, dict[str, Any]] = defaultdict(
+            lambda: {"count": 0, "abstained": 0, "route_hit": 0, "route_total": 0, "fact_hit": 0, "fact_total": 0}
+        )
+        records: list[dict[str, Any]] = []
 
         try:
             for idx, row in enumerate(rows):
-                resp = await engine.run(
-                    AnswerRequest(session_id=f"eval-{idx}", text=row["question"])
-                )
+                sid = f"eval-{idx}"
+                for setup_text in row.get("setup_turns") or []:
+                    await engine.run(AnswerRequest(session_id=sid, text=str(setup_text)))
+
+                resp = await engine.run(AnswerRequest(session_id=sid, text=row["question"]))
+                cat = row.get("category", "uncategorized")
+                cs = cat_stats[cat]
+                cs["count"] += 1
                 latencies.append(resp.elapsed_ms)
+
+                abstained = resp.confidence < 0.4
+                if abstained:
+                    abstain_count += 1
+                    cs["abstained"] += 1
 
                 expected_ans = row.get("expected_answer")
                 if expected_ans:
                     fact_total += 1
-                    if expected_ans.casefold() in resp.answer.casefold():
+                    cs["fact_total"] += 1
+                    if str(expected_ans).casefold() in resp.answer.casefold():
                         fact_hit += 1
+                        cs["fact_hit"] += 1
 
                 expected_art = row.get("expected_article")
                 if expected_art:
                     retrieval_total += 1
-                    if resp.citations and resp.citations[0].title.casefold() == expected_art.casefold():
+                    if resp.citations and resp.citations[0].title.casefold() == str(expected_art).casefold():
                         retrieval_hit += 1
 
                 if "should_abstain" in row:
                     abstain_total += 1
-                    abstained = resp.confidence < 0.4
                     if abstained == bool(row["should_abstain"]):
                         abstain_hit += 1
+
+                expected_route = row.get("expected_route_class")
+                if expected_route:
+                    route_total += 1
+                    cs["route_total"] += 1
+                    if resp.route_class == expected_route:
+                        route_hit += 1
+                        cs["route_hit"] += 1
 
                 if row.get("expected_language"):
                     lang_total += 1
@@ -117,25 +228,75 @@ async def evaluate(rows: list[dict[str, Any]]) -> dict[str, Any]:
                     mixed_total += 1
                     if resp.language.mixed == bool(row["expected_mixed"]):
                         mixed_hit += 1
+
+                records.append(
+                    {
+                        "category": cat,
+                        "question": row["question"],
+                        "answer": resp.answer,
+                        "route_class": resp.route_class,
+                        "confidence": round(resp.confidence, 4),
+                        "elapsed_ms": round(resp.elapsed_ms, 3),
+                        "language": resp.language.language,
+                        "script": resp.language.script,
+                        "romanized": resp.language.romanized,
+                        "mixed": resp.language.mixed,
+                    }
+                )
         finally:
             sessions.close()
 
-    def rate(num: int, den: int) -> float | None:
-        return round(num / den, 4) if den else None
-
-    return {
-        "total": len(rows),
-        "retrieval_hit_at_1": rate(retrieval_hit, retrieval_total),
-        "fact_exact_match": rate(fact_hit, fact_total),
-        "abstain_accuracy": rate(abstain_hit, abstain_total),
-        "language_accuracy": rate(lang_hit, lang_total),
-        "script_accuracy": rate(script_hit, script_total),
-        "romanized_accuracy": rate(roman_hit, roman_total),
-        "mixed_accuracy": rate(mixed_hit, mixed_total),
-        "incorrect_english_rate": rate(roman_misread_en, roman_total),
-        "latency_p50_ms": round(percentile(latencies, 50), 3),
-        "latency_p95_ms": round(percentile(latencies, 95), 3),
+    by_category = {
+        cat: {
+            "count": st["count"],
+            "abstain_rate": _rate(st["abstained"], st["count"]),
+            "route_accuracy": _rate(st["route_hit"], st["route_total"]),
+            "fact_exact_match": _rate(st["fact_hit"], st["fact_total"]),
+        }
+        for cat, st in sorted(cat_stats.items())
     }
+
+    report = {
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "total": len(rows),
+        "metrics": {
+            "retrieval_hit_at_1": _rate(retrieval_hit, retrieval_total),
+            "fact_exact_match": _rate(fact_hit, fact_total),
+            "abstain_rate": _rate(abstain_count, len(rows)),
+            "abstain_accuracy": _rate(abstain_hit, abstain_total),
+            "route_accuracy": _rate(route_hit, route_total),
+            "language_accuracy": _rate(lang_hit, lang_total),
+            "script_accuracy": _rate(script_hit, script_total),
+            "romanized_accuracy": _rate(roman_hit, roman_total),
+            "mixed_accuracy": _rate(mixed_hit, mixed_total),
+            "incorrect_english_rate": _rate(roman_misread_en, roman_total),
+            "latency_p50_ms": round(percentile(latencies, 50), 3),
+            "latency_p95_ms": round(percentile(latencies, 95), 3),
+        },
+        "counts": {
+            "retrieval_labeled": retrieval_total,
+            "fact_labeled": fact_total,
+            "abstain_labeled": abstain_total,
+            "route_labeled": route_total,
+            "language_labeled": lang_total,
+            "script_labeled": script_total,
+            "romanized_labeled": roman_total,
+            "mixed_labeled": mixed_total,
+        },
+        "by_category": by_category,
+    }
+    return report, records
+
+
+def compare_reports(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, float]:
+    deltas: dict[str, float] = {}
+    cur_m = current.get("metrics", {})
+    base_m = baseline.get("metrics", {})
+    for key, cur_val in cur_m.items():
+        base_val = base_m.get(key)
+        if isinstance(cur_val, (int, float)) and isinstance(base_val, (int, float)):
+            deltas[key] = round(cur_val - base_val, 4)
+    return deltas
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -146,16 +307,37 @@ def main(argv: list[str] | None = None) -> None:
         default=REPO_ROOT / "eval" / "questions.jsonl",
         help="Path to JSONL evaluation dataset",
     )
+    parser.add_argument("--save-report", type=Path, default=None, help="Write JSON report to path")
+    parser.add_argument("--compare", type=Path, default=None, help="Compare metrics against baseline JSON")
+    parser.add_argument(
+        "--fluency-md",
+        type=Path,
+        default=None,
+        help="Write stratified 30-answer human fluency review sheet (Markdown)",
+    )
     args = parser.parse_args(argv)
     if not args.dataset.is_file():
-        print(
-            f"Dataset not found: {args.dataset}\n"
-            "See eval/schema.md to create the 150-300 question Phase 0 eval set.",
-            file=sys.stderr,
-        )
+        print(f"Dataset not found: {args.dataset}", file=sys.stderr)
         sys.exit(2)
+
     rows = load_dataset(args.dataset)
-    report = asyncio.run(evaluate(rows))
+    report, records = asyncio.run(evaluate(rows))
+
+    if args.compare:
+        baseline = json.loads(args.compare.read_text(encoding="utf-8"))
+        report["delta_vs_baseline"] = compare_reports(report, baseline)
+
+    if args.save_report:
+        args.save_report.parent.mkdir(parents=True, exist_ok=True)
+        args.save_report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+    if args.fluency_md:
+        sample = select_fluency_sample(records, sample_size=30, seed=42)
+        args.fluency_md.parent.mkdir(parents=True, exist_ok=True)
+        args.fluency_md.write_text(
+            render_fluency_markdown(sample, args.dataset), encoding="utf-8"
+        )
+
     print(json.dumps(report, indent=2))
 
 

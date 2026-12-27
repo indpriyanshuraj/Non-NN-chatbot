@@ -26,11 +26,11 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ## Phase 0 — Evaluation First
 
-- [ ] Build evaluation set of 150–300 questions (`eval/questions.jsonl`: `question`, `expected_article`, `expected_answer`, `category`) covering `factoid`, `live_data`, `maths`, `pragmatic`, `memory`, `creative`
-- [ ] Add language, script, romanized, and mixed-language evaluation subset (English, Devanagari Hindi, romanized Hindi, romanized Gujarati, code-switched)
-- [ ] Implement and compute metrics: retrieval hit@1, fact exact-match, abstain rate, latency p50/p95, language/script/romanized/mixed accuracy, incorrect-English classification rate
-- [ ] Generate 30-answer human fluency rating template (1–5 scale)
-- [ ] Record Phase 0 baseline scores (router + templates + API only)
+- [x] Build evaluation set of 150–300 questions (`eval/questions.jsonl`: `question`, `expected_article`, `expected_answer`, `category`) covering `factoid`, `live_data`, `maths`, `pragmatic`, `memory`, `creative` (240 questions across 13 categories)
+- [x] Add language, script, romanized, and mixed-language evaluation subset (English, Devanagari Hindi, romanized Hindi, Gujarati script, romanized Gujarati, code-switched)
+- [x] Implement and compute metrics: retrieval hit@1, fact exact-match, abstain rate, latency p50/p95, language/script/romanized/mixed accuracy, incorrect-English classification rate
+- [x] Generate 30-answer human fluency rating template (1–5 scale) (`eval/fluency_review.md`)
+- [x] Record Phase 0 baseline scores (router + templates + API only) (`eval/baseline_phase0.json`)
 
 ---
 
