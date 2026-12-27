@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import os
@@ -38,6 +39,7 @@ from assistant.sources.wikidata import WikidataClient
 from assistant.sources.wikipedia import WikipediaClient
 from assistant.sources.wiktionary import WiktionaryClient
 from assistant.storage.cache import CacheStore
+from assistant.storage.extractors import extract_upload_bytes, extractor_status
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, Attachment, TraceEvent
 
@@ -149,6 +151,9 @@ class AssistantApp:
         app.router.add_get("/events/{task_id}", self.handle_events)
         app.router.add_get("/api/session/{session_id}", self.handle_get_session)
         app.router.add_delete("/api/session/{session_id}", self.handle_delete_session)
+        app.router.add_get("/api/session/{session_id}/files", self.handle_list_session_files)
+        app.router.add_post("/api/session/{session_id}/files", self.handle_upload_session_files)
+        app.router.add_delete("/api/session/{session_id}/files/{filename}", self.handle_delete_session_file)
         app.router.add_get("/api/cache/stats", self.handle_cache_stats)
 
         if self.config.web_dir.is_dir():
@@ -280,6 +285,20 @@ class AssistantApp:
                 text_val = item.get("text", "")
                 if not isinstance(text_val, str):
                     text_val = ""
+                b64_val = item.get("content_b64")
+                if not text_val and isinstance(b64_val, str) and b64_val:
+                    try:
+                        raw_bytes = base64.b64decode(b64_val, validate=True)
+                    except Exception:
+                        raw_bytes = b""
+                    if raw_bytes:
+                        ext = extract_upload_bytes(clean_name, raw_bytes, str(item.get("mime") or ""))
+                        if not ext.ok:
+                            raise web.HTTPBadRequest(
+                                text=json.dumps({"error": f"{clean_name}: {ext.error}"}),
+                                content_type="application/json",
+                            )
+                        text_val = ext.text
                 total_att_chars += len(text_val)
                 if total_att_chars > 120_000:
                     raise web.HTTPRequestEntityTooLarge(
@@ -352,6 +371,7 @@ class AssistantApp:
                 "word_vectors": False,
             },
             "adapters": self.sources.status(),
+            "extractors": extractor_status(),
             "cache": cache_stats,
             "streaming": {
                 "fetch_post_stream": "/stream",
@@ -482,6 +502,105 @@ class AssistantApp:
             )
         self.sessions.clear(session_id)
         return web.json_response({"cleared": True, "session_id": session_id})
+
+    async def handle_list_session_files(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        files = self.sessions.list_files(session_id, include_text=False)
+        return web.json_response({"session_id": session_id, "files": files, "extractors": extractor_status()})
+
+    async def handle_upload_session_files(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        try:
+            body = await request.json()
+        except json.JSONDecodeError as exc:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": f"Invalid JSON: {exc}"}),
+                content_type="application/json",
+            ) from exc
+        raw_files = body.get("files") if isinstance(body, dict) else None
+        if not isinstance(raw_files, list) or not raw_files:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Field 'files' must be a non-empty list"}),
+                content_type="application/json",
+            )
+        saved: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for item in raw_files[:10]:
+            if not isinstance(item, dict):
+                continue
+            clean_name = Path(str(item.get("name") or "").replace("\\", "/")).name[:120].strip()
+            if not clean_name:
+                continue
+            mime = str(item.get("mime") or "text/plain")[:80]
+            extractor_used = "utf8_stdlib"
+            text_val = item.get("text")
+            b64_val = item.get("content_b64")
+            if isinstance(b64_val, str) and b64_val:
+                if len(b64_val) > 400_000:
+                    errors.append(f"{clean_name}: encoded upload exceeds size limit.")
+                    continue
+                try:
+                    raw_bytes = base64.b64decode(b64_val, validate=True)
+                except Exception:
+                    errors.append(f"{clean_name}: invalid base64 payload.")
+                    continue
+                ext = extract_upload_bytes(clean_name, raw_bytes, mime)
+                if not ext.ok:
+                    errors.append(f"{clean_name}: {ext.error}")
+                    continue
+                text_val = ext.text
+                extractor_used = ext.extractor
+            elif not isinstance(text_val, str):
+                errors.append(f"{clean_name}: missing text or content_b64.")
+                continue
+            try:
+                meta = self.sessions.upsert_file(
+                    session_id,
+                    clean_name,
+                    text_val,
+                    mime=mime,
+                    size=int(item.get("size") or len(text_val.encode("utf-8"))),
+                    extractor=extractor_used,
+                )
+                saved.append(meta)
+            except ValueError as exc:
+                errors.append(str(exc))
+        status = 201 if saved else 400
+        return web.json_response(
+            {
+                "session_id": session_id,
+                "saved": saved,
+                "errors": errors,
+                "files": self.sessions.list_files(session_id, include_text=False),
+            },
+            status=status,
+        )
+
+    async def handle_delete_session_file(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        filename = Path(request.match_info["filename"].replace("\\", "/")).name
+        if not _SESSION_ID_RE.match(session_id) or not filename:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id or filename"}),
+                content_type="application/json",
+            )
+        deleted = self.sessions.delete_file(session_id, filename)
+        if not deleted:
+            raise web.HTTPNotFound(
+                text=json.dumps({"error": f"File '{filename}' not found in session"}),
+                content_type="application/json",
+            )
+        return web.json_response({"deleted": True, "name": filename, "session_id": session_id})
 
     async def handle_cache_stats(self, _request: web.Request) -> web.Response:
         return web.json_response(self.cache.stats())

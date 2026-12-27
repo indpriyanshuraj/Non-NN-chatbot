@@ -313,6 +313,63 @@ def realise(
         )
         inj = "\n\n*(Instruction-like text inside an attached file was neutralized.)*" if data.get("injection_flagged") else ""
         return "\n\n".join(blocks) + cap_note + inj
+    if kind == "file_list":
+        files = data.get("files") or []
+        if not files:
+            return "No files are saved in this session yet. Upload text/code or `.docx` files and reference them with `@filename`."
+        lines = [
+            f"- **`@{f['name']}`** ({f.get('clean_words', 0)} words, {f.get('chunk_count', 0)} chunks, `{f.get('extractor', 'utf8_stdlib')}`)"
+            for f in files
+        ]
+        return "Saved files in this session:\n" + "\n".join(lines)
+    if kind == "file_qa":
+        matches = data.get("matches") or []
+        blocks = [
+            f"- **`{m['file_name']}`** *(lines {m['start_line']}–{m['end_line']}, chunk {m['chunk_index']})*: {m['excerpt']}"
+            for m in matches
+        ]
+        ls = data.get("length_spec") or {}
+        cap_note = (
+            f"\n\n*(file FTS5 Q&A · {ls.get('mode', 'auto')} cap ≤{ls.get('whole_max_words', '?')}w)*"
+            if ls
+            else ""
+        )
+        inj = "\n\n*(Instruction-like text inside retrieved file chunks was neutralized.)*" if data.get("injection_flagged") else ""
+        return "Matches from your session files:\n" + "\n".join(blocks) + cap_note + inj
+    if kind == "file_diff":
+        if data.get("identical"):
+            return f"**`@{data['left']}`** and **`@{data['right']}`** are identical (0 added, 0 removed lines)."
+        diff_body = "\n".join(data.get("diff_lines") or [])
+        trunc = "\n… *(diff truncated to length cap)*" if data.get("truncated") else ""
+        inj = "\n\n*(Instruction-like text inside compared files was neutralized.)*" if data.get("injection_flagged") else ""
+        return (
+            f"Diff between **`@{data['left']}`** and **`@{data['right']}`** "
+            f"(+{data.get('added', 0)} / -{data.get('removed', 0)} lines):\n"
+            f"```diff\n{diff_body}\n```{trunc}{inj}"
+        )
+    if kind == "file_compare":
+        shared = data.get("shared_terms") or []
+        shared_line = ", ".join(f"`{t}`" for t in shared) if shared else "none"
+        sections = []
+        for f in data.get("files") or []:
+            uniq = ", ".join(f"`{t}`" for t in (f.get("unique_terms") or [])) or "none"
+            sections.append(
+                f"### `@{f['name']}` ({f.get('lines', 0)} lines, {f.get('clean_words', 0)} readable words)\n"
+                f"{f.get('highlight', '')}\nUnique terms: {uniq}"
+            )
+        ls = data.get("length_spec") or {}
+        cap_note = (
+            f"\n\n*(limit: {ls.get('mode', 'auto')} · whole ≤{ls.get('whole_max_words', '?')}w, per-section ≤{ls.get('section_max_words', '?')}w)*"
+            if ls
+            else ""
+        )
+        inj = "\n\n*(Instruction-like text inside compared files was neutralized.)*" if data.get("injection_flagged") else ""
+        return (
+            f"Multi-document comparison (vocabulary overlap Jaccard `{data.get('jaccard', 0.0)}`, shared: {shared_line}):\n\n"
+            + "\n\n".join(sections)
+            + cap_note
+            + inj
+        )
     if kind == "not_found":
         tmpl = _NOT_FOUND[idx % len(_NOT_FOUND)]
         return tmpl.format(query=data.get("query", "that query"))

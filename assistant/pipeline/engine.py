@@ -231,6 +231,7 @@ class PipelineEngine:
         if (
             self.cache is not None
             and not request.attachments
+            and "@" not in request.text
             and ls_req.mode == "auto"
             and not ls_req.detail_requested
             and routing.question_class in {"factoid", "definition"}
@@ -352,7 +353,14 @@ class PipelineEngine:
         )
         if reused_case is not None:
             final_answer = str(reused_case["answer"])
-        elif primary_kind in {"inline_summary", "attachment_summary"}:
+        elif primary_kind in {
+            "inline_summary",
+            "attachment_summary",
+            "file_qa",
+            "file_diff",
+            "file_compare",
+            "file_list",
+        }:
             final_answer = draft.strip()
         else:
             final_answer = format_reply(
@@ -385,6 +393,8 @@ class PipelineEngine:
                 reused_case is None
                 and verification.passed
                 and not request.attachments
+                and "@" not in request.text
+                and not primary_kind.startswith(("file_", "attachment_"))
                 and ls_req.mode == "auto"
                 and not ls_req.detail_requested
             ):

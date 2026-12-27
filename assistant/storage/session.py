@@ -2,12 +2,38 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
+from typing import Any
 
 from assistant.types import SessionState, TurnRecord
+
+MAX_SESSION_FILES = 10
+MAX_FILE_BYTES = 200 * 1024
+MAX_SESSION_FILES_TOTAL_BYTES = 500 * 1024
+
+
+def chunk_document(text: str, *, chunk_lines: int = 12, overlap: int = 2) -> list[tuple[int, int, str]]:
+    """Split text into overlapping line-numbered chunks for FTS5 BM25 provenance."""
+    lines = text.splitlines()
+    if not lines:
+        return []
+    chunks: list[tuple[int, int, str]] = []
+    step = max(1, chunk_lines - overlap)
+    idx = 0
+    while idx < len(lines):
+        end = min(len(lines), idx + chunk_lines)
+        body = "\n".join(lines[idx:end]).strip()
+        if body:
+            chunks.append((idx + 1, end, body))
+        if end >= len(lines):
+            break
+        idx += step
+    return chunks
 
 
 class SessionStore:
@@ -17,6 +43,7 @@ class SessionStore:
         self.db_path = Path(db_path)
         self.max_turns = max_turns
         self._conn: sqlite3.Connection | None = None
+        self._file_fts_initialized = False
 
     def open(self) -> None:
         if self._conn is not None:
@@ -57,6 +84,39 @@ class SessionStore:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, id)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS session_files (
+              id          INTEGER PRIMARY KEY AUTOINCREMENT,
+              session_id  TEXT NOT NULL,
+              name        TEXT NOT NULL,
+              mime        TEXT NOT NULL DEFAULT 'text/plain',
+              size        INTEGER NOT NULL DEFAULT 0,
+              sha256      TEXT NOT NULL,
+              text        TEXT NOT NULL,
+              clean_words INTEGER NOT NULL DEFAULT 0,
+              extractor   TEXT NOT NULL DEFAULT 'utf8_stdlib',
+              created_at  INTEGER NOT NULL,
+              UNIQUE(session_id, name)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS session_chunks (
+              id          INTEGER PRIMARY KEY AUTOINCREMENT,
+              session_id  TEXT NOT NULL,
+              file_name   TEXT NOT NULL,
+              chunk_index INTEGER NOT NULL,
+              start_line  INTEGER NOT NULL,
+              end_line    INTEGER NOT NULL,
+              body        TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_session_chunks_owner ON session_chunks(session_id, file_name)"
+        )
         conn.commit()
         self._conn = conn
 
@@ -64,6 +124,232 @@ class SessionStore:
         if self._conn is not None:
             self._conn.close()
             self._conn = None
+            self._file_fts_initialized = False
+
+    def ensure_file_fts(self) -> None:
+        """Lazily initialize per-session chunked FTS5 index on first file upload/query."""
+        if self._file_fts_initialized:
+            return
+        conn = self._require_conn()
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS session_chunks_fts USING fts5(
+              session_id UNINDEXED,
+              file_name UNINDEXED,
+              chunk_index UNINDEXED,
+              start_line UNINDEXED,
+              end_line UNINDEXED,
+              body,
+              tokenize = 'porter unicode61'
+            )
+            """
+        )
+        conn.commit()
+        self._file_fts_initialized = True
+
+    def upsert_file(
+        self,
+        session_id: str,
+        name: str,
+        text: str,
+        *,
+        mime: str = "text/plain",
+        size: int | None = None,
+        extractor: str = "utf8_stdlib",
+    ) -> dict[str, Any]:
+        """Persist an uploaded file for a session and index overlapping line-numbered chunks in FTS5."""
+        clean_name = Path(str(name).replace("\\", "/")).name[:120].strip()
+        if not clean_name:
+            raise ValueError("Invalid filename.")
+        byte_len = int(size) if size is not None else len(text.encode("utf-8"))
+        if len(text.encode("utf-8")) > MAX_FILE_BYTES:
+            raise ValueError(f"{clean_name} exceeds {MAX_FILE_BYTES // 1024} KB per-file limit.")
+
+        conn = self._require_conn()
+        existing_rows = conn.execute(
+            "SELECT name, LENGTH(CAST(text AS BLOB)) AS bsz FROM session_files WHERE session_id = ?",
+            (session_id,),
+        ).fetchall()
+        other_count = sum(1 for r in existing_rows if r["name"] != clean_name)
+        other_bytes = sum(int(r["bsz"] or 0) for r in existing_rows if r["name"] != clean_name)
+        if other_count >= MAX_SESSION_FILES:
+            raise ValueError(f"Maximum {MAX_SESSION_FILES} persisted files per session.")
+        if other_bytes + len(text.encode("utf-8")) > MAX_SESSION_FILES_TOTAL_BYTES:
+            raise ValueError(f"Total persisted session files exceed {MAX_SESSION_FILES_TOTAL_BYTES // 1024} KB limit.")
+
+        now = int(time.time())
+        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        words = len(text.split())
+        conn.execute(
+            """
+            INSERT INTO session_files (session_id, name, mime, size, sha256, text, clean_words, extractor, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(session_id, name) DO UPDATE SET
+              mime = excluded.mime,
+              size = excluded.size,
+              sha256 = excluded.sha256,
+              text = excluded.text,
+              clean_words = excluded.clean_words,
+              extractor = excluded.extractor,
+              created_at = excluded.created_at
+            """,
+            (session_id, clean_name, mime[:80], byte_len, sha, text, words, extractor[:40], now),
+        )
+        # Re-index chunks + FTS5 rows cleanly for this (session_id, file_name).
+        self.ensure_file_fts()
+        conn.execute(
+            "DELETE FROM session_chunks WHERE session_id = ? AND file_name = ?",
+            (session_id, clean_name),
+        )
+        conn.execute(
+            "DELETE FROM session_chunks_fts WHERE session_id = ? AND file_name = ?",
+            (session_id, clean_name),
+        )
+        chunks = chunk_document(text)
+        for ci, (s_line, e_line, body) in enumerate(chunks, start=1):
+            conn.execute(
+                """
+                INSERT INTO session_chunks (session_id, file_name, chunk_index, start_line, end_line, body)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (session_id, clean_name, ci, s_line, e_line, body),
+            )
+            conn.execute(
+                """
+                INSERT INTO session_chunks_fts (session_id, file_name, chunk_index, start_line, end_line, body)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (session_id, clean_name, ci, s_line, e_line, body),
+            )
+        conn.commit()
+        return {
+            "name": clean_name,
+            "mime": mime[:80],
+            "size": byte_len,
+            "sha256": sha,
+            "clean_words": words,
+            "chunk_count": len(chunks),
+            "extractor": extractor[:40],
+            "created_at": now,
+        }
+
+    def list_files(self, session_id: str, *, include_text: bool = False) -> list[dict[str, Any]]:
+        conn = self._require_conn()
+        cols = (
+            "f.name, f.mime, f.size, f.sha256, f.clean_words, f.extractor, f.created_at, f.text"
+            if include_text
+            else "f.name, f.mime, f.size, f.sha256, f.clean_words, f.extractor, f.created_at"
+        )
+        rows = conn.execute(
+            f"""
+            SELECT {cols},
+                   (SELECT COUNT(*) FROM session_chunks c
+                    WHERE c.session_id = f.session_id AND c.file_name = f.name) AS chunk_count
+            FROM session_files f
+            WHERE f.session_id = ?
+            ORDER BY f.created_at ASC, f.name ASC
+            """,
+            (session_id,),
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item: dict[str, Any] = {
+                "name": r["name"],
+                "mime": r["mime"],
+                "size": int(r["size"]),
+                "sha256": r["sha256"],
+                "clean_words": int(r["clean_words"]),
+                "chunk_count": int(r["chunk_count"]),
+                "extractor": r["extractor"],
+                "created_at": int(r["created_at"]),
+            }
+            if include_text:
+                item["text"] = r["text"]
+            out.append(item)
+        return out
+
+    def get_file(self, session_id: str, name: str) -> dict[str, Any] | None:
+        conn = self._require_conn()
+        row = conn.execute(
+            "SELECT name, mime, size, sha256, text, clean_words, extractor, created_at FROM session_files WHERE session_id = ? AND name = ?",
+            (session_id, name),
+        ).fetchone()
+        if row is None:
+            return None
+        return dict(row)
+
+    def delete_file(self, session_id: str, name: str) -> bool:
+        conn = self._require_conn()
+        cur = conn.execute(
+            "DELETE FROM session_files WHERE session_id = ? AND name = ?",
+            (session_id, name),
+        )
+        conn.execute(
+            "DELETE FROM session_chunks WHERE session_id = ? AND file_name = ?",
+            (session_id, name),
+        )
+        if self._file_fts_initialized:
+            conn.execute(
+                "DELETE FROM session_chunks_fts WHERE session_id = ? AND file_name = ?",
+                (session_id, name),
+            )
+        else:
+            has_fts = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_chunks_fts'"
+            ).fetchone()
+            if has_fts is not None:
+                conn.execute(
+                    "DELETE FROM session_chunks_fts WHERE session_id = ? AND file_name = ?",
+                    (session_id, name),
+                )
+        conn.commit()
+        return cur.rowcount > 0
+
+    def search_file_chunks(
+        self,
+        session_id: str,
+        query: str,
+        *,
+        file_names: list[str] | None = None,
+        limit: int = 6,
+    ) -> list[dict[str, Any]]:
+        """BM25 search over persisted chunked files scoped strictly to session_id."""
+        tokens = [t for t in re.findall(r"[^\W_]+", query, re.UNICODE) if len(t) >= 2]
+        if not tokens:
+            return []
+        self.ensure_file_fts()
+        conn = self._require_conn()
+        fts_query = " OR ".join(f'"{t}"' for t in tokens[:16])
+        params: list[Any] = [fts_query, session_id]
+        name_clause = ""
+        if file_names:
+            placeholders = ", ".join("?" for _ in file_names)
+            name_clause = f"AND file_name IN ({placeholders})"
+            params.extend(file_names)
+        params.append(max(1, min(20, limit)))
+        rows = conn.execute(
+            f"""
+            SELECT file_name, chunk_index, start_line, end_line, body, bm25(session_chunks_fts) AS rank
+            FROM session_chunks_fts
+            WHERE session_chunks_fts MATCH ?
+              AND session_id = ?
+              {name_clause}
+            ORDER BY rank ASC
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+        return [
+            {
+                "file_name": r["file_name"],
+                "chunk_index": int(r["chunk_index"]),
+                "start_line": int(r["start_line"]),
+                "end_line": int(r["end_line"]),
+                "body": r["body"],
+                "bm25": float(r["rank"]),
+            }
+            for r in rows
+        ]
 
     def _require_conn(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -186,5 +472,12 @@ class SessionStore:
     def clear(self, session_id: str) -> None:
         conn = self._require_conn()
         conn.execute("DELETE FROM turns WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM session_files WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM session_chunks WHERE session_id = ?", (session_id,))
+        has_fts = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_chunks_fts'"
+        ).fetchone()
+        if has_fts is not None:
+            conn.execute("DELETE FROM session_chunks_fts WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         conn.commit()

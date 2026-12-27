@@ -14,8 +14,8 @@ const TRANSPORT_LABELS = {
   json: "POST /answer (JSON)",
 };
 
-const MAX_ATTACHMENTS = 5;
-const MAX_ATTACHMENT_BYTES = 100 * 1024; // 100 KB total client text limit (matches server guard)
+const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENT_BYTES = 200 * 1024; // 200 KB per-file cap (matches persistent session store)
 
 // Elements
 const appShell = document.getElementById("app-shell");
@@ -385,12 +385,22 @@ function renderAttachments() {
     removeBtn.textContent = "×";
     removeBtn.setAttribute("aria-label", `Remove ${att.name}`);
     removeBtn.addEventListener("click", () => {
+      const target = state.attachments[idx];
       state.attachments.splice(idx, 1);
+      if (target && target.persisted) {
+        void fetch(
+          apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}/files/${encodeURIComponent(target.name)}`),
+          { method: "DELETE" },
+        ).catch(() => {});
+      }
       showAttachmentError("");
       renderAttachments();
       hideMentionMenu();
     });
 
+    if (att.persisted) {
+      chip.title = `Saved in session (${att.chunk_count ?? 0} FTS5 chunks · ${att.extractor || "utf8"})`;
+    }
     chip.append(insertBtn, sizeSpan, removeBtn);
     frag.appendChild(chip);
   });
@@ -418,35 +428,80 @@ function sanitizeFileName(rawName) {
     .slice(0, 120) || "file.txt";
 }
 
+async function loadPersistedFiles() {
+  try {
+    const resp = await fetch(apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}/files`), {
+      cache: "no-store",
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const saved = Array.isArray(data.files) ? data.files : [];
+    const unsaved = state.attachments.filter((a) => !a.persisted);
+    state.attachments = [
+      ...saved.map((f) => ({
+        name: f.name,
+        mime: f.mime || "text/plain",
+        size: f.size || 0,
+        chunk_count: f.chunk_count || 0,
+        extractor: f.extractor || "utf8_stdlib",
+        persisted: true,
+      })),
+      ...unsaved.filter((u) => !saved.some((s) => s.name === u.name)),
+    ];
+    renderAttachments();
+  } catch {
+    // Offline: keep current local tray
+  }
+}
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
 async function addFiles(fileList) {
   showAttachmentError("");
   const incoming = Array.from(fileList || []);
   if (!incoming.length) return;
 
-  let totalBytes = state.attachments.reduce((acc, a) => acc + a.size, 0);
+  const uploadBatch = [];
+  const localFallback = [];
   const errors = [];
 
   for (const file of incoming) {
-    if (state.attachments.length >= MAX_ATTACHMENTS) {
-      errors.push(`Maximum ${MAX_ATTACHMENTS} files attached.`);
+    if (state.attachments.length + uploadBatch.length >= MAX_ATTACHMENTS) {
+      errors.push(`Maximum ${MAX_ATTACHMENTS} files per session.`);
       break;
     }
     const cleanName = sanitizeFileName(file.name);
     if (file.size > MAX_ATTACHMENT_BYTES) {
-      errors.push(`${cleanName} exceeds 100 KB text limit.`);
+      errors.push(`${cleanName} exceeds 200 KB per-file limit.`);
       continue;
     }
-    if (totalBytes + file.size > MAX_ATTACHMENT_BYTES) {
-      errors.push(`Total attachments exceed 100 KB limit.`);
-      break;
-    }
-    // Text-only safety check in the current classical pipeline (PDF/OCR tracked as future plan).
+    const isDocx = /\.docx$/i.test(cleanName);
+    const isPdf = /\.pdf$/i.test(cleanName);
     const looksText =
       !file.type ||
       file.type.startsWith("text/") ||
       /\.(txt|md|markdown|csv|json|log|py|js|ts|html|css|xml|yaml|yml|toml|ini|cfg)$/i.test(cleanName);
+
+    if (isDocx || isPdf) {
+      const b64 = arrayBufferToBase64(await file.arrayBuffer());
+      uploadBatch.push({
+        name: cleanName,
+        mime: file.type || (isDocx ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf"),
+        size: file.size,
+        content_b64: b64,
+      });
+      continue;
+    }
     if (!looksText) {
-      errors.push(`${cleanName}: binary format not supported yet (text/code files only).`);
+      errors.push(`${cleanName}: unsupported binary format (text/code and .docx supported).`);
       continue;
     }
     const text = await file.text();
@@ -454,13 +509,48 @@ async function addFiles(fileList) {
       errors.push(`${cleanName}: appears to be binary.`);
       continue;
     }
-    state.attachments.push({
+    const entry = {
       name: cleanName,
       mime: file.type || "text/plain",
       size: file.size,
       text,
-    });
-    totalBytes += file.size;
+      persisted: false,
+    };
+    uploadBatch.push({ name: entry.name, mime: entry.mime, size: entry.size, text });
+    localFallback.push(entry);
+  }
+
+  if (uploadBatch.length) {
+    try {
+      const resp = await fetch(
+        apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}/files`),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ files: uploadBatch }),
+        },
+      );
+      const data = await resp.json();
+      if (Array.isArray(data.errors) && data.errors.length) errors.push(...data.errors);
+      if (Array.isArray(data.files)) {
+        state.attachments = data.files.map((f) => ({
+          name: f.name,
+          mime: f.mime || "text/plain",
+          size: f.size || 0,
+          chunk_count: f.chunk_count || 0,
+          extractor: f.extractor || "utf8_stdlib",
+          persisted: true,
+        }));
+      }
+    } catch {
+      // Offline fallback: keep text attachments client-side until next send
+      for (const entry of localFallback) {
+        if (!state.attachments.some((a) => a.name === entry.name)) {
+          state.attachments.push(entry);
+        }
+      }
+      errors.push("Offline — text files kept in browser memory for this turn.");
+    }
   }
 
   renderAttachments();
@@ -833,9 +923,9 @@ function parseSseBuffer(buffer, onEvent) {
   return remaining;
 }
 
-async function sendMessage(rawText, sentAttachments) {
+async function sendMessage(rawText, sentAttachments, badgeRefs) {
   stopActiveRequest();
-  appendUserMessage(rawText, sentAttachments);
+  appendUserMessage(rawText, (badgeRefs && badgeRefs.length) ? badgeRefs : sentAttachments);
 
   const traceId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const liveRecord = {
@@ -1031,12 +1121,16 @@ chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
   hideMentionMenu();
   const text = chatInput.value;
-  const sentAttachments = state.attachments.slice();
+  // Send only unsaved inline attachments; persisted session files stay in the tray across turns!
+  const unsavedAttachments = state.attachments.filter((a) => !a.persisted && typeof a.text === "string");
+  const mentionedNames = state.attachments
+    .filter((a) => text.toLowerCase().includes(`@${a.name.toLowerCase()}`))
+    .map((a) => ({ name: a.name }));
   chatInput.value = "";
-  state.attachments = [];
+  state.attachments = state.attachments.filter((a) => a.persisted);
   renderAttachments();
   showAttachmentError("");
-  void sendMessage(text, sentAttachments);
+  void sendMessage(text, unsavedAttachments, mentionedNames);
   chatInput.focus();
 });
 
@@ -1134,6 +1228,7 @@ saveSettingsBtn.addEventListener("click", () => {
   syncMetaBadges();
   settingsDialog.close("save");
   void checkHealth();
+  void loadPersistedFiles();
 });
 
 /* ---------- Boot ---------- */
@@ -1146,6 +1241,7 @@ backendUrlInput.value = state.backendUrl;
 syncMetaBadges();
 syncTraceMode();
 void checkHealth();
+void loadPersistedFiles();
 setInterval(() => {
   if (!document.hidden) void checkHealth();
 }, 30_000);

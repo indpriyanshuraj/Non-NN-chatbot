@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import html as html_lib
 import re
 import time
 from typing import Any
@@ -16,6 +15,8 @@ from assistant.nlp.wordnet_lite import lesk_disambiguate, lookup_senses
 from assistant.nonfact.creative import generate_haiku, generate_poem, generate_story
 from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.claims import detect_source_conflicts, sanitize_external_text
+from assistant.pipeline.files import clean_text_for_summary as _clean_text_for_summary
+from assistant.pipeline.files import try_execute_file_task
 from assistant.pipeline.ranker import rank_candidates, rank_multi_sentences
 from assistant.sources.base import SourceError
 from assistant.sources.registry import SourceRegistry
@@ -34,33 +35,6 @@ from assistant.types import (
 
 _PENDING_ADAPTER_MILESTONE: dict[str, str] = {}
 _SYMBOLIC_ENGINE = SymbolicEngine(max_depth=4)
-_MENTION_RE = re.compile(r"@([A-Za-z0-9._\-]+)")
-_STYLE_SCRIPT_RE = re.compile(r"<(?:script|style|noscript|svg)[^>]*>.*?</(?:script|style|noscript|svg)>", re.IGNORECASE | re.DOTALL)
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-_HTML_TAG_RE = re.compile(r"<[^>]+>")
-_SEPARATOR_LINE_RE = re.compile(r"^[\s\-_=*~#./\\|]{3,}$")
-_CSS_NOISE_RE = re.compile(r"^\s*(?:--[\w-]+\s*:|[a-z-]+\s*:\s*[^;]+;\s*$|\}\s*$|\{\s*$|@media\b|@supports\b)")
-
-
-def _clean_text_for_summary(text: str, filename: str = "") -> str:
-    """Strip HTML/CSS/script noise and separator lines before TextRank summarization."""
-    cleaned = text
-    is_html = filename.casefold().endswith((".html", ".htm")) or "<html" in text.casefold() or "<style" in text.casefold()
-    if is_html:
-        cleaned = _STYLE_SCRIPT_RE.sub("\n", cleaned)
-        cleaned = _HTML_COMMENT_RE.sub(" ", cleaned)
-        cleaned = re.sub(r"</?(?:p|div|li|h[1-6]|br|tr|section|article|header|footer|title|label)[^>]*>", "\n", cleaned, flags=re.IGNORECASE)
-        cleaned = _HTML_TAG_RE.sub(" ", cleaned)
-        cleaned = html_lib.unescape(cleaned)
-    kept_lines: list[str] = []
-    for raw in cleaned.splitlines():
-        line = re.sub(r"\s+", " ", raw).strip()
-        if not line or len(line) < 4:
-            continue
-        if _SEPARATOR_LINE_RE.match(line) or _CSS_NOISE_RE.match(line):
-            continue
-        kept_lines.append(line)
-    return "\n".join(kept_lines)
 
 _STOPWORDS = frozenset(
     {
@@ -130,11 +104,28 @@ async def execute_plan(
     on_task_done: Any = None,
 ) -> list[TaskResult]:
     """Execute independent tasks concurrently within the plan budget."""
+    started_all = time.perf_counter()
+
+    # Check persistent session files / inline attachments once before launching parallel DAG tasks
+    # (prevents redundant sibling Wikipedia calls on queries like `@a.md vs @b.md`).
+    file_res = try_execute_file_task(
+        "t1",
+        frame.target,
+        session.session_id,
+        session_store,
+        attachments or [],
+        started_all,
+        options=options,
+    )
+    if file_res is not None:
+        if on_task_done is not None:
+            await on_task_done(file_res)
+        return [file_res]
+
     results: dict[str, TaskResult] = {}
     pending = {t.id: t for t in task_plan.tasks if t.type != "realise"}
 
     deadline_s = max(0.2, task_plan.deadline_ms / 1000.0)
-    started_all = time.perf_counter()
 
     while pending:
         ready = [
@@ -841,12 +832,6 @@ async def _run_single_task(
 ) -> TaskResult:
     started = time.perf_counter()
     intent = frame.intent
-
-    # Handle attached text files referenced via @filename or summary prompt.
-    if attachments:
-        att_res = await _execute_attachments(task_id, frame.target, attachments, started, options=options)
-        if att_res is not None:
-            return att_res
 
     if intent == "empty":
         value: dict[str, Any] = {"kind": "empty"}

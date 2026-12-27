@@ -157,6 +157,21 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
         reasons.append("attachment_textrank_verified")
         if primary.value.get("injection_flagged"):
             reasons.append("prompt_injection_neutralized")
+    elif kind == "file_list":
+        reasons.append("session_files_verified")
+    elif kind in {"file_qa", "file_diff", "file_compare"}:
+        if not primary.citations:
+            reasons.append("missing_citation_provenance")
+            return VerificationResult(
+                passed=False,
+                confidence=0.0,
+                reasons=reasons,
+                primary=primary,
+                all_results=tuple(results),
+            )
+        reasons.append(f"grounded_in:{primary.source}")
+        if primary.value.get("injection_flagged"):
+            reasons.append("prompt_injection_neutralized")
     else:
         reasons.append("local_handler_verified")
 

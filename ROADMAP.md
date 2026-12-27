@@ -94,10 +94,10 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 - [x] Web multiline composer: `field-sizing` up to `12lh`, preserved newlines in user bubbles, inline newline button (`↵`), and configurable Enter-key behavior (`send` vs `newline`) in Settings
 - [x] Client-side multi-file text attachment UI (up to 5 files, 100 KB total): button + drag-and-drop, removable `@filename` chips, keyboard/click `@` mention autocomplete listbox
 - [x] Baseline `@filename` summarization handler using TextRank + prompt-injection sanitization (treats uploaded file text strictly as data)
-- [ ] Persistent server-side upload store across multiple turns in a session (currently sent per turn)
-- [ ] Chunked SQLite FTS5 BM25 indexing over attached files with line/chunk provenance citations
-- [ ] Cross-file Q&A, diffing, and multi-document comparison (`@a.md vs @b.md`)
-- [ ] Optional local extractors for PDF / DOCX / OCR (evaluated against RAM and disk budgets)
+- [x] Persistent server-side upload store across multiple turns in a session (`session_files` in `sessions.sqlite3`, up to 10 files / 200 KB each / 500 KB total, `GET/POST/DELETE /api/session/{id}/files`, synced with web UI tray)
+- [x] Chunked SQLite FTS5 BM25 indexing over attached files with line/chunk provenance citations (lazy `session_chunks_fts`, overlapping 12-line chunks, `lines X–Y, chunk N` citations)
+- [x] Cross-file Q&A, diffing, and multi-document comparison (`@a.md vs @b.md`, unified `diff @a @b`, `list files`, prompt-injection sanitization, zero spurious Wikipedia calls)
+- [x] Optional local extractors for PDF / DOCX / OCR evaluated against RAM/disk budgets (`assistant/storage/extractors.py`: built-in stdlib `zipfile`+`xml.etree` `.docx` extractor with 2 MB zip-bomb guard; optional `pdftotext`/`pypdf` and `tesseract` probed dynamically and skipped honestly when absent to stay within ~105 MB RSS / 0 B extra deps)
 
 ---
 
