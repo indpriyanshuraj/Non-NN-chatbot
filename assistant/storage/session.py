@@ -64,10 +64,14 @@ class SessionStore:
               topic         TEXT NOT NULL DEFAULT '[]',
               profile       TEXT NOT NULL DEFAULT '{}',
               turn_count    INTEGER NOT NULL DEFAULT 0,
-              updated_at    INTEGER NOT NULL
+              updated_at    INTEGER NOT NULL,
+              title         TEXT NOT NULL DEFAULT ''
             )
             """
         )
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)")}
+        if "title" not in columns:
+            conn.execute("ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS turns (
@@ -424,6 +428,49 @@ class SessionStore:
         )
         conn.commit()
 
+    def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+        """Most recently updated sessions, newest first, with a short preview."""
+        conn = self._require_conn()
+        rows = conn.execute(
+            """
+            SELECT s.session_id, s.title, s.turn_count, s.updated_at,
+                   (SELECT text FROM turns t WHERE t.session_id = s.session_id
+                     ORDER BY t.id DESC LIMIT 1) AS preview
+            FROM sessions s
+            ORDER BY s.updated_at DESC
+            LIMIT ?
+            """,
+            (max(1, min(200, limit)),),
+        ).fetchall()
+        return [
+            {
+                "session_id": row["session_id"],
+                "title": row["title"] or "",
+                "turn_count": row["turn_count"] or 0,
+                "updated_at": row["updated_at"] or 0,
+                "preview": (row["preview"] or "")[:120],
+            }
+            for row in rows
+        ]
+
+    def set_title(self, session_id: str, title: str) -> str:
+        """Rename a session (used by the sidebar and the auto-title rule)."""
+        conn = self._require_conn()
+        clean = " ".join(str(title).split())[:80]
+        conn.execute(
+            "UPDATE sessions SET title = ?, updated_at = ? WHERE session_id = ?",
+            (clean, int(time.time()), session_id),
+        )
+        conn.commit()
+        return clean
+
+    def get_title(self, session_id: str) -> str:
+        conn = self._require_conn()
+        row = conn.execute(
+            "SELECT title FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        return (row["title"] or "") if row else ""
+
     def append_turn(
         self,
         state: SessionState,
@@ -434,6 +481,7 @@ class SessionStore:
     ) -> None:
         conn = self._require_conn()
         now = int(time.time())
+
         conn.execute(
             """
             INSERT INTO turns (session_id, role, text, intent, language, timestamp)
@@ -461,6 +509,8 @@ class SessionStore:
         )
         conn.commit()
         self.save_state(state)
+        if role == "user" and not self.get_title(state.session_id).strip():
+            self.set_title(state.session_id, " ".join(str(text).split())[:60])
 
     def set_profile_fact(self, session_id: str, key: str, value: str) -> SessionState:
         """Record an explicitly stated user profile fact (never inferred)."""

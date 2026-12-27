@@ -157,6 +157,8 @@ class AssistantApp:
         app.router.add_delete("/api/session/{session_id}/files/{filename}", self.handle_delete_session_file)
         app.router.add_get("/api/cache/stats", self.handle_cache_stats)
         app.router.add_get("/api/skills", self.handle_skills)
+        app.router.add_get("/api/sessions", self.handle_list_sessions)
+        app.router.add_patch("/api/sessions/{session_id}", self.handle_rename_session)
         app.router.add_get("/api/session/{session_id}/memory", self.handle_get_memory)
         app.router.add_post("/api/session/{session_id}/memory", self.handle_set_memory)
         app.router.add_delete("/api/session/{session_id}/memory/{key}", self.handle_delete_memory)
@@ -496,7 +498,9 @@ class AssistantApp:
                 content_type="application/json",
             )
         state = self.sessions.load(session_id)
-        return web.json_response(state.to_dict())
+        payload = state.to_dict()
+        payload["title"] = self.sessions.get_title(session_id)
+        return web.json_response(payload)
 
     async def handle_delete_session(self, request: web.Request) -> web.Response:
         session_id = request.match_info["session_id"]
@@ -606,6 +610,36 @@ class AssistantApp:
                 content_type="application/json",
             )
         return web.json_response({"deleted": True, "name": filename, "session_id": session_id})
+
+    async def handle_list_sessions(self, request: web.Request) -> web.Response:
+        limit = request.query.get("limit", "50")
+        try:
+            limit_int = int(limit)
+        except ValueError:
+            limit_int = 50
+        return web.json_response({"sessions": self.sessions.list_sessions(limit_int)})
+
+    async def handle_rename_session(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid JSON body"}), content_type="application/json"
+            )
+        title = str(body.get("title") or "").strip()
+        if not title:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "A non-empty title is required"}),
+                content_type="application/json",
+            )
+        saved = self.sessions.set_title(session_id, title)
+        return web.json_response({"session_id": session_id, "title": saved})
 
     async def handle_skills(self, _request: web.Request) -> web.Response:
         return web.json_response({"skills": SKILLS})

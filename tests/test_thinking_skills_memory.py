@@ -109,3 +109,47 @@ class TestSkillsAndMemoryEndpoints(AioHTTPTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSessionsListAndRename(AioHTTPTestCase):
+    async def get_application(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        cfg = Config(
+            host="127.0.0.1",
+            port=8080,
+            data_dir=Path(self._tmp.name),
+            web_dir=REPO_ROOT / "web",
+        )
+        self._assistant_app = AssistantApp(cfg)
+        return self._assistant_app.web_app
+
+    async def tearDownAsync(self) -> None:
+        await super().tearDownAsync()
+        self._tmp.cleanup()
+
+    async def test_sessions_list_title_and_rename(self) -> None:
+        sid = "chattest1"
+        resp = await self.client.post(
+            "/answer", json={"session_id": sid, "text": "What time is it?"}
+        )
+        self.assertEqual(resp.status, 200)
+
+        listing = await self.client.get("/api/sessions")
+        self.assertEqual(listing.status, 200)
+        sessions = (await listing.json())["sessions"]
+        found = next((s for s in sessions if s["session_id"] == sid), None)
+        self.assertIsNotNone(found)
+        self.assertEqual(found["title"], "What time is it?")
+
+        rename = await self.client.patch(
+            f"/api/sessions/{sid}", json={"title": "Clock questions"}
+        )
+        self.assertEqual(rename.status, 200)
+        self.assertEqual((await rename.json())["title"], "Clock questions")
+
+        state = await self.client.get(f"/api/session/{sid}")
+        self.assertEqual((await state.json())["title"], "Clock questions")
+
+    async def test_rename_rejects_empty_title(self) -> None:
+        resp = await self.client.patch("/api/sessions/abc", json={"title": "  "})
+        self.assertEqual(resp.status, 400)

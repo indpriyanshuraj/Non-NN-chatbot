@@ -1006,6 +1006,7 @@ async function sendMessage(rawText, sentAttachments, badgeRefs) {
     announce("Assistant reply complete.");
     scrollToBottom();
     void checkHealth();
+    void loadSessionList();
   };
 
   const bodyJson = JSON.stringify({
@@ -1335,6 +1336,274 @@ saveSettingsBtn.addEventListener("click", () => {
   void loadPersistedFiles();
 });
 
+/* ---------- Chats sidebar, transcript restore, command palette ---------- */
+const sessionListEl = document.getElementById("session-list");
+const sidebarNewChatBtn = document.getElementById("sidebar-new-chat");
+const paletteDialog = document.getElementById("palette-dialog");
+const paletteInput = document.getElementById("palette-input");
+const paletteResults = document.getElementById("palette-results");
+let skillsCache = [];
+
+async function fetchSkills() {
+  if (skillsCache.length) return skillsCache;
+  try {
+    const resp = await fetch(apiUrl("/api/skills"), { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    skillsCache = data.skills || [];
+  } catch {
+    skillsCache = [];
+  }
+  return skillsCache;
+}
+
+async function loadSessionList() {
+  if (!sessionListEl) return;
+  try {
+    const resp = await fetch(apiUrl("/api/sessions?limit=50"), { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const sessions = data.sessions || [];
+    if (sessions.length === 0) {
+      const li = document.createElement("li");
+      li.className = "session-empty";
+      li.textContent = "No chats yet.";
+      sessionListEl.replaceChildren(li);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const s of sessions) {
+      const li = document.createElement("li");
+      li.className = "session-item" + (s.session_id === state.sessionId ? " active" : "");
+
+      const main = document.createElement("button");
+      main.type = "button";
+      main.className = "session-main";
+      main.title = s.preview || s.title || s.session_id;
+      const title = document.createElement("span");
+      title.className = "session-title";
+      title.textContent = s.title || s.session_id;
+      const meta = document.createElement("span");
+      meta.className = "session-meta";
+      const turns = Number(s.turn_count) || 0;
+      meta.textContent = `${turns} turn${turns === 1 ? "" : "s"}`;
+      main.append(title, meta);
+      main.addEventListener("click", () => void switchSession(s.session_id));
+
+      const actions = document.createElement("div");
+      actions.className = "session-actions";
+      const renameBtn = document.createElement("button");
+      renameBtn.type = "button";
+      renameBtn.className = "btn btn-subtle";
+      renameBtn.textContent = "Rename";
+      renameBtn.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        const next = window.prompt("Chat title", s.title || "");
+        if (!next || !next.trim()) return;
+        try {
+          await fetch(apiUrl(`/api/sessions/${encodeURIComponent(s.session_id)}`), {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ title: next.trim() }),
+          });
+          void loadSessionList();
+        } catch {
+          /* ignore */
+        }
+      });
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-subtle";
+      delBtn.textContent = "Delete";
+      delBtn.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        if (!window.confirm("Delete this chat and its stored turns?")) return;
+        try {
+          await fetch(apiUrl(`/api/session/${encodeURIComponent(s.session_id)}`), { method: "DELETE" });
+          if (s.session_id === state.sessionId) startNewSession();
+          void loadSessionList();
+        } catch {
+          /* ignore */
+        }
+      });
+      actions.append(renameBtn, delBtn);
+
+      li.append(main, actions);
+      frag.appendChild(li);
+    }
+    sessionListEl.replaceChildren(frag);
+  } catch {
+    const li = document.createElement("li");
+    li.className = "session-empty";
+    li.textContent = "Chats unavailable.";
+    sessionListEl.replaceChildren(li);
+  }
+}
+
+function buildRestoredTurn(turn) {
+  const article = document.createElement("article");
+  article.className = "msg " + (turn.role === "user" ? "msg-user" : "msg-assistant");
+  const bubble = document.createElement("div");
+  bubble.className = "msg-bubble";
+  if (turn.role === "user") {
+    bubble.textContent = turn.text;
+  } else {
+    const body = document.createElement("div");
+    body.className = "msg-body";
+    renderMarkdown(body, turn.text);
+    bubble.appendChild(body);
+  }
+  article.appendChild(bubble);
+  return article;
+}
+
+async function restoreTranscript(sessionId) {
+  try {
+    const resp = await fetch(apiUrl(`/api/session/${encodeURIComponent(sessionId)}`), {
+      cache: "no-store",
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const turns = Array.isArray(data.turns) ? data.turns : [];
+    if (turns.length === 0) {
+      messagesEl.replaceChildren(emptyState);
+      emptyState.hidden = false;
+      return;
+    }
+    emptyState.hidden = true;
+    const frag = document.createDocumentFragment();
+    for (const turn of turns) frag.appendChild(buildRestoredTurn(turn));
+    messagesEl.replaceChildren(frag);
+    scrollToBottom();
+  } catch {
+    /* offline or no backend — keep the empty state */
+  }
+}
+
+async function switchSession(sessionId) {
+  if (!sessionId || sessionId === state.sessionId) return;
+  stopActiveRequest();
+  state.sessionId = sessionId;
+  writeStorage(STORAGE_KEYS.sessionId, sessionId);
+  state.turnsByTrace.clear();
+  state.latestTraceId = null;
+  state.attachments = [];
+  renderAttachments();
+  hideMentionMenu();
+  renderTrace(null);
+  syncMetaBadges();
+  await restoreTranscript(sessionId);
+  void loadSessionList();
+  void refreshSessionInfo();
+  announce("Switched chat.");
+}
+
+/* ---------- Command palette (Ctrl/⌘ + K) ---------- */
+let paletteItems = [];
+let paletteIndex = 0;
+
+function renderPaletteResults(query) {
+  const q = query.trim().toLowerCase();
+  const rows = paletteItems.filter((item) => {
+    if (!q) return true;
+    return item.label.toLowerCase().includes(q) || item.hint.toLowerCase().includes(q);
+  });
+  paletteIndex = 0;
+  const frag = document.createDocumentFragment();
+  rows.forEach((item, i) => {
+    const li = document.createElement("li");
+    li.className = "palette-row" + (i === 0 ? " active" : "");
+    const label = document.createElement("span");
+    label.textContent = item.label;
+    const hint = document.createElement("span");
+    hint.className = "palette-hint";
+    hint.textContent = item.hint;
+    li.append(label, hint);
+    li.addEventListener("click", () => item.run());
+    frag.appendChild(li);
+  });
+  if (rows.length === 0) {
+    const li = document.createElement("li");
+    li.className = "palette-row";
+    li.textContent = "Nothing matches.";
+    frag.appendChild(li);
+  }
+  paletteResults.replaceChildren(frag);
+  paletteResults.dataset.count = String(rows.length);
+  paletteResults._rows = rows;
+}
+
+async function openPalette() {
+  if (!paletteDialog) return;
+  const [skills] = await Promise.all([fetchSkills(), loadSessionList()]);
+  let sessions = [];
+  try {
+    const resp = await fetch(apiUrl("/api/sessions?limit=50"), { cache: "no-store" });
+    if (resp.ok) sessions = (await resp.json()).sessions || [];
+  } catch {
+    /* ignore */
+  }
+  paletteItems = [];
+  paletteItems.push({
+    label: "New chat",
+    hint: "action",
+    run: () => {
+      paletteDialog.close();
+      startNewSession();
+    },
+  });
+  for (const s of sessions) {
+    paletteItems.push({
+      label: s.title || s.session_id,
+      hint: "chat",
+      run: () => {
+        paletteDialog.close();
+        void switchSession(s.session_id);
+      },
+    });
+  }
+  for (const skill of skills) {
+    paletteItems.push({
+      label: skill.title || skill.name,
+      hint: `skill · ${skill.example || ""}`,
+      run: () => {
+        paletteDialog.close();
+        chatInput.value = String(skill.example || "");
+        chatInput.focus();
+      },
+    });
+  }
+  paletteInput.value = "";
+  renderPaletteResults("");
+  paletteDialog.showModal();
+  paletteInput.focus();
+}
+
+paletteInput?.addEventListener("input", () => renderPaletteResults(paletteInput.value));
+paletteInput?.addEventListener("keydown", (event) => {
+  const rows = paletteResults._rows || [];
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (!rows.length) return;
+    paletteIndex = (paletteIndex + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
+    [...paletteResults.children].forEach((el, i) => el.classList.toggle("active", i === paletteIndex));
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    const pick = rows[paletteIndex];
+    if (pick) pick.run();
+  }
+});
+document.addEventListener("keydown", (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    void openPalette();
+  }
+});
+sidebarNewChatBtn?.addEventListener("click", () => {
+  startNewSession();
+  void loadSessionList();
+});
+
 /* ---------- Boot ---------- */
 const initialTheme = readStorage(STORAGE_KEYS.colorScheme);
 updateSystemThemeLabel();
@@ -1346,6 +1615,8 @@ syncMetaBadges();
 syncTraceMode();
 void checkHealth();
 void loadPersistedFiles();
+void loadSessionList();
+void restoreTranscript(state.sessionId);
 setInterval(() => {
   if (!document.hidden) void checkHealth();
 }, 30_000);

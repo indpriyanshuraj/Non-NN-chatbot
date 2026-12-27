@@ -11,6 +11,15 @@
 </head>
 <body>
   <div class="app-shell" id="app-shell">
+    <nav class="chat-sidebar" id="chat-sidebar" aria-label="Chats">
+      <div class="sidebar-head">
+        <h2>Chats</h2>
+        <button type="button" class="btn btn-subtle" id="sidebar-new-chat" title="Start a new chat">New</button>
+      </div>
+      <ul class="session-list" id="session-list">
+        <li class="session-empty">No chats yet.</li>
+      </ul>
+    </nav>
     <div class="main-column">
       <header class="top-bar">
         <div class="brand">
@@ -247,6 +256,11 @@
     <div class="dialog-footer">
       <button type="button" class="btn btn-accent" id="save-settings-btn">Save</button>
     </div>
+  </dialog>
+
+  <dialog id="palette-dialog" class="palette-dialog" aria-label="Command palette">
+    <input id="palette-input" type="search" placeholder="Jump to a chat, run a skill… (Ctrl+K)" autocomplete="off">
+    <ul id="palette-results" class="palette-results"></ul>
   </dialog>
 </body>
 </html>
