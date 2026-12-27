@@ -79,8 +79,34 @@ _DATE_RE = re.compile(
     r"\b(?:what is today'?s? date|today'?s? date|what date is it|what day is it|current date|today date)\b",
     re.IGNORECASE,
 )
+_EXPLAIN_GREETING_RE = re.compile(
+    r"^\s*what\s+(?:do\s+)?you\s+mean\s+by\s+(?:hi|hello|hey|namaste|namaskar|kem cho)\s*[?.!]*$",
+    re.IGNORECASE,
+)
+_HOW_ARE_YOU_RE = re.compile(
+    r"^\s*(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do)(?:\s+today)?\s*[?.!]*$",
+    re.IGNORECASE,
+)
+_SMALLTALK_ACK_RE = re.compile(
+    r"^\s*(?:you(?:'re|\s+are)\s+not\s+wrong|fair\s+point|makes\s+sense|good\s+point|good\s+job|well\s+said|"
+    r"nice|cool|awesome|great|got\s+it|okay|alright|sure|understood|interesting|true|exactly|right|hmm+)\s*[.!]*$",
+    re.IGNORECASE,
+)
+_FOLLOWUP_MORE_RE = re.compile(
+    r"^\s*(?:tell\s+me\s+more|more\s+details?|explain\s+more|go\s+on|continue|elaborate|expand(?:\s+on\s+(?:that|it|this))?|say\s+more|what\s+else)\s*[?.!]*$",
+    re.IGNORECASE,
+)
+_SINGLE_TOPIC_STOP = frozenset(
+    {
+        "hi", "hey", "hello", "ok", "okay", "yes", "no", "yeah", "nope", "nah",
+        "bye", "exit", "quit", "stop", "help", "test", "ping", "thanks", "thx",
+        "what", "who", "when", "where", "why", "how", "this", "that", "here",
+        "there", "both", "none", "more", "some", "same", "next", "back", "undo",
+        "cool", "nice", "good", "fine", "sure", "true", "wait", "hmm", "summarize",
+    }
+)
 _SUMMARIZE_LAST_RE = re.compile(
-    r"^\s*(?:summarize|summarise|tldr)\s+(?:what you summarized|your (?:last|previous) (?:reply|answer|response|summary)|that|it|this)"
+    r"^\s*(?:summarize|summarise|tldr)\s+(?:what you summarized|your (?:last|previous) (?:reply|answer|response|summary)|both|all|them|that|it|this)"
     r"(?:\s+(?:(?:in|to|under|within|about|around|near|compulsory|cunolosry|strictly|exactly|max(?:imum)?|at most)\s+)?(?:~\s*)?\d+\s+(?:words?|sentences?)|\s+(?:briefly|short|concisely))?\s*[?.!]*$",
     re.IGNORECASE,
 )
@@ -106,7 +132,7 @@ _COMPUTE_RE = re.compile(
 _DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+)\b", re.IGNORECASE)
 _WEATHER_RE = re.compile(r"\b(?:weather|forecast|temperature|rain|umbrella)\b", re.IGNORECASE)
 _PLACE_RE = re.compile(r"\b(?:how far|distance|directions|route to|near me)\b", re.IGNORECASE)
-_COMPARE_RE = re.compile(r"\b(?:vs\.?|versus|compare)\b", re.IGNORECASE)
+_COMPARE_RE = re.compile(r"\b(?:vs\.?|versus|compare|difference(?:s)?)\b", re.IGNORECASE)
 _NEWS_RE = re.compile(
     r"\b(?:latest |top )?(?:news|headlines|top stories)\b|\bwhat(?:\'?s| is) happening in the world\b",
     re.IGNORECASE,
@@ -284,6 +310,22 @@ def understand(
     # High-precision deterministic guards first (match repair on raw before spell correction).
     if _REPAIR_RE.search(working_raw.casefold()):
         return SemanticFrame(intent="repair", target=working_raw, constraint=base_constraint, confidence=0.92)
+    if _EXPLAIN_GREETING_RE.match(working_raw):
+        return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "explain_greeting"}, confidence=0.95)
+    if _HOW_ARE_YOU_RE.match(working_raw):
+        return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "how_are_you"}, confidence=0.95)
+    if _SMALLTALK_ACK_RE.match(working_raw):
+        return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "ack"}, confidence=0.92)
+    if _FOLLOWUP_MORE_RE.match(working_raw) and session.last_entities:
+        last_name = str(session.last_entities[0].get("name") or "").strip()
+        if last_name:
+            return SemanticFrame(
+                intent="factoid",
+                target=f"Tell me more about {last_name} in detail",
+                constraint={**base_constraint, "subject": last_name, "detail_followup": True},
+                entities=[last_name],
+                confidence=0.88,
+            )
     if _GREETING_RE.match(text_for_match):
         return SemanticFrame(intent="greeting", constraint=base_constraint, confidence=0.95)
     if _WHO_ARE_YOU_RE.search(text_for_match):
@@ -349,13 +391,14 @@ def understand(
     if _DATE_RE.search(text_for_match):
         return SemanticFrame(intent="local_date", constraint=base_constraint, confidence=0.96)
 
-    # Summarize previous assistant reply / summary (fixes "Summarize what you summarized"!).
+    # Summarize previous assistant reply / summary / "both" (fixes "Summarize both in 1000 words"!).
     if _SUMMARIZE_LAST_RE.match(working_raw):
         ls = compute_length_spec(working_raw, source_words=0)
+        mode = "both" if re.search(r"\b(?:both|all|them)\b", working_raw, re.IGNORECASE) else "last"
         return SemanticFrame(
             intent="summarize_last",
             target=working_raw,
-            constraint={**base_constraint, "length_spec": ls.to_dict()},
+            constraint={**base_constraint, "length_spec": ls.to_dict(), "summary_scope": mode},
             confidence=0.92,
         )
 
@@ -460,17 +503,18 @@ def understand(
             if term:
                 dslots["term"] = term.strip(" ?!.,")
         return SemanticFrame(intent="definition", target=target_text, constraint=dslots, confidence=0.84)
-    if _COMPARE_RE.search(text_for_match):
+    if _COMPARE_RE.search(working_raw):
         pair = extract_comparison_pair(target_text)
-        if pair:
-            base_constraint["comparison_pair"] = list(pair)
-        return SemanticFrame(
-            intent="comparison",
-            target=target_text,
-            constraint=base_constraint,
-            entities=list(pair) if pair else [],
-            confidence=0.82,
-        )
+        if pair or re.search(r"\b(?:vs\.?|versus|compare)\b", working_raw, re.IGNORECASE):
+            if pair:
+                base_constraint["comparison_pair"] = list(pair)
+            return SemanticFrame(
+                intent="comparison",
+                target=target_text,
+                constraint=base_constraint,
+                entities=list(pair) if pair else [],
+                confidence=0.82,
+            )
     if _NEWS_RE.search(text_for_match):
         topic = "top"
         for key, mapped in (
@@ -507,6 +551,24 @@ def understand(
             constraint={**base_constraint, **fslots},
             entities=[fslots["subject"]] if fslots.get("subject") else [],
             confidence=0.74,
+        )
+
+    # Bare single-word topic lookup (e.g. "History", "Java", "Junagadh") -> Wikipedia summary/extract.
+    stripped_topic = working_raw.strip(" ?!.")
+    if (
+        re.fullmatch(r"[A-Za-z][A-Za-z\-]{3,32}", stripped_topic)
+        and stripped_topic.casefold() not in _SINGLE_TOPIC_STOP
+        and not lang.mixed
+        and (stripped_topic[0].isupper() or lang.language == "en")
+        and any(ch in "aeiouyAEIOUY" for ch in stripped_topic)
+        and not _AMBIGUOUS_IT_RE.match(text_for_match)
+    ):
+        return SemanticFrame(
+            intent="factoid",
+            target=f"What is {stripped_topic}?",
+            constraint={**base_constraint, "subject": stripped_topic, "bare_topic": True},
+            entities=[stripped_topic],
+            confidence=0.72,
         )
 
     # MaxEnt classifier fallback over TF-IDF + hand features for implicit intents

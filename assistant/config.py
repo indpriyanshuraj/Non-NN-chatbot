@@ -203,7 +203,7 @@ class Config:
     request_deadline_ms: int = 10000
     max_tasks_per_plan: int = 5
     max_retries_per_task: int = 2
-    max_reply_words: int = 500
+    max_reply_words: int = 520
     max_sse_tasks: int = 64
     sse_task_ttl_seconds: int = 300
     source_policies: dict[str, SourcePolicy] = field(

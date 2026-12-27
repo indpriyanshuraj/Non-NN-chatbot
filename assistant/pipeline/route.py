@@ -21,6 +21,7 @@ _ROUTE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "who_are_you": ("social", ("persona",)),
     "thanks": ("social", ("template",)),
     "goodbye": ("social", ("template",)),
+    "smalltalk": ("social", ("template",)),
     "repair": ("social", ("dialogue_state",)),
     "how_are_you": ("social", ("template",)),
     "identity": ("social", ("template",)),

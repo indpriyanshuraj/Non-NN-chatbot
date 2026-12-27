@@ -14,6 +14,14 @@ _QUANTITY_UNIT_RE = re.compile(
 _COMPARE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"^\s*(.+?)\s+(?:vs\.?|versus)\s+(.+?)[?.!]*$", re.IGNORECASE),
     re.compile(r"^\s*compare\s+(?:the\s+)?(.+?)\s+(?:and|with|to)\s+(.+?)[?.!]*$", re.IGNORECASE),
+    re.compile(
+        r"^\s*(?:what\s+(?:is|are)\s+(?:the\s+)?difference\s+between|difference\s+between|tell\s+(?:me\s+)?(?:the\s+)?difference\s+between)\s+(.+?)\s+and\s+(.+?)[?.!]*$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*(?:what(?:'s|\s+is|\s+are)\s+(?:a\s+|an\s+|the\s+)?)(.+?)\s*[,;]\s*(?:and\s+)?(?:what(?:'s|\s+is|\s+are)\s+(?:a\s+|an\s+|the\s+)?)(.+?)(?:\s*[,;]\s*(?:tell|explain|show|give|what\s+is)?\s*(?:me\s+)?(?:the\s+)?difference.*)?[?.!]*$",
+        re.IGNORECASE,
+    ),
 )
 
 _DATE_WORD_RE = re.compile(
@@ -140,10 +148,20 @@ def split_multi_questions(raw_text: str, *, max_parts: int = 5) -> list[str]:
         if len(enumerated) == len(lines) and len(enumerated) >= 2:
             return [p for p in enumerated if p][:max_parts]
         return [clean]
-
     if len(clean.split()) > 32:
         return [clean]
-
+    # Keep comparison/difference prompts intact so understand() extracts both sides as one comparison.
+    low_clean = clean.casefold()
+    if any(k in low_clean for k in ("difference", "compare", " vs ", " vs.", " versus ")):
+        return [clean]
+    # Split comma-chained WH questions like "What is Java, what is Python" (never split "Namaste, how are you?").
+    comma_wh = [p.strip() for p in re.split(r",\s+(?=(?:what|who|when|where|which|how)\b)", clean, flags=re.IGNORECASE) if p.strip()]
+    if (
+        len(comma_wh) > 1
+        and all(len(p.split()) <= 16 for p in comma_wh)
+        and all(re.match(r"^(?:what|who|when|where|which|how)\b", p, re.IGNORECASE) for p in comma_wh)
+    ):
+        return comma_wh[:max_parts]
     parts = [p.strip() for p in re.split(r"(?<=\?)\s+|;\s*", clean) if p.strip()]
 
     # "what is X and also who made Y" — only when both halves look like questions.

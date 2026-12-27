@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import html as html_lib
+import json
 import re
 import time
 from typing import Any
@@ -24,6 +25,10 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _SEPARATOR_LINE_RE = re.compile(r"^[\s\-_=*~#./\\|]{3,}$")
 _CSS_NOISE_RE = re.compile(
     r"^\s*(?:--[\w-]+\s*:|[a-z-]+\s*:\s*[^;]+;\s*$|\}\s*$|\{\s*$|@media\b|@supports\b)"
+)
+_JS_CODE_NOISE_RE = re.compile(
+    r"^\s*(?://|/\*|\*|\*/|(?:const|let|var|function|return|import|export|class|async|await)\b|"
+    r"(?:document|window|console)\.|[A-Za-z_][\w]*\s*:\s*['\"`{[])"
 )
 
 _LIST_FILES_RE = re.compile(
@@ -61,6 +66,8 @@ def clean_text_for_summary(text: str, filename: str = "") -> str:
     )
     if is_html:
         cleaned = _STYLE_SCRIPT_RE.sub("\n", cleaned)
+        # Strip any unclosed trailing <script>/<style> block as well.
+        cleaned = re.sub(r"<(?:script|style)[^>]*>.*", "\n", cleaned, flags=re.IGNORECASE | re.DOTALL)
         cleaned = _HTML_COMMENT_RE.sub(" ", cleaned)
         cleaned = re.sub(
             r"</?(?:p|div|li|h[1-6]|br|tr|section|article|header|footer|title|label)[^>]*>",
@@ -76,6 +83,8 @@ def clean_text_for_summary(text: str, filename: str = "") -> str:
         if not line or len(line) < 4:
             continue
         if _SEPARATOR_LINE_RE.match(line) or _CSS_NOISE_RE.match(line):
+            continue
+        if is_html and _JS_CODE_NOISE_RE.match(line):
             continue
         kept_lines.append(line)
     return "\n".join(kept_lines)
@@ -110,6 +119,92 @@ def _file_qa_query_terms(raw_query: str) -> list[str]:
     toks = [t for t in re.findall(r"[^\W_]+", no_mentions.casefold(), re.UNICODE) if len(t) >= 2]
     filtered = [t for t in toks if t not in _QA_STOPWORDS]
     return filtered or toks
+
+
+def _find_json_record_answer(
+    file_obj: dict[str, Any],
+    q_terms: list[str],
+    raw_query: str,
+) -> tuple[str, int, int] | None:
+    """Structured JSON Q&A: answer directly from matching JSON object(s) with exact line range."""
+    if not file_obj["name"].casefold().endswith(".json"):
+        return None
+    raw_text = file_obj["text"]
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return None
+
+    records: list[dict[str, Any]] = []
+    if isinstance(parsed, list):
+        records = [x for x in parsed if isinstance(x, dict)]
+    elif isinstance(parsed, dict):
+        for val in parsed.values():
+            if isinstance(val, list) and val and isinstance(val[0], dict):
+                records.extend(x for x in val if isinstance(x, dict))
+        if not records:
+            records = [parsed]
+    if not records:
+        return None
+
+    # Prefer records matching the rarest / primary entity term (e.g. "helium" over generic "atomic"/"number").
+    term_df: dict[str, int] = {}
+    rec_blobs: list[str] = []
+    for rec in records:
+        blob = " ".join(f"{k} {v}" for k, v in rec.items() if isinstance(v, (str, int, float, bool))).casefold()
+        rec_blobs.append(blob)
+        for t in q_terms:
+            if re.search(rf"\b{re.escape(t)}\b", blob):
+                term_df[t] = term_df.get(t, 0) + 1
+    if not term_df:
+        return None
+    # Rarest matched term strongly anchors the entity (e.g. "helium" df=1 vs "atomic" df=118).
+    min_df = min(term_df.values())
+    anchor_terms = [t for t, df in term_df.items() if df == min_df]
+
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for rec, blob in zip(records, rec_blobs):
+        name_val = str(rec.get("name") or rec.get("title") or rec.get("id") or "").casefold()
+        anchor_hits = sum(1 for t in anchor_terms if re.search(rf"\b{re.escape(t)}\b", blob))
+        if anchor_hits == 0:
+            continue
+        exact_name = sum(1 for t in anchor_terms if t == name_val or re.search(rf"\b{re.escape(t)}\b", name_val))
+        total_hits = sum(1 for t in q_terms if re.search(rf"\b{re.escape(t)}\b", blob))
+        scored.append((exact_name * 10 + anchor_hits * 5 + total_hits, len(rec), rec))
+    if not scored:
+        return None
+    scored.sort(key=lambda item: -item[0])
+    rec = scored[0][2]
+
+    # Locate approximate line range in raw JSON text.
+    label = str(rec.get("name") or rec.get("title") or "")
+    start_line = 1
+    if label:
+        for idx, ln in enumerate(raw_text.splitlines(), start=1):
+            if label.casefold() in ln.casefold():
+                start_line = idx
+                break
+    end_line = min(max(1, len(raw_text.splitlines())), start_line + 18)
+
+    # Render clean natural prose highlighting queried fields + summary.
+    q_low = raw_query.casefold()
+    facts: list[str] = []
+    for k, v in rec.items():
+        if not isinstance(v, (str, int, float, bool)) or k.casefold() in {"summary", "description", "source", "spectral_img"}:
+            continue
+        kl = k.replace("_", " ").casefold()
+        if any(t in kl for t in q_terms) or (k == "symbol") or ("atomic number" in q_low and k == "number") or (k in {"number", "atomic_mass", "category"}):
+            facts.append(f"**{k.replace('_', ' ')}**: `{v}`")
+        if len(facts) >= 6:
+            break
+    heading = f"**{label}**" if label else "Matching record"
+    if rec.get("symbol"):
+        heading += f" (`{rec['symbol']}`)"
+    summary_txt = str(rec.get("summary") or rec.get("description") or "").strip()
+    detail_line = f" — {', '.join(facts)}." if facts else "."
+    if summary_txt:
+        return f"{heading}{detail_line} {summary_txt}", start_line, end_line
+    return f"{heading}{detail_line}", start_line, end_line
 
 
 def _extract_matching_sentences(query_terms: list[str], body: str) -> list[str]:
@@ -272,8 +367,9 @@ def try_execute_file_task(
         cleaned_docs: list[tuple[dict[str, Any], str, bool, int]] = []
         total_words = 0
         for f in selected[:4]:
-            scan = sanitize_external_text(f["text"])
-            clean_body = clean_text_for_summary(scan.sanitized, f["name"])
+            cleaned_raw = clean_text_for_summary(f["text"], f["name"])
+            scan = sanitize_external_text(cleaned_raw)
+            clean_body = scan.sanitized
             line_count = max(1, len(f["text"].splitlines()))
             total_words += len(clean_body.split())
             cleaned_docs.append((f, clean_body, scan.flagged, line_count))
@@ -336,8 +432,9 @@ def try_execute_file_task(
         cleaned_entries: list[tuple[dict[str, Any], str, bool, int]] = []
         total_src_words = 0
         for f in selected:
-            scan = sanitize_external_text(f["text"])
-            clean_body = clean_text_for_summary(scan.sanitized, f["name"])
+            cleaned_raw = clean_text_for_summary(f["text"], f["name"])
+            scan = sanitize_external_text(cleaned_raw)
+            clean_body = scan.sanitized
             line_count = max(1, len(f["text"].splitlines()))
             total_src_words += len(clean_body.split())
             cleaned_entries.append((f, clean_body, scan.flagged, line_count))
@@ -361,9 +458,13 @@ def try_execute_file_task(
                 if ls.mode == "compulsory"
                 else min(ls.section_max_words, max(20, remaining_words))
             )
-            top_sents = summarize_text(clean_body, top_k=max(2, min(8, round(per_file_cap / 20))))
+            # Prefer fuller prose sentences when building large summaries so 1000-word requests get rich content.
+            prose_lines = [ln for ln in clean_body.splitlines() if len(ln.split()) >= 5]
+            summary_input = "\n".join(prose_lines) if len(prose_lines) >= 3 else clean_body
+            desired_k = max(4, min(60, round(per_file_cap / 14)))
+            top_sents = summarize_text(summary_input, top_k=desired_k)
             if not top_sents and clean_body:
-                top_sents = [clean_body[:400]]
+                top_sents = [clean_body[:800]]
             capped_sents: list[str] = []
             used = 0
             for s in top_sents:
@@ -406,11 +507,54 @@ def try_execute_file_task(
             citations=citations,
         )
 
-    # 4. Cross-file / single-file Q&A via chunked SQLite FTS5 BM25 index with line/chunk provenance
+    # 4. Cross-file / single-file Q&A: structured JSON record lookup first, then chunked FTS5 BM25
     q_terms = _file_qa_query_terms(raw_query)
+    json_matches: list[dict[str, Any]] = []
+    json_citations: list[Citation] = []
+    for f in selected:
+        ans = _find_json_record_answer(f, q_terms, raw_query)
+        if ans is not None:
+            prose, s_line, e_line = ans
+            scan = sanitize_external_text(prose)
+            json_matches.append(
+                {
+                    "file_name": f["name"],
+                    "chunk_index": 1,
+                    "start_line": s_line,
+                    "end_line": e_line,
+                    "excerpt": scan.sanitized,
+                    "bm25": -100.0,
+                }
+            )
+            json_citations.append(
+                Citation(
+                    source="session_file_json",
+                    title=f"{f['name']} (lines {s_line}–{e_line})",
+                    snippet=scan.sanitized[:200],
+                )
+            )
+    if json_matches:
+        ls = compute_length_spec(raw_query, source_words=sum(len(m["excerpt"].split()) for m in json_matches), options=options)
+        for m in json_matches:
+            m["excerpt"] = cap_text_words(m["excerpt"], ls.whole_max_words, hard=(ls.mode == "compulsory"))
+        return TaskResult(
+            task_id=task_id,
+            value={
+                "kind": "file_qa",
+                "query": " ".join(q_terms),
+                "matches": json_matches[:3],
+                "length_spec": ls.to_dict(),
+                "injection_flagged": False,
+            },
+            confidence=0.94,
+            source="session_file_json",
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            citations=json_citations[:3],
+        )
+
     fts_query = " ".join(q_terms)
     target_names = [f["name"] for f in selected] if mentions or attachments else None
-    hits = session_store.search_file_chunks(session_id, fts_query, file_names=target_names, limit=6)
+    hits = session_store.search_file_chunks(session_id, fts_query, file_names=target_names, limit=12)
     if not hits:
         return TaskResult(
             task_id=task_id,
@@ -422,6 +566,26 @@ def try_execute_file_task(
             source="session_file_fts5_miss",
             elapsed_ms=(time.perf_counter() - started) * 1000.0,
         )
+
+    # Filter out unrelated chunks (e.g., Iridium when querying Helium) by preferring rarest query term hits!
+    term_df: dict[str, int] = {}
+    hit_term_sets: list[set[str]] = []
+    for h in hits:
+        bl = h["body"].casefold()
+        matched_t = {t for t in q_terms if re.search(rf"\b{re.escape(t)}\b", bl)}
+        hit_term_sets.append(matched_t)
+        for t in matched_t:
+            term_df[t] = term_df.get(t, 0) + 1
+    if term_df:
+        min_df = min(term_df.values())
+        rare_terms = {t for t, df in term_df.items() if df == min_df}
+        focused = [(h, ms) for h, ms in zip(hits, hit_term_sets) if ms & rare_terms]
+        if focused:
+            focused.sort(key=lambda pair: (-len(pair[1]), pair[0]["bm25"]))
+            hits = [h for h, _ in focused]
+        else:
+            paired = sorted(zip(hits, hit_term_sets), key=lambda pair: (-len(pair[1]), pair[0]["bm25"]))
+            hits = [h for h, _ in paired]
 
     ls = compute_length_spec(
         raw_query,

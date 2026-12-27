@@ -252,6 +252,25 @@ def realise(
         return _THANKS[idx % len(_THANKS)]
     if kind == "goodbye":
         return _GOODBYES[idx % len(_GOODBYES)]
+    if kind == "smalltalk":
+        mode = data.get("mode", "ack")
+        if mode == "explain_greeting":
+            return (
+                "When I said \"hi\" / \"hello\", I was just greeting you and letting you know I am ready. "
+                "You can ask me a general knowledge question, paste text or attach files with `@filename` to summarize/query/diff them, "
+                "solve maths, check weather, or tell me to \"tell me more\" about the last topic."
+            )
+        if mode == "how_are_you":
+            return (
+                "Running smoothly right here on your device — no cloud LLM needed. "
+                "What would you like to explore, look up, or summarize?"
+            )
+        acks = (
+            "Fair enough — glad that tracks. What would you like to check next, or say \"tell me more\" to expand the last topic?",
+            "Got it. Feel free to follow up on that, paste a note, or ask a new question.",
+            "Makes sense. Let me know where you want to go from here.",
+        )
+        return acks[idx % len(acks)]
     if kind == "repair":
         return "Understood — I cleared the previous intent. Please restate what you want to check."
     if kind == "profile_set":
@@ -306,7 +325,6 @@ def realise(
         )
     if kind in {"factoid_wiki", "factoid_ddg"}:
         opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
-        closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
         stale_note = " *(served from stale cache)*" if data.get("stale") else ""
         inj_note = " *(instruction-like text in source neutralized)*" if data.get("injection_flagged") else ""
         conflict_note = (
@@ -315,8 +333,8 @@ def realise(
             else ""
         )
         return (
-            f"{opener}**{data['title']}**: {data['summary']}"
-            f"{stale_note}{inj_note}{conflict_note}{closer}"
+            f"{opener}**{data['title']}** — {data['summary']}"
+            f"{stale_note}{inj_note}{conflict_note}"
         )
     if kind == "definition_wiktionary":
         senses = data.get("senses") or []

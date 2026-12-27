@@ -382,11 +382,16 @@ class PipelineEngine:
 
         total_ms = (time.perf_counter() - total_start) * 1000.0
 
+        effective_route = (
+            "files"
+            if primary_kind.startswith(("file_", "attachment_"))
+            else routing.question_class
+        )
         # Milestone 6: log query and persist high-confidence reusable Q/A pairs.
         if self.cache is not None and not norm.is_empty:
             self.cache.log_query(
                 norm.raw.strip(),
-                routing.question_class,
+                effective_route,
                 results[0].source if results else "none",
                 verification.confidence,
                 total_ms,
@@ -402,7 +407,7 @@ class PipelineEngine:
             ):
                 self.cache.store_case(
                     norm.raw.strip(),
-                    routing.question_class,
+                    effective_route,
                     final_answer,
                     [c.to_dict() for c in citations],
                     verification.confidence,
@@ -414,7 +419,7 @@ class PipelineEngine:
                 session, "user", norm.raw.strip(), frame.intent, lang.language
             )
             self.session_store.append_turn(
-                session, "assistant", final_answer, routing.question_class, "en"
+                session, "assistant", final_answer, effective_route, "en"
             )
 
         return AnswerResponse(
@@ -425,6 +430,6 @@ class PipelineEngine:
             language=lang,
             session_id=request.session_id,
             elapsed_ms=total_ms,
-            route_class=routing.question_class,
+            route_class=effective_route,
             thinking=build_thinking(trace),
         )

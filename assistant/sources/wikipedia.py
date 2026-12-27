@@ -155,7 +155,7 @@ class WikipediaClient:
             "action": "query",
             "prop": "extracts",
             "explaintext": "1",
-            "exchars": str(max(200, min(5000, chars))),
+            "exchars": str(max(200, min(8000, chars))),
             "redirects": "1",
             "titles": clean,
             "format": "json",

@@ -222,13 +222,13 @@ class TestChatHistoryRegressions(unittest.TestCase):
         engine = PipelineEngine(self.cfg, self.sessions, sources=SourceRegistry(wikipedia=wiki), cache=self.cache)
 
         r1 = self._run(engine, AnswerRequest(session_id="s6", text="What is Java?"))
-        self.assertEqual(wiki.extract_calls, [4000])
+        self.assertEqual(wiki.extract_calls, [5000])
         self.assertNotIn("This article is about", r1.answer)
         self.assertIn("James Gosling", r1.answer)
         self.assertGreater(len(r1.answer.split()), 25)
 
         r2 = self._run(engine, AnswerRequest(session_id="s6", text="What is Java? in detail"))
-        self.assertEqual(wiki.extract_calls[-1], 6000)
+        self.assertEqual(wiki.extract_calls[-1], 8000)
         self.assertEqual(wiki.summary_titles[-1], "Java")
         self.assertIn("Java Virtual Machine", r2.answer)
 

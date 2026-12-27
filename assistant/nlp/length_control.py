@@ -157,21 +157,21 @@ def compute_length_spec(
             whole = max(45, min(140, int(source_words * 0.15) + 40))
             sents = 2
         elif detail:
-            whole = max(180, min(900, int(source_words * 0.55) + 120))
-            sents = max(4, min(10, round(whole / 30)))
+            whole = max(240, min(1100, int(source_words * 0.60) + 150))
+            sents = max(6, min(16, round(whole / 26)))
         else:
-            whole = max(100, min(650, int(source_words * 0.30) + 60))
-            sents = max(3, min(8, round(whole / 35)))
+            whole = max(140, min(900, int(source_words * 0.35) + 80))
+            sents = max(4, min(12, round(whole / 30)))
     elif brief:
         whole = 100
         sents = 2
     elif detail:
-        whole = max(default_max_words, 600)
-        sents = 6
+        whole = max(default_max_words, 850)
+        sents = 8
     else:
-        # Richer default than single-sentence clipping!
-        whole = max(default_max_words, 320)
-        sents = 3
+        # Richer, more natural multi-sentence default!
+        whole = max(default_max_words, 520)
+        sents = 5
 
     sec_w = max(40, explicit_sec or (whole // sections))
     return LengthSpec(

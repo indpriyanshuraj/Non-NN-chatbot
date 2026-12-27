@@ -222,7 +222,7 @@ async def _rank_wiki_passage(
     )
     if allow_extract_fetch and sources.wikipedia is not None and wants_longer:
         try:
-            ext = await sources.wikipedia.extract(title, chars=6000 if spec.detail_requested else 4000)
+            ext = await sources.wikipedia.extract(title, chars=8000 if spec.detail_requested else 5000)
         except SourceError:
             ext = None
         if ext and ext.get("extract") and len(str(ext["extract"])) > len(passage):
@@ -326,15 +326,24 @@ async def _execute_factoid(
                 citations=[summ["citation"]],
             )
 
-    # 3. Wikipedia Action API search fallback -> sentence-ranked summary.
+    # 3. Wikipedia Action API search fallback -> prefer exact/closest title match before ranking!
     if sources.wikipedia is not None:
         search_query = subject if subject else raw_query
         try:
-            hits = await sources.wikipedia.search(search_query, limit=3)
+            hits = await sources.wikipedia.search(search_query, limit=5)
         except SourceError as exc:
             had_source_error = True
             last_error = str(exc)
             hits = []
+        subj_terms = _content_terms(subject)
+        hits.sort(
+            key=lambda h: (
+                h["title"].casefold() == subject.casefold(),
+                sum(1 for t in subj_terms if t in h["title"].casefold()) / max(1, len(subj_terms)),
+                -len(h["title"]),
+            ),
+            reverse=True,
+        )
         for hit in hits:
             if not _is_relevant_wiki_hit(subject, raw_query, hit["title"], hit["snippet"]):
                 continue
@@ -992,6 +1001,9 @@ async def _run_single_task(
     elif intent in {"how_are_you", "identity", "help", "ack", "sorry"}:
         value = {"kind": intent, "turn_count": session.turn_count}
         conf, src = 0.93, "template"
+    elif intent == "smalltalk":
+        value = {"kind": "smalltalk", "mode": str(frame.constraint.get("mode") or "ack"), "turn_count": session.turn_count}
+        conf, src = 0.92, "conversational_template"
     elif intent == "repair":
         session.last_intent = ""
         session_store.save_state(session)
@@ -1060,15 +1072,20 @@ async def _run_single_task(
         }
         conf, src = 1.0, "local_clock"
     elif intent == "summarize_last":
-        prev = next((t.text for t in reversed(session.turns) if t.role == "assistant"), "")
-        if not prev:
+        scope = str(frame.constraint.get("summary_scope") or "last")
+        assistant_turns = [t.text for t in session.turns if t.role == "assistant"]
+        if not assistant_turns:
             value = {"kind": "not_found", "query": "previous assistant reply"}
             conf, src = 0.0, "session_store"
         else:
-            stripped_prev = re.sub(r"\n\s*\*\((?:summary|limit)\s*[·:].*\)\*\s*$", "", prev, flags=re.IGNORECASE).strip()
-            clean_prev = _clean_text_for_summary(stripped_prev or prev)
+            picked = assistant_turns[-2:] if scope == "both" and len(assistant_turns) >= 2 else assistant_turns[-1:]
+            cleaned_parts = []
+            for part in picked:
+                sp = re.sub(r"\n\s*\*\((?:summary|limit|file FTS5)\s*[·:].*\)\*\s*$", "", part, flags=re.IGNORECASE).strip()
+                cleaned_parts.append(_clean_text_for_summary(sp or part))
+            clean_prev = "\n".join(p for p in cleaned_parts if p)
             ls = compute_length_spec(frame.target, source_words=len(clean_prev.split()), options=options)
-            sents = summarize_text(clean_prev, top_k=ls.target_sentences)
+            sents = summarize_text(clean_prev, top_k=max(3, min(40, round(ls.whole_max_words / 16))))
             summary_txt = cap_text_words(" ".join(sents) if sents else clean_prev, ls.whole_max_words, hard=(ls.mode == "compulsory"))
             value = {"kind": "inline_summary", "summary": summary_txt, "source_words": len(clean_prev.split()), "length_spec": ls.to_dict()}
             conf, src = 0.90, "local_textrank"

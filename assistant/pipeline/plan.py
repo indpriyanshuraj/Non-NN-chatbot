@@ -30,6 +30,7 @@ def plan(
         "who_are_you",
         "thanks",
         "goodbye",
+        "smalltalk",
         "repair",
         "profile_set",
         "memory_who_am_i",
