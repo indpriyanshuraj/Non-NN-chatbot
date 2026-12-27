@@ -220,10 +220,40 @@ def realise(
         opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
         closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
         stale_note = " *(served from stale cache)*" if data.get("stale") else ""
+        inj_note = " *(instruction-like text in source neutralized)*" if data.get("injection_flagged") else ""
+        conflict_note = (
+            f" *(conflict noted: {'; '.join(data['conflicts'])})*"
+            if data.get("conflicts")
+            else ""
+        )
         return (
             f"{opener}**{data['title']}**: {data['summary']}"
-            f"{stale_note}{closer}"
+            f"{stale_note}{inj_note}{conflict_note}{closer}"
         )
+    if kind == "definition_wiktionary":
+        senses = data.get("senses") or []
+        corr = f" *(matched from `{data['corrected_from']}`)*" if data.get("corrected_from") else ""
+        stale_note = " *(stale cache)*" if data.get("stale") else ""
+        if len(senses) == 1:
+            return f"**{data['word']}**{corr}: {senses[0]}{stale_note}"
+        lines = "\n".join(f"- {s}" for s in senses)
+        return f"**{data['word']}**{corr}{stale_note}:\n{lines}"
+    if kind == "definition_wordnet":
+        syns = ", ".join(data.get("synonyms") or [])
+        syn_note = f" (synonyms: {syns})" if syns else ""
+        return f"**{data['word']}** *({data['pos']})*: {data['gloss']}{syn_note}."
+    if kind == "place_route":
+        stale_note = " *(stale cache)*" if data.get("stale") else ""
+        return (
+            f"Driving distance from **{data['origin']}** to **{data['destination']}**: "
+            f"**{data['distance_km']} km** (~{data['duration_min']} min).{stale_note}"
+        )
+    if kind == "place_pois":
+        pois = data.get("pois") or []
+        if not pois:
+            return f"No `{data['amenity']}` points of interest found near **{data['city']}**."
+        lines = "\n".join(f"- {p['name']}" for p in pois)
+        return f"Nearby `{data['amenity']}` results in **{data['city']}**:\n{lines}"
     if kind == "weather":
         return _format_weather(data, idx)
     if kind == "not_found":

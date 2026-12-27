@@ -66,14 +66,14 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ## Milestone 3 — Retrieval and Verification
 
-- [ ] SQLite FTS5 BM25 retrieval indexing and sentence ranking with passage provenance
-- [ ] Remaining keyless adapters: Wiktionary, Nominatim, Overpass, OSRM, Frankfurter, RSS feeds, Crossref / Open Library
-- [ ] Local WordNet subset (synonyms, antonyms, hypernyms) and Lesk WSD with PPMI overlap (uncertainty path)
-- [ ] Atomic claim splitter (clause boundaries / dependency cues) extracting entities, dates, quantities, units, and `(subject, predicate, object)`
-- [ ] Claim-level provenance binding and verification checks (claim support, relation direction, number consistency, constraint satisfaction, negation/antonym contradiction, confidence threshold)
-- [ ] Two hard rejection gates before candidate scoring (claim support & constraint satisfaction)
-- [ ] Multi-scorer candidate ranker (3–5 candidates): `S(c) = w1*R + w2*N + w3*P + w4*V + w5*G`, normalised 0–1 and calibrated on eval set
-- [ ] Prompt-injection isolation checks (fetched text treated as data only) and conflicting-source handling
+- [x] SQLite FTS5 BM25 retrieval indexing and sentence ranking with passage provenance (plus offline FTS5 fallback)
+- [x] Remaining keyless adapters: Wiktionary, Nominatim, Overpass, OSRM, Frankfurter, RSS feeds, Crossref / Open Library
+- [x] Local WordNet subset (synonyms, antonyms, hypernyms) and Lesk WSD with IDF-weighted overlap (uncertainty path; PPMI+SVD arrives in M5)
+- [x] Atomic claim splitter (clause boundaries) extracting entities, dates, quantities, units, and `(subject, predicate, object)`
+- [x] Claim-level provenance binding and verification checks (claim support, relation direction, number consistency, constraint satisfaction, negation/antonym contradiction, confidence threshold)
+- [x] Two hard rejection gates before candidate scoring (claim support & constraint satisfaction)
+- [x] Multi-scorer candidate ranker (3–5 candidates): `S(c) = w1*R + w2*N + w3*P + w4*V + w5*G`, normalised 0–1 (baseline `N/P/V` signals upgraded to KN/PPM/SVD in M5)
+- [x] Prompt-injection isolation checks (fetched text treated as data only) and conflicting-source handling
 
 ---
 

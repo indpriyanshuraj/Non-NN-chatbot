@@ -255,12 +255,17 @@ class PipelineEngine:
         # 8. realise
         t0 = time.perf_counter()
         draft = realise(verification, lang, session)
+        rank_evidence: dict[str, object] = {"char_count": len(draft), "turn_count": session.turn_count}
+        if verification.primary and isinstance(verification.primary.value, dict):
+            cands = verification.primary.value.get("candidates")
+            if cands:
+                rank_evidence["candidates"] = cands
         await emit(
             TraceEvent(
                 stage="realise",
-                decision="template_realised",
+                decision="ranked_candidate_realised" if "candidates" in rank_evidence else "template_realised",
                 score=verification.confidence,
-                evidence={"char_count": len(draft), "turn_count": session.turn_count},
+                evidence=rank_evidence,
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
         )

@@ -25,10 +25,18 @@ from assistant.config import (
 )
 from assistant.pipeline.engine import PipelineEngine
 from assistant.sources.base import HttpSourceClient
+from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
+from assistant.sources.reference import (
+    CrossrefClient,
+    FrankfurterClient,
+    OpenLibraryClient,
+    RssClient,
+)
 from assistant.sources.registry import SourceRegistry
 from assistant.sources.wikidata import WikidataClient
 from assistant.sources.wikipedia import WikipediaClient
+from assistant.sources.wiktionary import WiktionaryClient
 from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, TraceEvent
@@ -112,6 +120,14 @@ class AssistantApp:
                 wikipedia=WikipediaClient(self.http_client, self.cache),
                 wikidata=WikidataClient(self.http_client),
                 open_meteo=OpenMeteoClient(self.http_client),
+                wiktionary=WiktionaryClient(self.http_client),
+                nominatim=NominatimClient(self.http_client),
+                overpass=OverpassClient(self.http_client),
+                osrm=OsrmClient(self.http_client),
+                frankfurter=FrankfurterClient(self.http_client),
+                rss=RssClient(self.http_client),
+                crossref=CrossrefClient(self.http_client),
+                open_library=OpenLibraryClient(self.http_client),
             )
         self.engine = PipelineEngine(config, self.sessions, sources=self.sources)
         self._tasks: OrderedDict[str, _TaskStream] = OrderedDict()

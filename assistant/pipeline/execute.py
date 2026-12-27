@@ -1,4 +1,4 @@
-"""Stage 6: Execute planned tasks with Milestone 1 online adapters & fallbacks (§8.6–§8.7)."""
+"""Stage 6: Task execution with Milestone 1–3 adapters, ranker, and fallbacks."""
 
 from __future__ import annotations
 
@@ -8,7 +8,11 @@ import re
 import time
 from typing import Any
 
+from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
+from assistant.nlp.wordnet_lite import lesk_disambiguate, lookup_senses
+from assistant.pipeline.claims import detect_source_conflicts, sanitize_external_text
+from assistant.pipeline.ranker import rank_candidates
 from assistant.sources.base import SourceError
 from assistant.sources.registry import SourceRegistry
 from assistant.storage.session import SessionStore
@@ -22,9 +26,7 @@ from assistant.types import (
 )
 
 _PENDING_ADAPTER_MILESTONE: dict[str, str] = {
-    "definition": "Milestone 3 (Wiktionary & WordNet subset)",
-    "place": "Milestone 3 (Nominatim & OSRM adapters)",
-    "procedural": "Milestone 3 (Wikipedia + step extraction)",
+    "procedural": "Milestone 3/4 (step extraction planner)",
     "computation": "Milestone 4 (SymPy maths & unit conversion)",
     "creative": "Milestone 5 (Tracery grammar & CMUdict)",
 }
@@ -49,14 +51,6 @@ def _content_terms(text: str) -> set[str]:
     }
 
 
-def _first_sentences(text: str, *, max_sentences: int = 2) -> str:
-    cleaned = re.sub(r"\s+", " ", text or "").strip()
-    if not cleaned:
-        return ""
-    parts = re.split(r"(?<=[.!?])\s+", cleaned)
-    return " ".join(parts[:max_sentences]).strip()
-
-
 def _is_relevant_wiki_hit(subject: str, raw_query: str, title: str, extract_or_snippet: str) -> bool:
     """Reject irrelevant Wikipedia hits (e.g. fictional entities)."""
     subj_terms = _content_terms(subject)
@@ -76,6 +70,20 @@ def _is_relevant_wiki_hit(subject: str, raw_query: str, title: str, extract_or_s
         if hits / len(q_terms) < 0.5:
             return False
     return True
+
+
+def _serialize_candidates(evaluated: list) -> list[dict[str, Any]]:
+    return [
+        {
+            "score": c.score,
+            "terms": c.terms,
+            "claim_gate": c.passed_claim_gate,
+            "constraint_gate": c.passed_constraint_gate,
+            "reasons": list(c.rejection_reasons),
+            "preview": c.text[:100],
+        }
+        for c in evaluated[:5]
+    ]
 
 
 async def execute_plan(
@@ -114,6 +122,47 @@ async def execute_plan(
     return [results[t.id] for t in task_plan.tasks if t.id in results]
 
 
+async def _rank_wiki_passage(
+    raw_query: str,
+    title: str,
+    passage: str,
+    sources: SourceRegistry,
+    *,
+    allow_extract_fetch: bool = True,
+) -> tuple[str, list[dict[str, Any]], bool]:
+    """Pick the best claim-verified sentence from summary, expanding to extract if needed."""
+    winner, evaluated, flagged = rank_candidates(raw_query, passage)
+    # Expand to the plain-text extract when the summary only matches the title noun
+    # (e.g. "telephone" without answering "who invented/patented/discovered ...").
+    q_low = raw_query.casefold()
+    relation_query = any(
+        kw in q_low
+        for kw in ("who ", "when ", "invent", "discover", "patent", "born", "died", "wrote", "created", "painted")
+    )
+    min_v = 0.65 if relation_query else 0.40
+    needs_deeper = (
+        allow_extract_fetch
+        and sources.wikipedia is not None
+        and (winner is None or winner.terms.get("V", 0.0) < min_v)
+    )
+    if needs_deeper:
+        try:
+            ext = await sources.wikipedia.extract(title, chars=3000)
+        except SourceError:
+            ext = None
+        if ext and ext.get("extract"):
+            w2, e2, f2 = rank_candidates(raw_query, str(ext["extract"]))
+            flagged = flagged or f2
+            if w2 is not None and (winner is None or w2.score > winner.score):
+                winner, evaluated = w2, e2
+
+    if winner is not None:
+        return winner.text, _serialize_candidates(evaluated), flagged
+    scan = sanitize_external_text(passage)
+    fallback_text = re.sub(r"\s+", " ", scan.sanitized).strip()[:300]
+    return fallback_text, _serialize_candidates(evaluated), flagged or scan.flagged
+
+
 async def _execute_factoid(
     task_id: str,
     frame: SemanticFrame,
@@ -126,8 +175,10 @@ async def _execute_factoid(
     raw_query = frame.target
     had_source_error = False
     last_error = ""
+    conflicts: list[str] = []
 
-    # 1. Exact structured property query → try Wikidata first.
+    # 1. Exact structured property query -> try Wikidata first.
+    wd_hit: dict[str, Any] | None = None
     if wd_prop and sources.wikidata is not None:
         try:
             wd = await sources.wikidata.lookup_fact(subject, str(wd_prop))
@@ -136,6 +187,7 @@ async def _execute_factoid(
             last_error = str(exc)
             wd = None
         if wd is not None and _is_relevant_wiki_hit(subject, raw_query, wd["entity_label"], wd["entity_description"]):
+            wd_hit = wd
             session.last_entities = [{"name": wd["entity_label"], "type": "entity", "id": wd["entity_id"]}]
             return TaskResult(
                 task_id=task_id,
@@ -145,6 +197,8 @@ async def _execute_factoid(
                     "property": wd["property_label"],
                     "value": wd["value"],
                     "stale": wd["stale"],
+                    "conflicts": conflicts,
+                    "injection_flagged": False,
                 },
                 confidence=0.78 if wd["stale"] else 0.92,
                 source="wikidata",
@@ -152,7 +206,7 @@ async def _execute_factoid(
                 citations=[wd["citation"]],
             )
 
-    # 2. Wikipedia REST summary direct lookup.
+    # 2. Wikipedia REST summary -> sentence-ranked & claim-verified (+ extract expansion if weak match).
     if sources.wikipedia is not None:
         try:
             summ = await sources.wikipedia.summary(subject)
@@ -166,15 +220,21 @@ async def _execute_factoid(
             and summ["extract"]
             and _is_relevant_wiki_hit(subject, raw_query, summ["title"], summ["extract"])
         ):
+            best_sent, cand_trace, inj_flagged = await _rank_wiki_passage(
+                raw_query, summ["title"], summ["extract"], sources
+            )
             session.last_entities = [{"name": summ["title"], "type": "article"}]
             return TaskResult(
                 task_id=task_id,
                 value={
                     "kind": "factoid_wiki",
                     "title": summ["title"],
-                    "summary": _first_sentences(summ["extract"], max_sentences=2),
+                    "summary": best_sent,
                     "description": summ["description"],
                     "stale": summ["stale"],
+                    "candidates": cand_trace,
+                    "injection_flagged": inj_flagged,
+                    "conflicts": conflicts,
                 },
                 confidence=0.72 if summ["stale"] else 0.88,
                 source="wikipedia_summary",
@@ -182,7 +242,7 @@ async def _execute_factoid(
                 citations=[summ["citation"]],
             )
 
-    # 3. Wikipedia Action API search fallback → fetch top relevant summary.
+    # 3. Wikipedia Action API search fallback -> sentence-ranked summary.
     if sources.wikipedia is not None:
         search_query = subject if subject else raw_query
         try:
@@ -199,15 +259,27 @@ async def _execute_factoid(
             except SourceError:
                 summ = None
             if summ is not None and summ["type"] != "disambiguation" and summ["extract"]:
+                best_sent, cand_trace, inj_flagged = await _rank_wiki_passage(
+                    raw_query, summ["title"], summ["extract"], sources
+                )
+                if wd_hit is not None:
+                    conflicts.extend(
+                        detect_source_conflicts(
+                            [("wikidata", wd_hit["value"]), ("wikipedia", best_sent)]
+                        )
+                    )
                 session.last_entities = [{"name": summ["title"], "type": "article"}]
                 return TaskResult(
                     task_id=task_id,
                     value={
                         "kind": "factoid_wiki",
                         "title": summ["title"],
-                        "summary": _first_sentences(summ["extract"], max_sentences=2),
+                        "summary": best_sent,
                         "description": summ["description"],
                         "stale": summ["stale"],
+                        "candidates": cand_trace,
+                        "injection_flagged": inj_flagged,
+                        "conflicts": conflicts,
                     },
                     confidence=0.68 if summ["stale"] else 0.82,
                     source="wikipedia_search->summary",
@@ -215,21 +287,58 @@ async def _execute_factoid(
                     citations=[summ["citation"]],
                 )
             if hit["snippet"]:
+                scan = sanitize_external_text(hit["snippet"])
                 session.last_entities = [{"name": hit["title"], "type": "article"}]
                 return TaskResult(
                     task_id=task_id,
                     value={
                         "kind": "factoid_wiki",
                         "title": hit["title"],
-                        "summary": hit["snippet"],
+                        "summary": scan.sanitized,
                         "description": "",
                         "stale": hit["stale"],
+                        "injection_flagged": scan.flagged,
+                        "conflicts": conflicts,
                     },
                     confidence=0.58 if hit["stale"] else 0.68,
                     source="wikipedia_search",
                     elapsed_ms=(time.perf_counter() - started) * 1000.0,
                     citations=[hit["citation"]],
                 )
+
+    # 4. Offline FTS5 cache fallback when network fails.
+    if had_source_error and sources.wikipedia is not None:
+        try:
+            cached_hits = sources.wikipedia.cache.search_articles(subject or raw_query, limit=2)
+        except Exception:
+            cached_hits = []
+        if cached_hits and _is_relevant_wiki_hit(subject, raw_query, cached_hits[0]["title"], cached_hits[0]["body"]):
+            best_sent, cand_trace, inj_flagged = await _rank_wiki_passage(
+                raw_query, cached_hits[0]["title"], cached_hits[0]["body"], sources, allow_extract_fetch=False
+            )
+            return TaskResult(
+                task_id=task_id,
+                value={
+                    "kind": "factoid_wiki",
+                    "title": cached_hits[0]["title"],
+                    "summary": best_sent,
+                    "stale": True,
+                    "candidates": cand_trace,
+                    "injection_flagged": inj_flagged,
+                    "conflicts": [],
+                },
+                confidence=0.62,
+                source="fts5_offline_cache",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[
+                    Citation(
+                        source="fts5_cache",
+                        title=cached_hits[0]["title"],
+                        snippet=best_sent[:220],
+                        stale=True,
+                    )
+                ],
+            )
 
     elapsed = (time.perf_counter() - started) * 1000.0
     if had_source_error:
@@ -246,6 +355,218 @@ async def _execute_factoid(
         confidence=0.0,
         source="fallback_exhausted",
         elapsed_ms=elapsed,
+    )
+
+
+async def _execute_definition(
+    task_id: str,
+    frame: SemanticFrame,
+    sources: SourceRegistry | None,
+    started: float,
+) -> TaskResult:
+    """Fallback order (build-plan §8.7): Wiktionary -> WordNet subset -> spell-correct + Wiktionary."""
+    term = str(frame.constraint.get("term") or "").strip()
+    if not term:
+        return TaskResult(
+            task_id=task_id,
+            value={"kind": "not_found", "query": frame.target},
+            confidence=0.0,
+            source="missing_term",
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        )
+
+    had_error = False
+    last_error = ""
+    # 1. Wiktionary direct lookup
+    if sources is not None and sources.wiktionary is not None:
+        try:
+            wk = await sources.wiktionary.define(term)
+        except SourceError as exc:
+            had_error = True
+            last_error = str(exc)
+            wk = None
+        if wk is not None:
+            scan = sanitize_external_text(wk["senses"][0])
+            return TaskResult(
+                task_id=task_id,
+                value={
+                    "kind": "definition_wiktionary",
+                    "word": wk["word"],
+                    "senses": [sanitize_external_text(s).sanitized for s in wk["senses"][:3]],
+                    "stale": wk["stale"],
+                    "injection_flagged": scan.flagged,
+                },
+                confidence=0.76 if wk["stale"] else 0.90,
+                source="wiktionary",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[wk["citation"]],
+            )
+
+    # 2. Local WordNet subset with Lesk WSD
+    senses = lookup_senses(term)
+    if senses:
+        chosen, conf = lesk_disambiguate(term, frame.target, senses)
+        if chosen is not None:
+            return TaskResult(
+                task_id=task_id,
+                value={
+                    "kind": "definition_wordnet",
+                    "word": term,
+                    "pos": chosen.pos,
+                    "gloss": chosen.gloss,
+                    "synonyms": list(chosen.synonyms),
+                    "sense_id": chosen.sense_id,
+                },
+                confidence=max(0.75, conf),
+                source="wordnet_lite",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[
+                    Citation(
+                        source="wordnet_lite",
+                        title=f"WordNet:{term}",
+                        snippet=chosen.gloss[:220],
+                    )
+                ],
+            )
+
+    # 3. Spell-correct then retry Wiktionary
+    fixed = get_spell_corrector().correct_word(term)
+    if fixed != term and sources is not None and sources.wiktionary is not None:
+        try:
+            wk2 = await sources.wiktionary.define(fixed)
+        except SourceError as exc:
+            had_error = True
+            last_error = str(exc)
+            wk2 = None
+        if wk2 is not None:
+            return TaskResult(
+                task_id=task_id,
+                value={
+                    "kind": "definition_wiktionary",
+                    "word": wk2["word"],
+                    "senses": [sanitize_external_text(s).sanitized for s in wk2["senses"][:3]],
+                    "stale": wk2["stale"],
+                    "corrected_from": term,
+                },
+                confidence=0.74,
+                source="spell_correct->wiktionary",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[wk2["citation"]],
+            )
+
+    elapsed = (time.perf_counter() - started) * 1000.0
+    if had_error:
+        return TaskResult(
+            task_id=task_id,
+            value={"kind": "source_unavailable", "source": "wiktionary", "reason": last_error},
+            confidence=0.0,
+            source="source_error",
+            elapsed_ms=elapsed,
+        )
+    return TaskResult(
+        task_id=task_id,
+        value={"kind": "not_found", "query": term},
+        confidence=0.0,
+        source="definition_miss",
+        elapsed_ms=elapsed,
+    )
+
+
+async def _execute_place(
+    task_id: str,
+    frame: SemanticFrame,
+    session: SessionState,
+    sources: SourceRegistry,
+    started: float,
+) -> TaskResult:
+    origin = str(frame.constraint.get("origin") or "").strip()
+    dest = str(frame.constraint.get("destination") or "").strip()
+    amenity = str(frame.constraint.get("amenity") or "").strip()
+
+    assert sources.nominatim is not None
+    try:
+        if origin and dest and sources.osrm is not None:
+            g1, g2 = await asyncio.gather(
+                sources.nominatim.geocode(origin),
+                sources.nominatim.geocode(dest),
+            )
+            if g1 is None or g2 is None:
+                missing = origin if g1 is None else dest
+                return TaskResult(
+                    task_id=task_id,
+                    value={"kind": "not_found", "query": missing},
+                    confidence=0.0,
+                    source="nominatim_miss",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                )
+            route_info = await sources.osrm.driving_route(g1["lat"], g1["lon"], g2["lat"], g2["lon"])
+            if route_info is None:
+                return TaskResult(
+                    task_id=task_id,
+                    value={"kind": "not_found", "query": f"{origin} -> {dest}"},
+                    confidence=0.0,
+                    source="osrm_miss",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                )
+            return TaskResult(
+                task_id=task_id,
+                value={
+                    "kind": "place_route",
+                    "origin": origin,
+                    "destination": dest,
+                    "distance_km": route_info["distance_km"],
+                    "duration_min": route_info["duration_min"],
+                    "stale": route_info["stale"] or g1["stale"] or g2["stale"],
+                },
+                confidence=0.88,
+                source="nominatim->osrm",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[g1["citation"], g2["citation"], route_info["citation"]],
+            )
+
+        if amenity and sources.overpass is not None:
+            city = session.profile.get("city", "").strip()
+            if not city:
+                return TaskResult(
+                    task_id=task_id,
+                    value={"kind": "ask_city"},
+                    confidence=0.75,
+                    source="dialogue_guard",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                )
+            geo = await sources.nominatim.geocode(city)
+            if geo is None:
+                return TaskResult(
+                    task_id=task_id,
+                    value={"kind": "not_found", "query": city},
+                    confidence=0.0,
+                    source="nominatim_miss",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                )
+            pois = await sources.overpass.find_pois(geo["lat"], geo["lon"], amenity)
+            return TaskResult(
+                task_id=task_id,
+                value={"kind": "place_pois", "city": city, "amenity": amenity, "pois": pois},
+                confidence=0.82 if pois else 0.0,
+                source="nominatim->overpass",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[geo["citation"]],
+            )
+    except SourceError as exc:
+        return TaskResult(
+            task_id=task_id,
+            value={"kind": "source_unavailable", "source": "nominatim/osrm", "reason": str(exc)},
+            confidence=0.0,
+            source="source_error",
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        )
+
+    return TaskResult(
+        task_id=task_id,
+        value={"kind": "ask_city"},
+        confidence=0.75,
+        source="dialogue_guard",
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
     )
 
 
@@ -435,6 +756,30 @@ async def _run_single_task(
             "source": args.get("source", "wikipedia"),
         }
         conf, src = 0.0, "pending:wikipedia"
+    elif intent == "definition":
+        # WordNet subset works offline too, while Wiktionary is queried first when wired.
+        if sources is not None and sources.wiktionary is not None:
+            return await _execute_definition(task_id, frame, sources, started)
+        term = str(frame.constraint.get("term") or "").strip()
+        if term and lookup_senses(term):
+            return await _execute_definition(task_id, frame, sources, started)
+        value = {
+            "kind": "not_wired",
+            "intent": intent,
+            "milestone": "Milestone 3 (Wiktionary adapter)",
+            "source": args.get("source", "wiktionary"),
+        }
+        conf, src = 0.0, "pending:wiktionary"
+    elif intent == "place":
+        if sources is not None and sources.nominatim is not None:
+            return await _execute_place(task_id, frame, session, sources, started)
+        value = {
+            "kind": "not_wired",
+            "intent": intent,
+            "milestone": "Milestone 3 (Nominatim & OSRM adapters)",
+            "source": args.get("source", "nominatim"),
+        }
+        conf, src = 0.0, "pending:nominatim"
     elif intent == "comparison":
         query = str(args.get("query") or frame.target).strip()
         if sources is not None and sources.wikipedia is not None:

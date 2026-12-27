@@ -87,7 +87,7 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
                 all_results=tuple(results),
             )
         reasons.append("local_clock_verified")
-    elif kind in {"factoid_wiki", "factoid_wikidata"}:
+    elif kind in {"factoid_wiki", "factoid_wikidata", "definition_wiktionary", "definition_wordnet", "place_route", "place_pois"}:
         if not primary.citations:
             reasons.append("missing_citation_provenance")
             return VerificationResult(
@@ -100,6 +100,14 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
         reasons.append(f"grounded_in:{primary.source}")
         if primary.value.get("stale"):
             reasons.append("served_from_stale_cache")
+        if primary.value.get("injection_flagged"):
+            reasons.append("prompt_injection_neutralized")
+        for conflict in primary.value.get("conflicts") or []:
+            reasons.append(conflict)
+        cands = primary.value.get("candidates") or []
+        rejected = sum(1 for c in cands if not (c.get("claim_gate") and c.get("constraint_gate")))
+        if rejected:
+            reasons.append(f"hard_gates_rejected:{rejected}")
     elif kind == "weather":
         if not primary.citations:
             reasons.append("missing_citation_provenance")

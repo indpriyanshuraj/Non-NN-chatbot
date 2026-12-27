@@ -79,6 +79,16 @@ _WEATHER_PLACE_RE = re.compile(
     re.IGNORECASE,
 )
 
+_DEFINE_TERM_RE = re.compile(
+    r"(?:what does\s+(?:the word\s+)?([A-Za-z\-]+)\s+mean|define\s+([A-Za-z\-]+)|definition of\s+([A-Za-z\-]+))",
+    re.IGNORECASE,
+)
+_ROUTE_BETWEEN_RE = re.compile(
+    r"(?:how far is\s+(.+?)\s+from\s+(.+?)|distance\s+(?:between|from)\s+(.+?)\s+(?:and|to)\s+(.+?)|route to\s+(.+?)\s+from\s+(.+?))[?.!]*$",
+    re.IGNORECASE,
+)
+_NEAR_ME_RE = re.compile(r"(?:find\s+)?([A-Za-z]+)\s+near\s+(?:me|here)\b", re.IGNORECASE)
+
 _SUBJECT_STRIP_RE = re.compile(
     r"^(?:who (?:is|was|invented|discovered|created|wrote|painted|developed|formulated|proposed|improved|introduced|authored|captured)|"
     r"what (?:is|was|are|were|process do|molecule carries|protocol suite)|"
@@ -270,13 +280,29 @@ def understand(
             confidence=0.84,
         )
     if _PLACE_RE.search(text_for_match):
+        pslots = dict(base_constraint)
+        rm = _ROUTE_BETWEEN_RE.search(target_text)
+        nm = _NEAR_ME_RE.search(target_text)
+        if rm:
+            groups = [g.strip(" ?!.") for g in rm.groups() if g]
+            if len(groups) >= 2:
+                pslots["origin"] = groups[1]
+                pslots["destination"] = groups[0]
+        elif nm:
+            pslots["amenity"] = nm.group(1).rstrip("s").casefold()
         return SemanticFrame(
-            intent="place", target=target_text, constraint=base_constraint, entities=slots.places, confidence=0.80
+            intent="place", target=target_text, constraint=pslots, entities=slots.places, confidence=0.80
         )
     if _COMPUTE_RE.search(text_for_match):
         return SemanticFrame(intent="computation", target=target_text, constraint=base_constraint, confidence=0.82)
     if _DEFINE_RE.search(text_for_match):
-        return SemanticFrame(intent="definition", target=target_text, constraint=base_constraint, confidence=0.84)
+        dslots = dict(base_constraint)
+        dm = _DEFINE_TERM_RE.search(target_text)
+        if dm:
+            term = next((g for g in dm.groups() if g), "")
+            if term:
+                dslots["term"] = term.strip(" ?!.,")
+        return SemanticFrame(intent="definition", target=target_text, constraint=dslots, confidence=0.84)
     if _COMPARE_RE.search(text_for_match):
         pair = extract_comparison_pair(target_text)
         if pair:
