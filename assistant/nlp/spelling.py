@@ -53,7 +53,11 @@ _BASE_VOCAB_WORDS = (
     "units until up use used useful user value verbose version versus very video "
     "wait want warm was water way weather week weekend west what when where which "
     "while who why wide wife wind window windows winter with without word words "
-    "work world write written wrote year yes yesterday you young your zero"
+    "work world write written wrote year yes yesterday you young your zero "
+    "going doing coming looking making taking getting saying seeing trying using "
+    "working talking asking giving finding feeling thinking knowing telling needing "
+    "wanting waiting playing running walking reading writing sitting standing starting "
+    "stopping living moving turning bringing calling happening looking meaning asking"
 )
 
 _IGNORE_WORDS = frozenset(
@@ -138,6 +142,11 @@ class SymSpellCorrector:
         # Preserve capitalized proper nouns (unless sentence-initial handled by caller).
         if word[0].isupper():
             return word
+        # Inflected forms of known words are valid English, not typos.
+        for suffix in ("ing", "ed", "es", "ly", "er", "est", "s"):
+            if low.endswith(suffix) and len(low) - len(suffix) >= 3:
+                if low[: -len(suffix)] in self.freq:
+                    return word
 
         candidates: dict[str, tuple[int, int]] = {}
         lookup_keys = {low} | _edits_delete(low, self.max_edit_distance)

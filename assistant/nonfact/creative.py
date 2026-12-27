@@ -70,6 +70,21 @@ _BUILTIN_CMU: dict[str, tuple[str, ...]] = {
     "weep": ("W", "IY1", "P"),
     "dawn": ("D", "AO1", "N"),
     "drawn": ("D", "R", "AO1", "N"),
+    "read": ("R", "IY1", "D"),
+    "need": ("N", "IY1", "D"),
+    "test": ("T", "EH1", "S", "T"),
+    "rest": ("R", "EH1", "S", "T"),
+    "hand": ("HH", "AE1", "N", "D"),
+    "stand": ("S", "T", "AE1", "N", "D"),
+    "true": ("T", "R", "UW1"),
+    "blue": ("B", "L", "UW1"),
+    "wide": ("W", "AY1", "D"),
+    "tide": ("T", "AY1", "D"),
+    "street": ("S", "T", "R", "IY1", "T"),
+    "meet": ("M", "IY1", "T"),
+    "screen": ("S", "K", "R", "IY1", "N"),
+    "green": ("G", "R", "IY1", "N"),
+    "land": ("L", "AE1", "N", "D"),
 }
 
 _RHYME_PAIR_POOLS: dict[str, list[tuple[str, str]]] = {
@@ -86,6 +101,20 @@ _RHYME_PAIR_POOLS: dict[str, list[tuple[str, str]]] = {
     "cat": [("cat", "mat"), ("sleep", "deep"), ("night", "bright")],
     "winter": [("cold", "gold"), ("snow", "glow"), ("tea", "tree")],
     "morning": [("dawn", "drawn"), ("tea", "free"), ("light", "bright")],
+    "moon": [("night", "light"), ("sky", "high"), ("glow", "slow")],
+    "night": [("night", "bright"), ("sky", "high"), ("glow", "slow")],
+    "school": [("day", "way"), ("read", "need"), ("test", "rest")],
+    "exam": [("test", "rest"), ("day", "way"), ("read", "need")],
+    "friend": [("day", "way"), ("hand", "stand"), ("true", "blue")],
+    "mountain": [("high", "sky"), ("cold", "gold"), ("far", "star")],
+    "river": [("flow", "glow"), ("deep", "keep"), ("wide", "tide")],
+    "city": [("street", "meet"), ("night", "light"), ("glow", "slow")],
+    "computer": [("code", "road"), ("screen", "green"), ("light", "bright")],
+    "india": [("day", "way"), ("land", "stand"), ("high", "sky")],
+    "freedom": [("free", "sea"), ("high", "sky"), ("day", "way")],
+    "holiday": [("day", "way"), ("tea", "free"), ("night", "light")],
+    "sun": [("sky", "high"), ("day", "way"), ("glow", "slow")],
+    "sea": [("sea", "free"), ("deep", "keep"), ("wide", "tide")],
 }
 
 

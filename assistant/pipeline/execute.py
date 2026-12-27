@@ -896,6 +896,9 @@ async def _run_single_task(
     elif intent in {"greeting", "who_are_you", "thanks", "goodbye"}:
         value = {"kind": intent, "turn_count": session.turn_count, "profile": session.profile}
         conf, src = 0.95, "template"
+    elif intent in {"how_are_you", "identity", "help", "ack", "sorry"}:
+        value = {"kind": intent, "turn_count": session.turn_count}
+        conf, src = 0.93, "template"
     elif intent == "repair":
         session.last_intent = ""
         session_store.save_state(session)
@@ -919,6 +922,18 @@ async def _run_single_task(
     elif intent == "memory_profile_dump":
         value = {"kind": "memory_profile_dump", "profile": dict(session.profile)}
         conf, src = 0.95, "session_store"
+    elif intent == "memory_city":
+        city = session.profile.get("city")
+        value = {"kind": "memory_city", "city": city}
+        conf, src = (0.95 if city else 0.70), "session_store"
+    elif intent == "memory_remember":
+        value = {
+            "kind": "memory_remember",
+            "turns": len(session.turns),
+            "profile": dict(session.profile),
+            "last_intent": session.last_intent,
+        }
+        conf, src = 0.92, "session_store"
     elif intent == "memory_history":
         mode = str(frame.constraint.get("mode") or "summary")
         if mode == "you_said":

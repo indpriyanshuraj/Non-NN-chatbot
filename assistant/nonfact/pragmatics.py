@@ -10,7 +10,7 @@ _POSITIVE_LEX = frozenset(
     {
         "great", "fantastic", "wonderful", "awesome", "brilliant", "love", "lovely",
         "perfect", "super", "happy", "glad", "amazing", "excellent", "nice", "yay",
-        "fine", "good", "helpful", "smooth", "easy",
+        "fine", "good", "helpful", "smooth", "easy", "delightful", "cheerful", "relieved", "pleased",
     }
 )
 _NEGATIVE_LEX = frozenset(
@@ -22,6 +22,8 @@ _NEGATIVE_LEX = frozenset(
         "frustrated", "pouring", "rainstorm", "waiting", "waited", "wrestling",
         "debugging", "collapse", "collapsed", "nothing", "wrong", "late", "slow",
         "terrible", "awful", "worst", "hate", "annoying", "tired", "burnt", "sick",
+        "annoyed", "painful", "wasted", "hopeless", "ridiculous", "unbearable", "mess",
+        "glitched", "glitch", "hangs", "hung", "vanished", "wiped", "disappeared",
     }
 )
 _EFFORT_VERBS = frozenset(
@@ -29,7 +31,8 @@ _EFFORT_VERBS = frozenset(
         "fix", "fixing", "fixed", "spent", "worked", "working", "built", "build",
         "building", "clean", "cleaned", "debugging", "debug", "waiting", "waited",
         "planning", "planned", "trying", "tried", "wrestling", "assembling",
-        "fighting", "writing", "wrote", "setting", "configuring",
+        "fighting", "writing", "wrote", "setting", "configuring", "reinstalled",
+        "rewrote", "refactored", "hunting", "chasing", "repaired", "rebuilt",
     }
 )
 _BREAK_VERBS = frozenset(

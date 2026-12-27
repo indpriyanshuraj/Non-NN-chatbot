@@ -20,15 +20,53 @@ _WHO_ARE_YOU_RE = re.compile(
     r"\b(?:who are you|what are you|what can you do|your name|introduce yourself)\b",
     re.IGNORECASE,
 )
-_THANKS_RE = re.compile(r"^(?:thanks|thank you|thx|shukriya|dhanyavad|aabhar)\b[.!?]*$", re.IGNORECASE)
+_THANKS_RE = re.compile(
+    r"^(?:thanks|thank you|thankyou|thx|shukriya|dhanyavad|aabhar)(?:\s+(?:a lot|so much|again))?\b[.!?]*$",
+    re.IGNORECASE,
+)
 _GOODBYE_RE = re.compile(r"^(?:bye|goodbye|see you|good night|exit|quit)\b[.!?]*$", re.IGNORECASE)
-_REPAIR_RE = re.compile(r"^(?:no[, ]+i meant|actually[, ]+i meant|sorry[, ]+i meant)\b", re.IGNORECASE)
+_REPAIR_RE = re.compile(
+    r"^(?:no[, ]+i meant|actually[, ]+i meant|sorry[, ]+i meant|i meant|"
+    r"that(?:\'?s| is) not what i asked|not what i asked|no[, ]+i said|"
+    r"i was asking about|please answer the question)\b",
+    re.IGNORECASE,
+)
+_HOW_ARE_YOU_RE = re.compile(
+    r"\b(?:how are you(?: doing)?|how(?:\'?s| is) it going|what(?:\'?s| is) up|"
+    r"how do you feel|kaise ho|kaisi ho|kem cho)\b",
+    re.IGNORECASE,
+)
+_IDENTITY_RE = re.compile(
+    r"\b(?:are you (?:a )?(?:human|real|ai|robot|bot|machine|person)|"
+    r"who (?:made|created|built|trained) you|what model are you|what are you running on|"
+    r"are you (?:chatgpt|an llm|a neural network|gpt))\b",
+    re.IGNORECASE,
+)
+_HELP_RE = re.compile(
+    r"^(?:help|commands|what can i ask(?: you)?|what do you support|how do you work|"
+    r"what are your capabilities)\b[?.!]*$",
+    re.IGNORECASE,
+)
+_ACK_RE = re.compile(
+    r"^(?:ok(?:ay)?|k|cool|nice|great|got it|alright|all right|sure|fine|noted|understood)\b[.!]*$",
+    re.IGNORECASE,
+)
+_SORRY_RE = re.compile(r"^(?:sorry|my bad|apologies|apologise|apologize|oops)\b[.!]*$", re.IGNORECASE)
 
-_WHO_AM_I_RE = re.compile(r"\b(?:who am i|what is my name)\b", re.IGNORECASE)
+_WHO_AM_I_RE = re.compile(r"\b(?:who am i|what(?:\'?s| is) my name)\b", re.IGNORECASE)
 _KNOW_ABOUT_ME_RE = re.compile(r"\bwhat do you know about me\b", re.IGNORECASE)
 _YOU_SAID_RE = re.compile(r"\b(?:you said earlier|what did you say earlier|did you say earlier)\b", re.IGNORECASE)
 _I_SAID_RE = re.compile(r"\bwhat did i say earlier\b", re.IGNORECASE)
 _TALK_ABOUT_RE = re.compile(r"\bwhat did we talk about\b", re.IGNORECASE)
+_MY_CITY_RE = re.compile(
+    r"\b(?:where do i live|what city do i live in|which city do i live in|what(?:\'?s| is) my city)\b",
+    re.IGNORECASE,
+)
+_REMEMBER_ME_RE = re.compile(
+    r"\b(?:do you remember me|what do you remember(?: about me)?|do you know me|"
+    r"what have you remembered)\b",
+    re.IGNORECASE,
+)
 _SET_NAME_RE = re.compile(r"\bmy name is\s+([A-Za-z][A-Za-z0-9 '\-]{0,40})", re.IGNORECASE)
 _SET_CITY_RE = re.compile(r"\bi live in\s+([A-Za-z][A-Za-z '\-]{1,40})", re.IGNORECASE)
 
@@ -65,7 +103,8 @@ _AMBIGUOUS_IT_RE = re.compile(r"^(?:book|fix|check|send|open|delete)\s+it\b[.!?]
 _FACTOID_RE = re.compile(
     r"\b(?:who|what|when|where|which|capital of|population of|invented|discovered|"
     r"created|wrote|painted|chemical symbol|atomic number|most abundant|"
-    r"tallest|largest|speed of light|tell me about)\b",
+    r"tallest|largest|speed of light|tell me about|founded|designed|developed|"
+    r"composed|directed|proposed|how tall|how high|how many people)\b",
     re.IGNORECASE,
 )
 
@@ -89,6 +128,11 @@ _WIKIDATA_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bwho created\s+(?:the\s+)?(.+?)[?.!]*$", re.IGNORECASE), "creator"),
     (re.compile(r"\bwho wrote\s+(?:the\s+)?(.+?)[?.!]*$", re.IGNORECASE), "author"),
     (re.compile(r"\bwhere was\s+(.+?)\s+born[?.!]*$", re.IGNORECASE), "birth_place"),
+    (re.compile(r"\bwhen was\s+(.+?)\s+born[?.!]*$", re.IGNORECASE), "birth_date"),
+    (re.compile(r"\bwhen was\s+(.+?)\s+(?:founded|created|established|started)[?.!]*$", re.IGNORECASE), "inception"),
+    (re.compile(r"\bhow (?:high|tall) is\s+(.+?)[?.!]*$", re.IGNORECASE), "elevation"),
+    (re.compile(r"\belevation of\s+(.+?)[?.!]*$", re.IGNORECASE), "elevation"),
+    (re.compile(r"\bwho (?:founded|designed|developed|proposed|composed|directed)\s+(?:the\s+)?(.+?)[?.!]*$", re.IGNORECASE), "creator"),
 )
 
 _WEATHER_PLACE_RE = re.compile(
@@ -218,6 +262,16 @@ def understand(
         return SemanticFrame(intent="thanks", constraint=base_constraint, confidence=0.95)
     if _GOODBYE_RE.match(text_for_match):
         return SemanticFrame(intent="goodbye", constraint=base_constraint, confidence=0.95)
+    if _HOW_ARE_YOU_RE.search(text_for_match):
+        return SemanticFrame(intent="how_are_you", constraint=base_constraint, confidence=0.93)
+    if _IDENTITY_RE.search(text_for_match):
+        return SemanticFrame(intent="identity", constraint=base_constraint, confidence=0.93)
+    if _HELP_RE.match(text_for_match):
+        return SemanticFrame(intent="help", constraint=base_constraint, confidence=0.93)
+    if _ACK_RE.match(text_for_match):
+        return SemanticFrame(intent="ack", constraint=base_constraint, confidence=0.90)
+    if _SORRY_RE.match(text_for_match):
+        return SemanticFrame(intent="sorry", constraint=base_constraint, confidence=0.90)
 
     # Explicit-only profile writes (build-plan §10: never infer and store).
     name_match = _SET_NAME_RE.search(working_raw)
@@ -253,6 +307,10 @@ def understand(
         return SemanticFrame(
             intent="memory_history", constraint={**base_constraint, "mode": "summary"}, confidence=0.90
         )
+    if _MY_CITY_RE.search(text_for_match):
+        return SemanticFrame(intent="memory_city", constraint=base_constraint, confidence=0.94)
+    if _REMEMBER_ME_RE.search(text_for_match):
+        return SemanticFrame(intent="memory_remember", constraint=base_constraint, confidence=0.93)
 
     if _DATETIME_RE.search(text_for_match):
         return SemanticFrame(intent="local_datetime", constraint=base_constraint, confidence=0.96)

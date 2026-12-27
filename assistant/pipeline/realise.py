@@ -9,21 +9,50 @@ _GREETINGS = (
     "Hello. Ask me a factoid question, check weather for a city, ask the local time or date, or share a profile fact.",
     "Hi again. Wikipedia, Wikidata, and Open-Meteo adapters are ready alongside session memory and the live trace.",
     "Hey there. Everything local and online-lookup is ready — try a question or inspect the pipeline trace.",
+    "Hello again. What would you like to look up?",
+    "Hi. Ask me anything about facts, weather, maths or your session.",
+)
+_HOW_ARE_YOU = (
+    "I am running fine — a deterministic pipeline with no neural networks, so there is nothing to get tired.",
+    "All nine stages are up. Ask me about facts, weather, maths or your session.",
+    "Doing well, thanks. Ready for a question.",
+)
+_IDENTITY = (
+    "I am not a human and not an LLM: I am a classical-NLP pipeline — SQLite FTS5 retrieval, templates, SymPy and small statistical models — running locally on this device.",
+    "No neural network here. Every answer comes from retrieval, rules, templates and arithmetic, with the trace shown so you can check it.",
+    "I am a retrieval-and-template assistant: no weights, no transformer, no hosted model. Just BM25, rules, SymPy and a small language layer.",
+)
+_HELP = (
+    "I can answer factoid questions from Wikipedia and Wikidata, check weather through Open-Meteo, do arithmetic and unit conversions with SymPy, find places and distances, keep explicit session memory, and write short poems or stories. Ask a question, or say \"what did we talk about\".",
+    "Try a factoid (\"capital of Gujarat\"), weather (\"weather in Junagadh tomorrow\"), maths (\"18% of 2,400\"), a definition (\"define pernicious\"), a route (\"how far is Gir from Junagadh\"), or memory (\"who am I\").",
+)
+_ACK = (
+    "Got it.",
+    "Noted — anything else?",
+    "Alright. Ask when ready.",
+)
+_SORRY = (
+    "No problem at all.",
+    "That is fine — go ahead.",
 )
 _THANKS = (
     "You are welcome.",
     "Glad to help.",
     "Happy to help — ask anytime.",
+    "Any time.",
+    "You are welcome — anything else you want to look up?",
 )
 _GOODBYES = (
     "Goodbye. Your session stays in the local SQLite store until cleared.",
     "See you later.",
     "Bye for now.",
+    "Take care. Say \"new session\" if you want a clean slate next time.",
 )
 _FACT_OPENERS = (
     "",
     "According to the source: ",
     "Here is what I found: ",
+    "From the retrieved entry: ",
 )
 _FACT_CLOSERS = (
     "",
@@ -33,6 +62,7 @@ _FACT_CLOSERS = (
 _NOT_FOUND = (
     "I could not find a reliable match for `{query}`.",
     "No grounded entry came back for `{query}` — try rephrasing or giving a more specific title.",
+    "Nothing solid matched `{query}`. A more specific name usually helps.",
 )
 
 
@@ -188,6 +218,30 @@ def realise(
         elif lang.mixed:
             note = " (Detected mixed-language input.)"
         return _GREETINGS[idx % len(_GREETINGS)] + note
+    if kind == "how_are_you":
+        return _HOW_ARE_YOU[idx % len(_HOW_ARE_YOU)]
+    if kind == "identity":
+        return _IDENTITY[idx % len(_IDENTITY)]
+    if kind == "help":
+        return _HELP[idx % len(_HELP)]
+    if kind == "ack":
+        return _ACK[idx % len(_ACK)]
+    if kind == "sorry":
+        return _SORRY[idx % len(_SORRY)]
+    if kind == "memory_city":
+        city = data.get("city")
+        if city:
+            return f"From your session profile, you told me you live in **{city}**."
+        return "You have not told me where you live in this session yet. Say \"I live in <city>\" and I will store it."
+    if kind == "memory_remember":
+        turns = data.get("turns", 0)
+        profile = data.get("profile") or {}
+        if not turns and not profile:
+            return "This is the first turn of the session, so there is nothing to remember yet."
+        bits = [f"{turns} earlier turn(s) in this session"]
+        if profile:
+            bits.append("profile facts: " + ", ".join(f"{k}={v}" for k, v in sorted(profile.items())))
+        return "Yes — I remember " + "; ".join(bits) + "."
     if kind == "who_are_you":
         return (
             "I am a classical-NLP assistant running locally in Termux with no neural networks or LLMs. "
