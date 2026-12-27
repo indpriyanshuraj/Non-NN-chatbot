@@ -72,23 +72,41 @@
         </div>
       </main>
 
-      <footer class="composer-wrap">
+      <footer class="composer-wrap" id="composer-wrap">
+        <div class="mention-menu" id="mention-menu" role="listbox" aria-label="Attach file mention" hidden></div>
+
+        <div class="attachment-tray" id="attachment-tray" aria-label="Attached files" hidden></div>
+        <p class="attachment-error" id="attachment-error" role="alert" hidden></p>
+
         <form id="chat-form" class="composer" novalidate>
+          <input
+            id="file-input"
+            type="file"
+            class="visually-hidden"
+            multiple
+            accept=".txt,.md,.markdown,.csv,.json,.log,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.toml,.ini,.cfg,text/*"
+          >
           <label for="chat-input" class="visually-hidden">Message</label>
           <textarea
             id="chat-input"
-            rows="1"
-            placeholder="Message Non-NN Assistant… (Enter to send, Shift+Enter for newline)"
+            rows="2"
+            placeholder="Message Non-NN Assistant… type @ to reference attached files (Shift+Enter for newline)"
             autocomplete="off"
-            enterkeyhint="send"
           ></textarea>
           <div class="composer-actions">
+            <button type="button" class="btn btn-subtle" id="attach-btn" title="Attach text files (up to 5 files, 100 KB total)" aria-label="Attach files">
+              + File
+            </button>
+            <button type="button" class="btn btn-subtle" id="newline-btn" title="Insert newline" aria-label="Insert newline">
+              ↵
+            </button>
             <button type="button" class="btn btn-subtle" id="stop-btn" hidden>Stop</button>
             <button type="submit" class="btn btn-accent" id="send-btn">Send</button>
           </div>
         </form>
         <div class="composer-meta">
           <span id="transport-badge" class="meta-text">POST /stream (fetch)</span>
+          <span id="enter-mode-badge" class="meta-text">Enter: send</span>
           <span id="session-badge" class="meta-text">session: default</span>
           <span id="sr-status" class="visually-hidden" role="status" aria-live="polite"></span>
         </div>
@@ -153,6 +171,16 @@
           <label><input type="radio" name="theme" value="light"> Light</label>
           <label><input type="radio" name="theme" value="dark"> Dark</label>
         </div>
+      </fieldset>
+
+      <fieldset class="setting-group">
+        <legend>Composer &amp; Multiline</legend>
+        <label class="field-label" for="enter-behavior-select">Enter key behavior</label>
+        <select id="enter-behavior-select">
+          <option value="send">Send on Enter (Shift+Enter inserts newline)</option>
+          <option value="newline">Insert newline on Enter (use Send button)</option>
+        </select>
+        <p class="field-hint">Tip: attach up to 5 text files (100 KB total) and type <code>@filename</code> to summarize or reference them.</p>
       </fieldset>
 
       <fieldset class="setting-group">

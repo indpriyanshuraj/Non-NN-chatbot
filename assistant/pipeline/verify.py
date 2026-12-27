@@ -121,6 +121,34 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
         reasons.append("weather_payload_verified")
         if primary.value.get("stale"):
             reasons.append("served_from_stale_cache")
+        for rname in primary.value.get("fired_rules") or []:
+            reasons.append(f"rule_fired:{rname}")
+    elif kind in {"maths", "unit_conversion", "date_arithmetic", "ambiguous_unit"}:
+        if not primary.value.get("recomputed_ok", False):
+            reasons.append("recomputation_failed")
+            return VerificationResult(
+                passed=False,
+                confidence=0.0,
+                reasons=reasons,
+                primary=primary,
+                all_results=tuple(results),
+            )
+        reasons.append("sympy_recomputation_verified" if kind != "date_arithmetic" else "datetime_verified")
+    elif kind == "currency":
+        if not primary.citations:
+            reasons.append("missing_citation_provenance")
+            return VerificationResult(
+                passed=False,
+                confidence=0.0,
+                reasons=reasons,
+                primary=primary,
+                all_results=tuple(results),
+            )
+        reasons.append("grounded_in:frankfurter")
+    elif kind == "attachment_summary":
+        reasons.append("attachment_textrank_verified")
+        if primary.value.get("injection_flagged"):
+            reasons.append("prompt_injection_neutralized")
     else:
         reasons.append("local_handler_verified")
 

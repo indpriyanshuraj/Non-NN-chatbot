@@ -34,7 +34,7 @@ _TIME_RE = re.compile(r"\b(?:what time is it|current time|time now|tell me the t
 _DATE_RE = re.compile(r"\b(?:what is today'?s date|today'?s date|what date is it|what day is it|current date)\b", re.IGNORECASE)
 
 _COMPUTE_RE = re.compile(
-    r"(?:\d+\s*%\s*of\s*[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|\b(?:calculate|compute|convert|solve)\b)",
+    r"(?:\d+\s*%\s*of\s*[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|\b(?:calculate|compute|convert|solve|factorial|average of|ratio of|perimeter of|area of|days?\s+between|\d+\s+days?\s+(?:from today|from now|after today|ago)|\d+(?:\.\d+)?\s*m$)\b|\d+\s*!\s*$)",
     re.IGNORECASE,
 )
 _DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+)\b", re.IGNORECASE)

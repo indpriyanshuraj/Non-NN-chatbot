@@ -21,6 +21,7 @@ from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, AnswerResponse, Citation, TraceEvent
 
 TraceCallback = Callable[[TraceEvent], Awaitable[None]]
+EventCallback = Callable[[str, dict[str, object]], Awaitable[None]]
 
 
 class PipelineEngine:
@@ -41,14 +42,17 @@ class PipelineEngine:
         request: AnswerRequest,
         *,
         on_trace: TraceCallback | None = None,
+        on_event: EventCallback | None = None,
     ) -> AnswerResponse:
         # Multi-question splitting (build-plan §14): split only when below long-input threshold.
         raw_words = len(request.text.split())
-        if 0 < raw_words <= self.config.long_input_word_threshold:
+        if not request.attachments and 0 < raw_words <= self.config.long_input_word_threshold:
             sub_questions = split_multi_questions(request.text, max_parts=3)
             if len(sub_questions) > 1:
-                return await self._run_multi(request, sub_questions, on_trace=on_trace)
-        return await self._run_single(request, on_trace=on_trace)
+                return await self._run_multi(
+                    request, sub_questions, on_trace=on_trace, on_event=on_event
+                )
+        return await self._run_single(request, on_trace=on_trace, on_event=on_event)
 
     async def _run_multi(
         self,
@@ -56,6 +60,7 @@ class PipelineEngine:
         sub_questions: list[str],
         *,
         on_trace: TraceCallback | None = None,
+        on_event: EventCallback | None = None,
     ) -> AnswerResponse:
         total_start = time.perf_counter()
         combined_trace: list[TraceEvent] = []
@@ -114,6 +119,7 @@ class PipelineEngine:
         request: AnswerRequest,
         *,
         on_trace: TraceCallback | None = None,
+        on_event: EventCallback | None = None,
     ) -> AnswerResponse:
         total_start = time.perf_counter()
         trace: list[TraceEvent] = []
@@ -212,8 +218,28 @@ class PipelineEngine:
 
         # 6. execute
         t0 = time.perf_counter()
+
+        async def _on_task_done(res: object) -> None:
+            if on_event is not None:
+                await on_event(
+                    "dag",
+                    {
+                        "task_id": getattr(res, "task_id", ""),
+                        "source": getattr(res, "source", ""),
+                        "confidence": round(float(getattr(res, "confidence", 0.0)), 4),
+                        "elapsed_ms": round(float(getattr(res, "elapsed_ms", 0.0)), 3),
+                    },
+                )
+
         results = await execute_plan(
-            task_plan, frame, lang, session, self.session_store, sources=self.sources
+            task_plan,
+            frame,
+            lang,
+            session,
+            self.session_store,
+            sources=self.sources,
+            attachments=request.attachments,
+            on_task_done=_on_task_done,
         )
         citations: list[Citation] = []
         for res in results:
@@ -242,6 +268,15 @@ class PipelineEngine:
         # 7. verify
         t0 = time.perf_counter()
         verification = verify(results)
+        if on_event is not None:
+            await on_event(
+                "gate",
+                {
+                    "passed": verification.passed,
+                    "confidence": round(verification.confidence, 4),
+                    "reasons": verification.reasons,
+                },
+            )
         await emit(
             TraceEvent(
                 stage="verify",

@@ -79,13 +79,25 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ## Milestone 4 — Tools, Planning, and Streaming
 
-- [ ] SymPy maths module (arithmetic, algebra, equations, percentages, ratios, mandatory recomputation, division-by-zero handling)
-- [ ] Unit conversion table + SymPy (`km/miles`, `°C/°F`, `kg/lb`, ambiguous unit handling) and word-problem grammar
-- [ ] Local `datetime` date arithmetic and Frankfurter currency conversion (12h cache)
-- [ ] Task DAG planner (`retrieve`, `api`, `compute`, `rule`, `ask_user`, `realise`) with budgets (`max_tasks`, `max_retries`, `deadline_ms`)
-- [ ] Topological concurrent `asyncio` executor (`confidence < 0.4` failure trigger) with fallback chains (factoid, definition, live_data, place, computation, retrieval miss)
-- [ ] Bounded symbolic inference layer: typed IR tuples, entity/relationship graph, production rules, forward chaining (depth 3–5), backward chaining (yes/no), constraint propagation, contradiction detection
-- [ ] Full incremental streaming of DAG progress, verification gates, and answer tokens over `POST /stream` and `GET /events/{task_id}`
+- [x] SymPy maths module (arithmetic, algebra, equations, percentages, ratios, mandatory recomputation, division-by-zero handling)
+- [x] Unit conversion table + SymPy (`km/miles`, `°C/°F`, `kg/lb`, ambiguous unit handling) and word-problem grammar
+- [x] Local `datetime` date arithmetic and Frankfurter currency conversion (12h cache)
+- [x] Task DAG planner (`retrieve`, `api`, `compute`, `rule`, `ask_user`, `realise`) with budgets (`max_tasks`, `max_retries`, `deadline_ms`)
+- [x] Topological concurrent `asyncio` executor (`confidence < 0.4` failure trigger) with fallback chains (factoid, definition, live_data, place, computation, retrieval miss) and clean deadline timeout handling
+- [x] Bounded symbolic inference layer: typed IR tuples, entity/relationship graph, production rules, forward chaining (depth 3–5), backward chaining (yes/no), constraint propagation, contradiction detection
+- [x] Full incremental streaming of DAG progress (`event: dag`), verification gates (`event: gate`), trace events, and answer tokens over `POST /stream` and `GET /events/{task_id}`
+
+---
+
+## Future Plan — Multiline Composer, File Upload & `@filename` Tasks
+
+- [x] Web multiline composer: `field-sizing` up to `12lh`, preserved newlines in user bubbles, inline newline button (`↵`), and configurable Enter-key behavior (`send` vs `newline`) in Settings
+- [x] Client-side multi-file text attachment UI (up to 5 files, 100 KB total): button + drag-and-drop, removable `@filename` chips, keyboard/click `@` mention autocomplete listbox
+- [x] Baseline `@filename` summarization handler using TextRank + prompt-injection sanitization (treats uploaded file text strictly as data)
+- [ ] Persistent server-side upload store across multiple turns in a session (currently sent per turn)
+- [ ] Chunked SQLite FTS5 BM25 indexing over attached files with line/chunk provenance citations
+- [ ] Cross-file Q&A, diffing, and multi-document comparison (`@a.md vs @b.md`)
+- [ ] Optional local extractors for PDF / DOCX / OCR (evaluated against RAM and disk budgets)
 
 ---
 

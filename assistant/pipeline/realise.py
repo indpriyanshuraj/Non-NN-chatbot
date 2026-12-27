@@ -57,7 +57,12 @@ def _format_weather(data: dict, turn_count: int) -> str:
         if daily.get("precip_prob_max") is not None:
             extras.append(f"rain chance {daily['precip_prob_max']}%")
         detail = f" ({', '.join(extras)})" if extras else ""
-        return f"{parts[0]}{detail}.{stale_note}"
+        advice = data.get("derived_advice")
+        advice_note = (
+            " Bring an umbrella." if advice == "carry_umbrella"
+            else (" You probably do not need an umbrella." if advice == "umbrella_unlikely_needed" else "")
+        )
+        return f"{parts[0]}{detail}.{advice_note}{stale_note}"
 
     if daily:
         label = "tomorrow" if day_offset == 1 else f"on {daily.get('date', 'that day')}"
@@ -69,7 +74,12 @@ def _format_weather(data: dict, turn_count: int) -> str:
             range_parts.append(f"rain chance {daily['precip_prob_max']}%")
         detail = f", {', '.join(range_parts)}" if range_parts else ""
         opener = _FACT_OPENERS[turn_count % len(_FACT_OPENERS)]
-        return f"{opener}{parts[0]}{detail}.{stale_note}"
+        advice = data.get("derived_advice")
+        advice_note = (
+            " Bring an umbrella." if advice == "carry_umbrella"
+            else (" You probably do not need an umbrella." if advice == "umbrella_unlikely_needed" else "")
+        )
+        return f"{opener}{parts[0]}{detail}.{advice_note}{stale_note}"
 
     return f"I could not read a weather forecast for **{place}**."
 
@@ -256,6 +266,22 @@ def realise(
         return f"Nearby `{data['amenity']}` results in **{data['city']}**:\n{lines}"
     if kind == "weather":
         return _format_weather(data, idx)
+    if kind in {"maths", "unit_conversion", "date_arithmetic", "ambiguous_unit", "division_by_zero", "maths_error"}:
+        return str(data.get("formatted") or "I could not evaluate that expression.")
+    if kind == "currency":
+        stale_note = " *(stale cache)*" if data.get("stale") else ""
+        return (
+            f"**{data['amount']} {data['from']} ≈ {data['converted']} {data['to']}** "
+            f"(rate `1 {data['from']} = {data['rate']} {data['to']}`, date `{data.get('date', '')}`).{stale_note}"
+        )
+    if kind == "attachment_summary":
+        blocks: list[str] = []
+        for f in data.get("files") or []:
+            sents = f.get("summary") or []
+            bullets = "\n".join(f"- {s[:180]}" for s in sents)
+            blocks.append(f"### `{f['name']}` ({f['words']} words)\n{bullets}")
+        inj = "\n\n*(Instruction-like text inside an attached file was neutralized.)*" if data.get("injection_flagged") else ""
+        return "\n\n".join(blocks) + inj
     if kind == "not_found":
         tmpl = _NOT_FOUND[idx % len(_NOT_FOUND)]
         return tmpl.format(query=data.get("query", "that query"))

@@ -463,6 +463,7 @@ summary:focus-visible {
 .msg-user .msg-bubble {
   background: var(--user-bubble);
   border-color: transparent;
+  white-space: pre-wrap;
 }
 
 .msg-assistant .msg-bubble {
@@ -583,18 +584,121 @@ code {
 
 /* Composer */
 .composer-wrap {
+  position: relative;
   padding: 0.65rem 1rem calc(0.65rem + env(safe-area-inset-bottom));
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
 
+.composer-wrap.is-dragover .composer {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: var(--surface-muted);
+}
+
+.attachment-tray {
+  max-width: 780px;
+  margin: 0 auto 0.45rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.attachment-tray[hidden],
+.attachment-error[hidden],
+.mention-menu[hidden] {
+  display: none;
+}
+
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.45rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 0.78rem;
+  font-family: var(--font-mono);
+}
+
+.att-insert {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.att-size {
+  color: var(--ink-muted);
+  font-size: 0.72rem;
+}
+
+.att-remove {
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.att-remove:hover {
+  background: var(--surface-muted);
+  color: var(--fail);
+}
+
+.attachment-error {
+  max-width: 780px;
+  margin: 0 auto 0.4rem;
+  font-size: 0.78rem;
+  color: var(--fail);
+}
+
+.mention-menu {
+  max-width: 780px;
+  margin: 0 auto 0.4rem;
+  padding: 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.mention-item {
+  width: 100%;
+  text-align: left;
+  padding: 0.4rem 0.6rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.mention-item:hover,
+.mention-item[aria-selected="true"] {
+  background: var(--surface-muted);
+  color: var(--accent);
+}
+
 .composer {
   max-width: 780px;
   margin: 0 auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
   padding: 0.45rem;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -605,22 +709,28 @@ code {
   field-sizing: content;
   width: 100%;
   height: auto;
-  min-block-size: 1.5lh;
-  max-block-size: 8lh;
-  padding: 0.45rem 0.55rem;
+  min-block-size: 2lh;
+  max-block-size: 12lh;
+  padding: 0.4rem 0.55rem;
   border: 0;
   background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: 0.96rem;
   line-height: 1.45;
-  resize: none;
+  resize: vertical;
 }
 
 .composer-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.35rem;
+}
+
+.composer-actions #attach-btn {
+  margin-right: auto;
 }
 
 .composer-meta {

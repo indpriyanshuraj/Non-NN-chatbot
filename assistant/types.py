@@ -232,10 +232,19 @@ class SessionState:
 
 
 @dataclass
+class Attachment:
+    name: str
+    mime: str = "text/plain"
+    size: int = 0
+    text: str = ""
+
+
+@dataclass
 class AnswerRequest:
     session_id: str
     text: str
     options: dict[str, Any] = field(default_factory=dict)
+    attachments: list[Attachment] = field(default_factory=list)
 
 
 @dataclass

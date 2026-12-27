@@ -39,7 +39,7 @@ from assistant.sources.wikipedia import WikipediaClient
 from assistant.sources.wiktionary import WiktionaryClient
 from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
-from assistant.types import AnswerRequest, TraceEvent
+from assistant.types import AnswerRequest, Attachment, TraceEvent
 
 _SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
 _SAFE_WEB_ORIGINS = frozenset({"localhost", "127.0.0.1", "[::1]"})
@@ -243,7 +243,47 @@ class AssistantApp:
                 content_type="application/json",
             )
         options = body.get("options") if isinstance(body.get("options"), dict) else {}
-        return AnswerRequest(session_id=session_id, text=raw_text, options=options)
+        raw_attachments = body.get("attachments")
+        attachments: list[Attachment] = []
+        if isinstance(raw_attachments, list):
+            if len(raw_attachments) > 5:
+                raise web.HTTPBadRequest(
+                    text=json.dumps({"error": "Maximum 5 attachments per request"}),
+                    content_type="application/json",
+                )
+            total_att_chars = 0
+            for item in raw_attachments:
+                if not isinstance(item, dict):
+                    continue
+                raw_name = str(item.get("name") or "").strip()
+                clean_name = Path(raw_name.replace("\\", "/")).name[:120]
+                if not clean_name:
+                    continue
+                text_val = item.get("text", "")
+                if not isinstance(text_val, str):
+                    text_val = ""
+                total_att_chars += len(text_val)
+                if total_att_chars > 120_000:
+                    raise web.HTTPRequestEntityTooLarge(
+                        max_size=120_000,
+                        actual_size=total_att_chars,
+                        text=json.dumps({"error": "Total attachment text exceeds 120 KB limit"}),
+                        content_type="application/json",
+                    )
+                attachments.append(
+                    Attachment(
+                        name=clean_name,
+                        mime=str(item.get("mime") or "text/plain")[:80],
+                        size=int(item.get("size") or len(text_val.encode("utf-8"))),
+                        text=text_val,
+                    )
+                )
+        return AnswerRequest(
+            session_id=session_id,
+            text=raw_text,
+            options=options,
+            attachments=attachments,
+        )
 
     async def handle_index(self, _request: web.Request) -> web.Response:
         index_path = self.config.web_dir / "index.html"
@@ -323,8 +363,11 @@ class AssistantApp:
         async def on_trace(ev: TraceEvent) -> None:
             await stream_resp.write(_sse_frame("trace", ev.to_dict()))
 
+        async def on_event(name: str, payload: dict[str, Any]) -> None:
+            await stream_resp.write(_sse_frame(name, payload))
+
         try:
-            result = await self.engine.run(req, on_trace=on_trace)
+            result = await self.engine.run(req, on_trace=on_trace, on_event=on_event)
             for chunk in _chunk_tokens(result.answer):
                 await stream_resp.write(_sse_frame("token", {"text": chunk}))
                 await asyncio.sleep(0)
@@ -347,7 +390,10 @@ class AssistantApp:
                 async def on_trace(ev: TraceEvent) -> None:
                     await stream.publish("trace", ev.to_dict())
 
-                result = await self.engine.run(req, on_trace=on_trace)
+                async def on_event(name: str, payload: dict[str, Any]) -> None:
+                    await stream.publish(name, payload)
+
+                result = await self.engine.run(req, on_trace=on_trace, on_event=on_event)
                 for chunk in _chunk_tokens(result.answer):
                     await stream.publish("token", {"text": chunk})
                     await asyncio.sleep(0)

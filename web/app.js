@@ -4,6 +4,7 @@ const STORAGE_KEYS = {
   sessionId: "nna.session_id",
   transport: "nna.transport",
   backendUrl: "nna.backend_url",
+  enterBehavior: "nna.enter_behavior",
   colorScheme: "color-scheme",
 };
 
@@ -12,6 +13,9 @@ const TRANSPORT_LABELS = {
   eventsource: "GET /events/{task_id} (EventSource)",
   json: "POST /answer (JSON)",
 };
+
+const MAX_ATTACHMENTS = 5;
+const MAX_ATTACHMENT_BYTES = 100 * 1024; // 100 KB total client text limit (matches server guard)
 
 // Elements
 const appShell = document.getElementById("app-shell");
@@ -22,11 +26,19 @@ const retryHealthBtn = document.getElementById("retry-health-btn");
 const messagesEl = document.getElementById("messages");
 const emptyState = document.getElementById("empty-state");
 const chatViewport = document.getElementById("chat-viewport");
+const composerWrap = document.getElementById("composer-wrap");
 const chatForm = document.getElementById("chat-form");
 const chatInput = document.getElementById("chat-input");
 const sendBtn = document.getElementById("send-btn");
 const stopBtn = document.getElementById("stop-btn");
+const attachBtn = document.getElementById("attach-btn");
+const newlineBtn = document.getElementById("newline-btn");
+const fileInput = document.getElementById("file-input");
+const attachmentTray = document.getElementById("attachment-tray");
+const attachmentError = document.getElementById("attachment-error");
+const mentionMenu = document.getElementById("mention-menu");
 const transportBadge = document.getElementById("transport-badge");
+const enterModeBadge = document.getElementById("enter-mode-badge");
 const sessionBadge = document.getElementById("session-badge");
 const srStatus = document.getElementById("sr-status");
 const newSessionBtn = document.getElementById("new-session-btn");
@@ -49,6 +61,7 @@ const settingsDialog = document.getElementById("settings-dialog");
 const settingsOpenBtn = document.getElementById("settings-open");
 const themeRadios = document.querySelectorAll('input[name="theme"]');
 const themeSystemLabel = document.getElementById("theme-system-label");
+const enterBehaviorSelect = document.getElementById("enter-behavior-select");
 const transportSelect = document.getElementById("transport-select");
 const backendUrlInput = document.getElementById("backend-url");
 const backendUrlError = document.getElementById("backend-url-error");
@@ -69,6 +82,11 @@ const state = {
   sessionId: loadSessionId(),
   transport: readStorage(STORAGE_KEYS.transport) || "fetch-stream",
   backendUrl: readStorage(STORAGE_KEYS.backendUrl) || "",
+  enterBehavior: readStorage(STORAGE_KEYS.enterBehavior) || "send",
+  attachments: [], // [{ name, mime, size, text }]
+  mentionMatches: [],
+  mentionIndex: 0,
+  mentionRange: null, // { start, end }
   activeAbort: null,
   activeEventSource: null,
   turnsByTrace: new Map(),
@@ -86,13 +104,10 @@ function readStorage(key) {
 
 function writeStorage(key, value) {
   try {
-    if (value === null || value === "") {
-      localStorage.removeItem(key);
-    } else {
-      localStorage.setItem(key, value);
-    }
+    if (value === null || value === "") localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
   } catch {
-    // Ignore storage denial (private mode / blocked site data)
+    // Ignore storage denial
   }
 }
 
@@ -121,10 +136,23 @@ function announce(text) {
   srStatus.textContent = text;
 }
 
+function formatBytes(bytes) {
+  if (typeof bytes !== "number" || Number.isNaN(bytes)) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 function syncMetaBadges() {
   transportBadge.textContent = TRANSPORT_LABELS[state.transport] || state.transport;
+  enterModeBadge.textContent =
+    state.enterBehavior === "newline" ? "Enter: newline" : "Enter: send";
   sessionBadge.textContent = `session: ${state.sessionId}`;
   settingsSessionId.textContent = state.sessionId;
+  chatInput.placeholder =
+    state.enterBehavior === "newline"
+      ? "Multiline message… (Enter for newline, tap Send; @ to reference attached files)"
+      : "Message Non-NN Assistant… (Shift+Enter for newline; @ to reference attached files)";
 }
 
 /* ---------- Theme handling (matches dark-mode-toggle guidance) ---------- */
@@ -186,13 +214,6 @@ if (!("closedBy" in HTMLDialogElement.prototype)) {
 settingsDialog.addEventListener("close", () => {
   settingsDialog.returnValue = "";
 });
-
-settingsDialog.addEventListener("toggle", () => {
-  if (settingsDialog.open) {
-    void refreshSessionInfo();
-    void checkHealth();
-  }
-});
 settingsOpenBtn.addEventListener("click", () => {
   void refreshSessionInfo();
   void checkHealth();
@@ -208,7 +229,7 @@ function syncTraceMode() {
       try {
         if (traceDrawer.matches(":popover-open")) traceDrawer.hidePopover();
       } catch {
-        // Ignore if unsupported
+        // Ignore
       }
       traceDrawer.removeAttribute("popover");
     }
@@ -221,8 +242,7 @@ function syncTraceMode() {
     appShell.classList.remove("trace-collapsed");
     traceDrawer.setAttribute("popover", "manual");
     traceDrawer.setAttribute("role", "dialog");
-    const isOpen = traceDrawer.hasAttribute("aria-modal");
-    traceToggle.setAttribute("aria-expanded", String(isOpen));
+    traceToggle.setAttribute("aria-expanded", String(traceDrawer.hasAttribute("aria-modal")));
   }
 }
 
@@ -311,28 +331,241 @@ traceToggle.addEventListener("click", () => {
     void openTraceDrawer();
   }
 });
-
 traceClose.addEventListener("click", closeTraceDrawer);
 traceDrawer.addEventListener("click", (event) => {
-  if (!desktopQuery.matches && !traceSheet.contains(event.target)) {
-    closeTraceDrawer();
-  }
+  if (!desktopQuery.matches && !traceSheet.contains(event.target)) closeTraceDrawer();
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !mentionMenu.hidden) {
+    hideMentionMenu();
+    return;
+  }
   if (event.key === "Escape" && !desktopQuery.matches && traceDrawer.hasAttribute("aria-modal")) {
     closeTraceDrawer();
   }
 });
 desktopQuery.addEventListener("change", syncTraceMode);
 
-/* ---------- Health polling ---------- */
-function formatBytes(bytes) {
-  if (typeof bytes !== "number" || Number.isNaN(bytes)) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+/* ---------- Multi-file upload & @filename autocomplete ---------- */
+function showAttachmentError(msg) {
+  if (!msg) {
+    attachmentError.textContent = "";
+    attachmentError.hidden = true;
+  } else {
+    attachmentError.textContent = msg;
+    attachmentError.hidden = false;
+  }
 }
 
+function renderAttachments() {
+  if (!state.attachments.length) {
+    attachmentTray.replaceChildren();
+    attachmentTray.hidden = true;
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  state.attachments.forEach((att, idx) => {
+    const chip = document.createElement("span");
+    chip.className = "att-chip";
+
+    const insertBtn = document.createElement("button");
+    insertBtn.type = "button";
+    insertBtn.className = "att-insert";
+    insertBtn.textContent = `@${att.name}`;
+    insertBtn.title = `Insert @${att.name} into message`;
+    insertBtn.addEventListener("click", () => insertAtCursor(`@${att.name} `));
+
+    const sizeSpan = document.createElement("span");
+    sizeSpan.className = "att-size";
+    sizeSpan.textContent = formatBytes(att.size);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "att-remove";
+    removeBtn.textContent = "×";
+    removeBtn.setAttribute("aria-label", `Remove ${att.name}`);
+    removeBtn.addEventListener("click", () => {
+      state.attachments.splice(idx, 1);
+      showAttachmentError("");
+      renderAttachments();
+      hideMentionMenu();
+    });
+
+    chip.append(insertBtn, sizeSpan, removeBtn);
+    frag.appendChild(chip);
+  });
+  attachmentTray.replaceChildren(frag);
+  attachmentTray.hidden = false;
+}
+
+function insertAtCursor(text) {
+  const start = chatInput.selectionStart ?? chatInput.value.length;
+  const end = chatInput.selectionEnd ?? chatInput.value.length;
+  const before = chatInput.value.slice(0, start);
+  const after = chatInput.value.slice(end);
+  chatInput.value = before + text + after;
+  const pos = start + text.length;
+  chatInput.setSelectionRange(pos, pos);
+  chatInput.focus();
+}
+
+function sanitizeFileName(rawName) {
+  return String(rawName || "file.txt")
+    .replace(/\\/g, "/")
+    .split("/")
+    .pop()
+    .replace(/[^A-Za-z0-9._\-]/g, "_")
+    .slice(0, 120) || "file.txt";
+}
+
+async function addFiles(fileList) {
+  showAttachmentError("");
+  const incoming = Array.from(fileList || []);
+  if (!incoming.length) return;
+
+  let totalBytes = state.attachments.reduce((acc, a) => acc + a.size, 0);
+  const errors = [];
+
+  for (const file of incoming) {
+    if (state.attachments.length >= MAX_ATTACHMENTS) {
+      errors.push(`Maximum ${MAX_ATTACHMENTS} files attached.`);
+      break;
+    }
+    const cleanName = sanitizeFileName(file.name);
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      errors.push(`${cleanName} exceeds 100 KB text limit.`);
+      continue;
+    }
+    if (totalBytes + file.size > MAX_ATTACHMENT_BYTES) {
+      errors.push(`Total attachments exceed 100 KB limit.`);
+      break;
+    }
+    // Text-only safety check in the current classical pipeline (PDF/OCR tracked as future plan).
+    const looksText =
+      !file.type ||
+      file.type.startsWith("text/") ||
+      /\.(txt|md|markdown|csv|json|log|py|js|ts|html|css|xml|yaml|yml|toml|ini|cfg)$/i.test(cleanName);
+    if (!looksText) {
+      errors.push(`${cleanName}: binary format not supported yet (text/code files only).`);
+      continue;
+    }
+    const text = await file.text();
+    if (text.includes("\0")) {
+      errors.push(`${cleanName}: appears to be binary.`);
+      continue;
+    }
+    state.attachments.push({
+      name: cleanName,
+      mime: file.type || "text/plain",
+      size: file.size,
+      text,
+    });
+    totalBytes += file.size;
+  }
+
+  renderAttachments();
+  if (errors.length) showAttachmentError(errors.join(" "));
+}
+
+attachBtn.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  void addFiles(fileInput.files);
+  fileInput.value = "";
+});
+
+newlineBtn.addEventListener("click", () => insertAtCursor("\n"));
+
+// Drag-and-drop file attachment onto composer area
+for (const evName of ["dragenter", "dragover"]) {
+  composerWrap.addEventListener(evName, (e) => {
+    e.preventDefault();
+    composerWrap.classList.add("is-dragover");
+  });
+}
+for (const evName of ["dragleave", "drop"]) {
+  composerWrap.addEventListener(evName, (e) => {
+    e.preventDefault();
+    composerWrap.classList.remove("is-dragover");
+  });
+}
+composerWrap.addEventListener("drop", (e) => {
+  if (e.dataTransfer?.files?.length) void addFiles(e.dataTransfer.files);
+});
+
+function hideMentionMenu() {
+  state.mentionMatches = [];
+  state.mentionRange = null;
+  mentionMenu.replaceChildren();
+  mentionMenu.hidden = true;
+}
+
+function applyMentionChoice(name) {
+  if (!state.mentionRange) return;
+  const { start, end } = state.mentionRange;
+  const before = chatInput.value.slice(0, start);
+  const after = chatInput.value.slice(end);
+  const insert = `@${name} `;
+  chatInput.value = before + insert + after;
+  const pos = start + insert.length;
+  chatInput.setSelectionRange(pos, pos);
+  hideMentionMenu();
+  chatInput.focus();
+}
+
+function renderMentionMenu() {
+  if (!state.mentionMatches.length) {
+    hideMentionMenu();
+    return;
+  }
+  const frag = document.createDocumentFragment();
+  state.mentionMatches.forEach((att, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "mention-item";
+    btn.setAttribute("role", "option");
+    btn.setAttribute("aria-selected", String(idx === state.mentionIndex));
+
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = `@${att.name}`;
+    const sizeSpan = document.createElement("span");
+    sizeSpan.className = "att-size";
+    sizeSpan.textContent = formatBytes(att.size);
+    btn.append(nameSpan, sizeSpan);
+    btn.addEventListener("click", () => applyMentionChoice(att.name));
+    frag.appendChild(btn);
+  });
+  mentionMenu.replaceChildren(frag);
+  mentionMenu.hidden = false;
+}
+
+function updateMentionSuggestions() {
+  if (!state.attachments.length) {
+    hideMentionMenu();
+    return;
+  }
+  const cursor = chatInput.selectionStart ?? chatInput.value.length;
+  const before = chatInput.value.slice(0, cursor);
+  const match = /(^|\s)@([A-Za-z0-9._\-]*)$/.exec(before);
+  if (!match) {
+    hideMentionMenu();
+    return;
+  }
+  const query = match[2].toLowerCase();
+  const matches = state.attachments.filter((a) => a.name.toLowerCase().includes(query));
+  if (!matches.length) {
+    hideMentionMenu();
+    return;
+  }
+  state.mentionMatches = matches;
+  state.mentionIndex = Math.min(state.mentionIndex, matches.length - 1);
+  state.mentionRange = { start: cursor - query.length - 1, end: cursor };
+  renderMentionMenu();
+}
+
+chatInput.addEventListener("input", updateMentionSuggestions);
+chatInput.addEventListener("click", updateMentionSuggestions);
+
+/* ---------- Health polling ---------- */
 async function checkHealth() {
   try {
     const resp = await fetch(apiUrl("/health"), { cache: "no-store" });
@@ -399,7 +632,12 @@ function renderTrace(record) {
     li.className = "trace-item";
 
     const details = document.createElement("details");
-    if (ev.stage === "identify_language_and_script" || ev.stage === "verify" || ev.stage === "route") {
+    if (
+      ev.stage === "identify_language_and_script" ||
+      ev.stage === "verify" ||
+      ev.stage === "route" ||
+      ev.stage === "realise"
+    ) {
       details.open = true;
     }
 
@@ -438,7 +676,14 @@ function scrollToBottom() {
   chatViewport.scrollTop = chatViewport.scrollHeight;
 }
 
-function appendUserMessage(text) {
+function makePill(text, variant = "") {
+  const span = document.createElement("span");
+  span.className = variant ? `pill pill-${variant}` : "pill";
+  span.textContent = text;
+  return span;
+}
+
+function appendUserMessage(text, sentAttachments) {
   emptyState.hidden = true;
   const article = document.createElement("article");
   article.className = "msg msg-user";
@@ -446,8 +691,16 @@ function appendUserMessage(text) {
   const bubble = document.createElement("div");
   bubble.className = "msg-bubble";
   bubble.textContent = text;
-
   article.appendChild(bubble);
+
+  if (sentAttachments && sentAttachments.length) {
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    for (const att of sentAttachments) {
+      meta.appendChild(makePill(`@${att.name}`));
+    }
+    article.appendChild(meta);
+  }
   messagesEl.appendChild(article);
   scrollToBottom();
 }
@@ -477,9 +730,7 @@ function createAssistantMessageShell(traceId) {
   inspectBtn.textContent = "Inspect trace";
   inspectBtn.addEventListener("click", () => {
     renderTrace(state.turnsByTrace.get(traceId));
-    if (!desktopQuery.matches || !state.desktopTraceOpen) {
-      void openTraceDrawer();
-    }
+    if (!desktopQuery.matches || !state.desktopTraceOpen) void openTraceDrawer();
   });
   meta.appendChild(inspectBtn);
 
@@ -489,13 +740,6 @@ function createAssistantMessageShell(traceId) {
   return { body, meta, citationsEl };
 }
 
-function makePill(text, variant = "") {
-  const span = document.createElement("span");
-  span.className = variant ? `pill pill-${variant}` : "pill";
-  span.textContent = text;
-  return span;
-}
-
 function finalizeAssistantMeta(shell, payload, traceId) {
   const inspectBtn = document.createElement("button");
   inspectBtn.type = "button";
@@ -503,9 +747,7 @@ function finalizeAssistantMeta(shell, payload, traceId) {
   inspectBtn.textContent = "Inspect trace";
   inspectBtn.addEventListener("click", () => {
     renderTrace(state.turnsByTrace.get(traceId));
-    if (!desktopQuery.matches || !state.desktopTraceOpen) {
-      void openTraceDrawer();
-    }
+    if (!desktopQuery.matches || !state.desktopTraceOpen) void openTraceDrawer();
   });
 
   const nodes = [];
@@ -591,9 +833,9 @@ function parseSseBuffer(buffer, onEvent) {
   return remaining;
 }
 
-async function sendMessage(rawText) {
+async function sendMessage(rawText, sentAttachments) {
   stopActiveRequest();
-  appendUserMessage(rawText);
+  appendUserMessage(rawText, sentAttachments);
 
   const traceId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   const liveRecord = {
@@ -614,12 +856,21 @@ async function sendMessage(rawText) {
 
   const handleTrace = (ev) => {
     liveRecord.trace.push(ev);
-    if (ev.stage === "identify_language_and_script") {
-      liveRecord.language = ev.evidence;
-    } else if (ev.stage === "route") {
-      liveRecord.route_class = ev.decision;
-    }
+    if (ev.stage === "identify_language_and_script") liveRecord.language = ev.evidence;
+    else if (ev.stage === "route") liveRecord.route_class = ev.decision;
     if (state.latestTraceId === traceId) renderTrace(liveRecord);
+  };
+
+  const handleDag = (dag) => {
+    if (!streamedAnswer) {
+      shell.body.textContent = `Task ${dag.task_id} (${dag.source}) done…`;
+    }
+  };
+
+  const handleGate = (gate) => {
+    if (!streamedAnswer) {
+      shell.body.textContent = `Verification gate: ${gate.passed ? "pass" : "fail"}…`;
+    }
   };
 
   const handleToken = (payload) => {
@@ -646,6 +897,7 @@ async function sendMessage(rawText) {
     session_id: state.sessionId,
     text: rawText,
     options: {},
+    attachments: sentAttachments || [],
   });
 
   try {
@@ -675,6 +927,8 @@ async function sendMessage(rawText) {
         const es = new EventSource(apiUrl(`/events/${encodeURIComponent(task_id)}`));
         state.activeEventSource = es;
         es.addEventListener("trace", (e) => handleTrace(JSON.parse(e.data)));
+        es.addEventListener("dag", (e) => handleDag(JSON.parse(e.data)));
+        es.addEventListener("gate", (e) => handleGate(JSON.parse(e.data)));
         es.addEventListener("token", (e) => handleToken(JSON.parse(e.data)));
         es.addEventListener("done", (e) => {
           handleDone(JSON.parse(e.data));
@@ -707,6 +961,8 @@ async function sendMessage(rawText) {
         buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
         buffer = parseSseBuffer(buffer, (eventName, data) => {
           if (eventName === "trace") handleTrace(data);
+          else if (eventName === "dag") handleDag(data);
+          else if (eventName === "gate") handleGate(data);
           else if (eventName === "token") handleToken(data);
           else if (eventName === "done") handleDone(data);
         });
@@ -731,22 +987,56 @@ async function sendMessage(rawText) {
   }
 }
 
-/* ---------- IME-safe Enter-to-submit ---------- */
+/* ---------- IME-safe Enter handling + @mention navigation ---------- */
 chatInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    if (event.isComposing || event.keyCode === 229) {
+  if (!mentionMenu.hidden && state.mentionMatches.length) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      state.mentionIndex = (state.mentionIndex + 1) % state.mentionMatches.length;
+      renderMentionMenu();
       return;
     }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      state.mentionIndex =
+        (state.mentionIndex - 1 + state.mentionMatches.length) % state.mentionMatches.length;
+      renderMentionMenu();
+      return;
+    }
+    if (event.key === "Tab" || (event.key === "Enter" && !event.isComposing && event.keyCode !== 229)) {
+      event.preventDefault();
+      applyMentionChoice(state.mentionMatches[state.mentionIndex].name);
+      return;
+    }
+  }
+
+  if (state.enterBehavior === "newline") {
+    return; // Native Enter inserts newline; explicit Send button or Ctrl/Cmd+Enter submits
+  }
+
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    chatForm.requestSubmit();
+    return;
+  }
+
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    if (event.isComposing || event.keyCode === 229) return;
     chatForm.requestSubmit();
   }
 });
 
 chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  hideMentionMenu();
   const text = chatInput.value;
+  const sentAttachments = state.attachments.slice();
   chatInput.value = "";
-  void sendMessage(text);
+  state.attachments = [];
+  renderAttachments();
+  showAttachmentError("");
+  void sendMessage(text, sentAttachments);
   chatInput.focus();
 });
 
@@ -755,7 +1045,7 @@ stopBtn.addEventListener("click", stopActiveRequest);
 starterPrompts.addEventListener("click", (event) => {
   const btn = event.target.closest("button[data-prompt]");
   if (!btn) return;
-  void sendMessage(btn.dataset.prompt || "");
+  void sendMessage(btn.dataset.prompt || "", []);
 });
 
 /* ---------- Session & Settings ---------- */
@@ -765,6 +1055,9 @@ function startNewSession() {
   writeStorage(STORAGE_KEYS.sessionId, state.sessionId);
   state.turnsByTrace.clear();
   state.latestTraceId = null;
+  state.attachments = [];
+  renderAttachments();
+  hideMentionMenu();
   messagesEl.replaceChildren(emptyState);
   emptyState.hidden = false;
   renderTrace(null);
@@ -804,7 +1097,7 @@ clearSessionBtn.addEventListener("click", async () => {
       method: "DELETE",
     });
   } catch {
-    // Ignore when offline; still reset local view
+    // Ignore when offline
   }
   startNewSession();
   void refreshSessionInfo();
@@ -831,8 +1124,10 @@ saveSettingsBtn.addEventListener("click", () => {
   }
 
   state.transport = transportSelect.value;
+  state.enterBehavior = enterBehaviorSelect.value;
   writeStorage(STORAGE_KEYS.backendUrl, state.backendUrl);
   writeStorage(STORAGE_KEYS.transport, state.transport);
+  writeStorage(STORAGE_KEYS.enterBehavior, state.enterBehavior);
 
   const selectedTheme = document.querySelector('input[name="theme"]:checked')?.value || "system";
   applyThemeOverride(selectedTheme);
@@ -846,6 +1141,7 @@ const initialTheme = readStorage(STORAGE_KEYS.colorScheme);
 updateSystemThemeLabel();
 applyThemeOverride(initialTheme === "light" || initialTheme === "dark" ? initialTheme : "system");
 transportSelect.value = state.transport;
+enterBehaviorSelect.value = state.enterBehavior;
 backendUrlInput.value = state.backendUrl;
 syncMetaBadges();
 syncTraceMode();

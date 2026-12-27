@@ -16,7 +16,10 @@ from assistant.pipeline.ranker import rank_candidates
 from assistant.sources.base import SourceError
 from assistant.sources.registry import SourceRegistry
 from assistant.storage.session import SessionStore
+from assistant.tools.inference import FactTuple, SymbolicEngine
+from assistant.tools.maths import solve_maths, try_currency_parse
 from assistant.types import (
+    Attachment,
     Citation,
     LanguageInfo,
     SemanticFrame,
@@ -26,10 +29,11 @@ from assistant.types import (
 )
 
 _PENDING_ADAPTER_MILESTONE: dict[str, str] = {
-    "procedural": "Milestone 3/4 (step extraction planner)",
-    "computation": "Milestone 4 (SymPy maths & unit conversion)",
+    "procedural": "Milestone 4/5 (step extraction planner)",
     "creative": "Milestone 5 (Tracery grammar & CMUdict)",
 }
+_SYMBOLIC_ENGINE = SymbolicEngine(max_depth=4)
+_MENTION_RE = re.compile(r"@([A-Za-z0-9._\-]+)")
 
 _STOPWORDS = frozenset(
     {
@@ -93,6 +97,9 @@ async def execute_plan(
     session: SessionState,
     session_store: SessionStore,
     sources: SourceRegistry | None = None,
+    *,
+    attachments: list[Attachment] | None = None,
+    on_task_done: Any = None,
 ) -> list[TaskResult]:
     """Execute independent tasks concurrently within the plan budget."""
     results: dict[str, TaskResult] = {}
@@ -111,14 +118,23 @@ async def execute_plan(
             break
         remaining = max(0.05, deadline_s - (time.perf_counter() - started_all))
         coros = [
-            _run_single_task(node.id, node.args, frame, lang, session, session_store, sources)
+            _run_single_task(
+                node.id,
+                node.args,
+                frame,
+                lang,
+                session,
+                session_store,
+                sources,
+                attachments=attachments or [],
+            )
             for node in ready
         ]
         try:
             batch = await asyncio.wait_for(asyncio.gather(*coros), timeout=remaining)
         except asyncio.TimeoutError:
             for node in ready:
-                results[node.id] = TaskResult(
+                timeout_res = TaskResult(
                     task_id=node.id,
                     value={
                         "kind": "source_unavailable",
@@ -129,11 +145,16 @@ async def execute_plan(
                     source="timeout",
                     elapsed_ms=(time.perf_counter() - started_all) * 1000.0,
                 )
+                results[node.id] = timeout_res
                 pending.pop(node.id, None)
+                if on_task_done is not None:
+                    await on_task_done(timeout_res)
             break
         for node, res in zip(ready, batch):
             results[node.id] = res
             pending.pop(node.id, None)
+            if on_task_done is not None:
+                await on_task_done(res)
 
     return [results[t.id] for t in task_plan.tasks if t.id in results]
 
@@ -627,6 +648,27 @@ async def _execute_weather(
             elapsed_ms=(time.perf_counter() - started) * 1000.0,
         )
 
+    # Symbolic inference rule firing for weather (e.g. umbrella recommendation).
+    fired_rules: list[str] = []
+    derived_advice: str | None = None
+    precip_prob = (fc.get("daily") or {}).get("precip_prob_max")
+    if precip_prob is not None:
+        inf = _SYMBOLIC_ENGINE.forward_chain(
+            [
+                FactTuple(
+                    entity=fc["place"],
+                    relation="precip_prob_max",
+                    value=str(precip_prob),
+                    source="open_meteo",
+                    confidence=0.75 if fc["stale"] else 0.90,
+                )
+            ]
+        )
+        fired_rules = inf.fired_rules
+        for d in inf.derived:
+            if d.relation == "advice":
+                derived_advice = d.value
+
     session.last_entities = [{"name": fc["place"], "type": "place"}]
     return TaskResult(
         task_id=task_id,
@@ -637,11 +679,69 @@ async def _execute_weather(
             "current": fc["current"],
             "daily": fc["daily"],
             "stale": fc["stale"],
+            "derived_advice": derived_advice,
+            "fired_rules": fired_rules,
         },
         confidence=0.75 if fc["stale"] else 0.90,
         source="open_meteo",
         elapsed_ms=(time.perf_counter() - started) * 1000.0,
         citations=[fc["citation"]],
+    )
+
+
+async def _execute_attachments(
+    task_id: str,
+    raw_query: str,
+    attachments: list[Attachment],
+    started: float,
+) -> TaskResult | None:
+    """Summarize or inspect attached text files referenced via @filename (future-plan baseline)."""
+    if not attachments:
+        return None
+    mentions = [m.casefold() for m in _MENTION_RE.findall(raw_query)]
+    low = raw_query.casefold()
+    wants_summary = any(k in low for k in ("summarize", "summarise", "summary", "tldr", "read", "key points"))
+    if not mentions and not wants_summary:
+        return None
+
+    selected = (
+        [a for a in attachments if a.name.casefold() in mentions or any(a.name.casefold().startswith(m) for m in mentions)]
+        if mentions
+        else attachments
+    )
+    if not selected:
+        return TaskResult(
+            task_id=task_id,
+            value={"kind": "not_found", "query": ", ".join(f"@{m}" for m in mentions)},
+            confidence=0.0,
+            source="attachment_miss",
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        )
+
+    summaries: list[dict[str, Any]] = []
+    any_flagged = False
+    for att in selected:
+        scan = sanitize_external_text(att.text)
+        any_flagged = any_flagged or scan.flagged
+        top_sents = summarize_text(scan.sanitized, top_k=3)
+        summaries.append(
+            {
+                "name": att.name,
+                "chars": len(att.text),
+                "words": len(att.text.split()),
+                "summary": top_sents or ([scan.sanitized[:220]] if scan.sanitized else []),
+            }
+        )
+    return TaskResult(
+        task_id=task_id,
+        value={
+            "kind": "attachment_summary",
+            "files": summaries,
+            "injection_flagged": any_flagged,
+        },
+        confidence=0.90,
+        source="attachment_textrank",
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
     )
 
 
@@ -653,9 +753,17 @@ async def _run_single_task(
     session: SessionState,
     session_store: SessionStore,
     sources: SourceRegistry | None,
+    *,
+    attachments: list[Attachment] | None = None,
 ) -> TaskResult:
     started = time.perf_counter()
     intent = frame.intent
+
+    # Handle attached text files referenced via @filename or summary prompt.
+    if attachments:
+        att_res = await _execute_attachments(task_id, frame.target, attachments, started)
+        if att_res is not None:
+            return att_res
 
     if intent == "empty":
         value: dict[str, Any] = {"kind": "empty"}
@@ -835,6 +943,59 @@ async def _run_single_task(
             "source": args.get("source", "wikipedia"),
         }
         conf, src = 0.0, "pending:wikipedia"
+    elif intent == "computation":
+        fx_parsed = try_currency_parse(frame.target)
+        if fx_parsed is not None and sources is not None and sources.frankfurter is not None:
+            amt, src_ccy, dst_ccy = fx_parsed
+            try:
+                fx = await sources.frankfurter.convert(amt, src_ccy, dst_ccy)
+            except SourceError as exc:
+                return TaskResult(
+                    task_id=task_id,
+                    value={"kind": "source_unavailable", "source": "frankfurter", "reason": str(exc)},
+                    confidence=0.0,
+                    source="source_error",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                )
+            if fx is not None:
+                return TaskResult(
+                    task_id=task_id,
+                    value={"kind": "currency", **fx},
+                    confidence=0.78 if fx["stale"] else 0.94,
+                    source="frankfurter",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                    citations=[fx["citation"]],
+                )
+        out = solve_maths(frame.target)
+        if out.kind == "division_by_zero":
+            return TaskResult(
+                task_id=task_id,
+                value={"kind": "division_by_zero", "formatted": out.formatted},
+                confidence=0.0,
+                source="sympy",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            )
+        if not out.ok:
+            return TaskResult(
+                task_id=task_id,
+                value={"kind": "maths_error", "formatted": out.formatted, "error": out.error},
+                confidence=0.0,
+                source="sympy",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            )
+        return TaskResult(
+            task_id=task_id,
+            value={
+                "kind": out.kind,
+                "formatted": out.formatted,
+                "expression": out.expression,
+                "recomputed_ok": out.recomputed_ok,
+                "result": out.value,
+            },
+            confidence=0.98 if out.recomputed_ok else 0.0,
+            source="local_clock" if out.kind == "date_arithmetic" else "sympy",
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        )
     elif intent == "live_data":
         if sources is not None and sources.open_meteo is not None:
             return await _execute_weather(task_id, frame, session, sources, started)
