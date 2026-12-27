@@ -66,15 +66,19 @@ class SessionStore:
               last_intent   TEXT NOT NULL DEFAULT '',
               topic         TEXT NOT NULL DEFAULT '[]',
               profile       TEXT NOT NULL DEFAULT '{}',
+              vars          TEXT NOT NULL DEFAULT '{}',
               turn_count    INTEGER NOT NULL DEFAULT 0,
               updated_at    INTEGER NOT NULL,
               title         TEXT NOT NULL DEFAULT ''
             )
             """
         )
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)")}
-        if "title" not in columns:
+        # Safe online migrations for existing sessions.sqlite3 databases.
+        cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+        if "title" not in cols:
             conn.execute("ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+        if "vars" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN vars TEXT NOT NULL DEFAULT '{}'")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS turns (
@@ -431,6 +435,7 @@ class SessionStore:
             topic=json.loads(row["topic"]),
             turns=turns,
             profile=json.loads(row["profile"]),
+            vars=json.loads(row["vars"]) if "vars" in row.keys() and row["vars"] else {},
             turn_count=int(row["turn_count"]),
         )
 
@@ -439,13 +444,14 @@ class SessionStore:
         now = int(time.time())
         conn.execute(
             """
-            INSERT INTO sessions (session_id, last_entities, last_intent, topic, profile, turn_count, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO sessions (session_id, last_entities, last_intent, topic, profile, vars, turn_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(session_id) DO UPDATE SET
               last_entities = excluded.last_entities,
               last_intent = excluded.last_intent,
               topic = excluded.topic,
               profile = excluded.profile,
+              vars = excluded.vars,
               turn_count = excluded.turn_count,
               updated_at = excluded.updated_at
             """,
@@ -455,6 +461,7 @@ class SessionStore:
                 state.last_intent,
                 json.dumps(state.topic, ensure_ascii=False),
                 json.dumps(state.profile, ensure_ascii=False),
+                json.dumps(state.vars, ensure_ascii=False),
                 state.turn_count,
                 now,
             ),
@@ -510,6 +517,29 @@ class SessionStore:
             "SELECT title FROM sessions WHERE session_id = ?", (session_id,)
         ).fetchone()
         return (row["title"] or "") if row else ""
+
+    def set_var(self, session_id: str, key: str, value: str) -> SessionState:
+        """Persist a session math variable (e.g. a = 190, ans = 200)."""
+        state = self.load(session_id)
+        state.vars[key] = str(value)
+        # Keep bounded (last 40 vars).
+        if len(state.vars) > 40:
+            oldest = next(iter(state.vars))
+            state.vars.pop(oldest, None)
+        self.save_state(state)
+        return state
+
+    def delete_var(self, session_id: str, key: str) -> SessionState:
+        state = self.load(session_id)
+        state.vars.pop(key, None)
+        self.save_state(state)
+        return state
+
+    def clear_vars(self, session_id: str) -> SessionState:
+        state = self.load(session_id)
+        state.vars = {}
+        self.save_state(state)
+        return state
 
     def append_turn(
         self,

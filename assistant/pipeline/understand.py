@@ -71,6 +71,29 @@ _REMEMBER_ME_RE = re.compile(
 )
 _SET_NAME_RE = re.compile(r"\bmy name is\s+([A-Za-z][A-Za-z0-9 '\-]{0,40})", re.IGNORECASE)
 _SET_CITY_RE = re.compile(r"\bi live in\s+([A-Za-z][A-Za-z '\-]{1,40})", re.IGNORECASE)
+_SET_ATTR_RE = re.compile(
+    r"\b(?:remember(?:\s+that)?\s+)?my\s+(age|school|class|grade|birthday|pet|hobby|job|role|country|email|phone|favorite\s+\w+|favourite\s+\w+)\s+is\s+([^?.!\n]{1,60})",
+    re.IGNORECASE,
+)
+_REMEMBER_FACT_RE = re.compile(
+    r"^\s*remember(?:\s+that)?\s+([A-Za-z][A-Za-z0-9 _\-]{1,35})\s+(?:is|=)\s+([^?.!\n]{1,80})",
+    re.IGNORECASE,
+)
+_GET_ATTR_RE = re.compile(
+    r"\bwhat\s+is\s+my\s+(age|school|class|grade|birthday|pet|hobby|job|role|country|city|email|phone|favorite\s+\w+|favourite\s+\w+)\b",
+    re.IGNORECASE,
+)
+_VAR_LIST_RE = re.compile(r"^\s*(?:show|list|what\s+are)\s+(?:my\s+|all\s+)?(?:math\s+|maths\s+)?(?:vars|variables)\s*[?.!]*$", re.IGNORECASE)
+_VAR_CLEAR_RE = re.compile(r"^\s*(?:clear|reset|forget)\s+(?:all\s+)?(?:my\s+)?(?:math\s+|maths\s+)?(?:vars|variables)\s*[?.!]*$", re.IGNORECASE)
+_VAR_FORGET_ONE_RE = re.compile(r"^\s*forget\s+(?:variable\s+)?([a-zA-Z][a-zA-Z0-9_]{0,15})\s*[?.!]*$", re.IGNORECASE)
+_VAR_ASSIGN_RE = re.compile(
+    r"^(?:(?:if|let|set|suppose|assume|given|where)\s+)?([a-zA-Z][a-zA-Z0-9_]{0,15})\s*(?<![=!<>])=(?!=)\s*.+",
+    re.IGNORECASE,
+)
+_FOLLOWUP_MATH_RE = re.compile(
+    r"^(?:now\s+|then\s+)?(?:add|plus|subtract|minus|multiply(?:\s+(?:it|that|this|ans))?(?:\s+by)?|times|divide(?:\s+(?:it|that|this|ans))?(?:\s+by)?)\s+[+-]?\d|^(?:now\s+|then\s+)?(?:double|triple|square|halve)\s+(?:it|that|this|ans)\b",
+    re.IGNORECASE,
+)
 
 _DATETIME_RE = re.compile(
     r"\b(?:(?:what is|tell me)?\s*(?:today'?s?|current)?\s*date\s+and\s+time|time\s+and\s+date)\b",
@@ -118,23 +141,47 @@ _SUMMARIZE_INLINE_RE = re.compile(
 )
 
 _COMPUTE_RE = re.compile(
-    r"(?:\d+(?:\.\d+)?\s*(?:%|percent|percentage)\s+of\s+[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|"
-    r"[a-z0-9)]\s*[+\-*/^]\s*[a-z0-9(].*=|"
+    r"(?:\d+(?:\.\d+)?\s*(?:%|percent|percentage)\s+of\s+[\d,]+|^\s*[\d\s+\-*/().^~<>!=&|]+\s*$|"
+    r"[a-z0-9)]\s*(?:[+*/^%<>]|==|!=|<=|>=|//|<<|>>)\s*[a-z0-9(\-]|"
+    r"\d\s*-\s*\d|"
+    r"\b\d+\s+if\b.+\belse\b|^\s*.+\s+if\s+.+[<>=!].+\belse\b|"
+    r"\b(?:true|false|\d)\s+(?:and|or)\s+(?:true|false|\d|\()|\bnot\s+(?:true|false|\d|\()|"
+    r"(?:\d|[a-z])\s*(?:[<>=!]=?|\s+and\s+|\s+or\s+)\s*(?:\d|[a-z])\s*\?[^?\n]+:\s*[^:\n]+|"
+    r"₹\s*\d+|\d+\s*₹|\brs\.?\s*\d+|"
     r"\b(?:what is|what's|whats|how much is|evaluate)\s+[-+]?[\d\s+\-*/().^%]+$|"
-    r"\b(?:calculate|compute|convert|solve|factorial|average of|mean of|median of|mode of|ratio of|"
-    r"perimeter of|area of|circumference of|volume of|days?\s+(?:between|until|left\s+until)|how old\b|"
-    r"square\s+root|cube\s+root|sqrt|cbrt|log\s+base|log\s+\d|derivative|differentiate|integral|integrate|"
+    r"\b(?:calculate|compute|convert|solve|evaluate|factorial|average\s+of|mean\s+of|median\s+of|mode\s+of|ratio\s+of|"
+    r"perimeter\s+of|area\s+of|circumference\s+of|volume\s+of|days?\s+(?:between|until|left\s+until)|how\s+old\b|"
+    r"square\s+root|cube\s+root|sqrt|cbrt|log\s+base|log\s+\d+|derivative|differentiate|integral|integrate|"
     r"prime\s+factor|is\s+\d+\s+(?:a\s+)?prime|prime\s+number|gcd|hcf|greatest common divisor|lcm|round\s+\d|"
     r"\d+\s+choose\s+\d+|percentage\s+(?:increase|decrease)|%\s*off|percent\s+off|is\s+what\s+percent\s+of|"
     r"increase\s+\d+\s+by|decrease\s+\d+\s+by|simple\s+interest|compound\s+interest|"
     r"divided\s+by|divide\s+by|divide|multiplied\s+by|multiply|plus|minus|times|"
     r"to\s+the\s+power\s+of|squared|cubed|how\s+many\s+\w+\s+in\s+\d+|"
+    r"add\s+\d+|subtract\s+\d+|take\s+away\s+\d+|product\s+of|sum\s+of|"
+    r"share\s+\d+|distribute\s+\d+|\d+\s+[a-z\s]{0,20}(?:shared|divided|distributed)\s+(?:equally\s+)?(?:among|between|into)|"
+    r"difference\s+between\s+[+-]?\d+|how\s+many\s+more\s+is\s+[+-]?\d+\s+than\s+[+-]?\d+|"
+    r"place\s+value|face\s+value|expanded\s+form|standard\s+form|short\s+form|number\s+name|in\s+(?:number\s+)?words|successor|predecessor|"
+    r"table\s+(?:of|for)\s+\d+|multiplication\s+table|"
+    r"odd\s+or\s+even|even\s+or\s+odd|round\s+(?:off\s+)?\d+|skip\s+count|arrange\s+\d+|sort\s+\d+|order\s+\d+|"
+    r"(?:largest|greatest|biggest|smallest)\s+(?:\d+[\s\-]*digit\s+)?number|"
+    r"roman\s+numeral|\bin\s+roman\b|\bto\s+(?:number|arabic|paise|rupees?|minutes?|hours?|m|cm|mm|km|meters?|metres?|g|kg|grams?|ml|l|litres?)|"
+    r"numerator\s+and\s+denominator|simplify\s+\d+\s*/\s*\d+|reduce\s+\d+\s*/\s*\d+|"
+    r"\d+\s*/\s*\d+\s+of\s+\d+|which\s+(?:fraction\s+)?is\s+(?:bigger|larger|greater|smaller)|"
+    r"is\s+\d+(?:\.\d+)?\s+(?:greater|bigger|larger|less|smaller|equal|odd|even|prime|a\s+leap\s+year)|"
+    r"(?:minutes?|seconds?|hours?|days?|weeks?|months?)\s+(?:are\s+there\s+)?in\s+\d+|"
+    r"(?:half|one[\s\-]half|quarter|one[\s\-]fourth|double|twice|triple|thrice)\s+of\s+\d+|"
+    r"\d+\s+(?:boxes|packets|bags|groups|rows|baskets|trays|crates)\b.*\beach\b|"
+    r"(?:duration|elapsed\s+time|how\s+long|time)\s+(?:between|from)\s+\d{1,2}:\d{2}|"
+    r"(?:sides|corners|vertices|faces|edges)\s+(?:of|does)\s+(?:a|an|the)\s+(?:triangle|square|rectangle|pentagon|hexagon|heptagon|octagon|circle|cube|cuboid|sphere|cylinder|cone|pyramid|prism)|"
+    r"how\s+many\b.*(?:left|remaining|altogether|in\s+total|now|have\s+now|do\s+i\s+have|does\s+\w+\s+have)|what(?:'s|\s+is)\s+left|how\s+much\s+change|\bcost\s+(?:of\s+)?\d+|unitary\s+method|"
+    r"hours?\s+(?:after|before)\s+\d+|minutes?\s+(?:after|before)\s+\d+|"
     r"(?:sin|cos|tan)\s*\(?\s*\d+\s*(?:deg|degree|degrees|°)|"
     r"how\s+\d+\s*(?:/|÷)\s*\d+|explain\s+\d+\s*(?:/|÷)\s*\d+|"
+    r"\d+\s*km\s+\d+\s*m|\d+\s*m\s+\d+\s*cm|\d+\s*cm\s+\d+\s*mm|\d+\s*kg\s+\d+\s*g|"
     r"\d+\s+days?\s+(?:from today|from now|after today|ago)|\d+(?:\.\d+)?\s*m$|"
     r"\d+(?:\.\d+)?\s*(?:km|kilomet(?:er|re)s?|m|cm|mm|miles?|mi|ft|feet|inch(?:es)?|kg|kilograms?|g|grams?|"
     r"lb|lbs|pounds?|oz|ounces?|litres?|liters?|ml|celsius|fahrenheit|knots?)\s+(?:to|in|into)\s+[a-z°]+)\b|"
-    r"\d+\s*!\s*$|\d+\s*\^\s*\d+)",
+    r"\d+\s*!\s*$|\d+\s*\^\s*\d+|-?\d+,\s*-?\d+,\s*-?\d+,\s*\?)",
     re.IGNORECASE,
 )
 _DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+)\b", re.IGNORECASE)
@@ -375,6 +422,43 @@ def understand(
             constraint={**base_constraint, "value": city_match.group(1).strip(" .,!?")},
             confidence=0.94,
         )
+    attr_match = _SET_ATTR_RE.search(working_raw)
+    if attr_match:
+        return SemanticFrame(
+            intent="profile_set",
+            target=attr_match.group(1).strip().casefold(),
+            constraint={**base_constraint, "value": attr_match.group(2).strip(" .,!?")},
+            confidence=0.93,
+        )
+    rem_match = _REMEMBER_FACT_RE.match(working_raw)
+    if rem_match:
+        return SemanticFrame(
+            intent="profile_set",
+            target=rem_match.group(1).strip().casefold(),
+            constraint={**base_constraint, "value": rem_match.group(2).strip(" .,!?")},
+            confidence=0.92,
+        )
+    get_attr_match = _GET_ATTR_RE.search(working_raw)
+    if get_attr_match:
+        return SemanticFrame(
+            intent="memory_attr_get",
+            target=get_attr_match.group(1).strip().casefold(),
+            constraint=base_constraint,
+            confidence=0.94,
+        )
+
+    # Multi-turn math variable inspection/clear/assignment
+    if _VAR_LIST_RE.search(working_raw):
+        return SemanticFrame(intent="var_list", target=working_raw, constraint=base_constraint, confidence=0.95)
+    if _VAR_CLEAR_RE.search(working_raw):
+        return SemanticFrame(intent="var_clear", target=working_raw, constraint=base_constraint, confidence=0.95)
+    m_forget = _VAR_FORGET_ONE_RE.match(working_raw)
+    if m_forget and m_forget.group(1).casefold() in {k.casefold() for k in session.vars}:
+        return SemanticFrame(intent="var_forget", target=m_forget.group(1), constraint=base_constraint, confidence=0.94)
+    if _VAR_ASSIGN_RE.match(working_raw) and not working_raw.casefold().startswith(("remember ", "my name ", "my age ")):
+        return SemanticFrame(intent="computation", target=working_raw, constraint=base_constraint, confidence=0.90)
+    if session.vars and _FOLLOWUP_MATH_RE.match(normalize_word_numbers(working_raw)):
+        return SemanticFrame(intent="computation", target=working_raw, constraint=base_constraint, confidence=0.90)
 
     if _WHO_AM_I_RE.search(text_for_match):
         return SemanticFrame(intent="memory_who_am_i", constraint=base_constraint, confidence=0.94)
@@ -522,9 +606,22 @@ def understand(
             intent="place", target=target_text, constraint=pslots, entities=slots.places, confidence=0.80
         )
     norm_math_text = normalize_word_numbers(text_for_match)
-    if _COMPUTE_RE.search(text_for_match) or _COMPUTE_RE.search(norm_math_text):
-        math_target = text_for_match if norm.spell_changes else target_text
-        return SemanticFrame(intent="computation", target=math_target, constraint=base_constraint, confidence=0.84)
+    m_var_get = re.match(r"^\s*(?:what(?:'s|\s+is)|value\s+of|show)\s+([a-zA-Z][a-zA-Z0-9_]{0,15})\s*[?.!]*$", working_raw, re.IGNORECASE)
+    if (
+        (m_var_get and m_var_get.group(1).casefold() in {k.casefold() for k in session.vars if k != "ans"})
+        or _COMPUTE_RE.search(text_for_match)
+        or _COMPUTE_RE.search(norm_math_text)
+        or _COMPUTE_RE.search(working_raw)
+        or (session.vars and any(re.search(rf"\b{re.escape(v)}\b", working_raw, re.IGNORECASE) for v in session.vars if v != "ans") and re.search(r"[+\-*/^%<>!=]|add|subtract|multiply|divide|compare", working_raw, re.IGNORECASE))
+    ):
+        # Preserve raw casing/punctuation for Roman numerals, ternary `? :`, and variable names.
+        math_target = working_raw if (
+            m_var_get
+            or any(ch in working_raw for ch in ("?", ":", "<", ">", "=", "₹"))
+            or re.search(r"\b[IVXLCDM]{2,}\b", working_raw)
+            or (session.vars and any(re.search(rf"\b{re.escape(v)}\b", working_raw, re.IGNORECASE) for v in session.vars if v != "ans"))
+        ) else (text_for_match if norm.spell_changes else target_text)
+        return SemanticFrame(intent="computation", target=math_target, constraint=base_constraint, confidence=0.86)
     if _DEFINE_RE.search(text_for_match):
         dslots = dict(base_constraint)
         dm = _DEFINE_TERM_RE.search(target_text)

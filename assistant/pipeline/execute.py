@@ -1090,6 +1090,25 @@ async def _run_single_task(
         name = session.profile.get("name")
         value = {"kind": "memory_who_am_i", "name": name}
         conf, src = (0.95 if name else 0.70), "session_store"
+    elif intent == "memory_attr_get":
+        key = frame.target
+        val = session.profile.get(key)
+        value = {"kind": "memory_attr_get", "key": key, "value": val}
+        conf, src = (0.95 if val else 0.70), "session_store"
+    elif intent == "var_list":
+        value = {"kind": "var_list", "vars": dict(session.vars)}
+        conf, src = 0.95, "session_store"
+    elif intent == "var_clear":
+        updated = session_store.clear_vars(session.session_id)
+        session.vars = updated.vars
+        value = {"kind": "var_clear"}
+        conf, src = 0.95, "session_store"
+    elif intent == "var_forget":
+        matched_key = next((k for k in session.vars if k.casefold() == frame.target.casefold()), frame.target)
+        updated = session_store.delete_var(session.session_id, matched_key)
+        session.vars = updated.vars
+        value = {"kind": "var_forget", "key": matched_key}
+        conf, src = 0.95, "session_store"
     elif intent == "memory_profile_dump":
         value = {"kind": "memory_profile_dump", "profile": dict(session.profile)}
         conf, src = 0.95, "session_store"
@@ -1309,13 +1328,20 @@ async def _run_single_task(
                     elapsed_ms=(time.perf_counter() - started) * 1000.0,
                     citations=[fx["citation"]],
                 )
-        out = solve_maths(frame.target)
+        out = solve_maths(frame.target, variables=session.vars, options=options)
+        if out.assign_var is not None:
+            vk, vv = out.assign_var
+            updated = session_store.set_var(session.session_id, vk, vv)
+            session.vars = updated.vars
+        if out.ok and out.last_answer is not None:
+            updated = session_store.set_var(session.session_id, "ans", out.last_answer)
+            session.vars = updated.vars
         if out.kind == "division_by_zero":
             return TaskResult(
                 task_id=task_id,
                 value={"kind": "division_by_zero", "formatted": out.formatted},
                 confidence=0.0,
-                source="sympy",
+                source="safe_math",
                 elapsed_ms=(time.perf_counter() - started) * 1000.0,
             )
         if not out.ok:
@@ -1323,7 +1349,7 @@ async def _run_single_task(
                 task_id=task_id,
                 value={"kind": "maths_error", "formatted": out.formatted, "error": out.error},
                 confidence=0.0,
-                source="sympy",
+                source="safe_math",
                 elapsed_ms=(time.perf_counter() - started) * 1000.0,
             )
         return TaskResult(
@@ -1334,9 +1360,10 @@ async def _run_single_task(
                 "expression": out.expression,
                 "recomputed_ok": out.recomputed_ok,
                 "result": out.value,
+                "method": out.method_name,
             },
             confidence=0.98 if out.recomputed_ok else 0.0,
-            source="local_clock" if out.kind == "date_arithmetic" else "sympy",
+            source="local_clock" if out.kind == "date_arithmetic" else ("safe_ast" if out.method_name in {"safe_ast", "variable", "follow_up"} else "icse_sympy"),
             elapsed_ms=(time.perf_counter() - started) * 1000.0,
         )
     elif intent == "live_data":

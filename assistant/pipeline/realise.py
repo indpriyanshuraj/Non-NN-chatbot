@@ -297,6 +297,22 @@ def realise(
         if name:
             return f"From your session profile, you told me your name is **{name}**."
         return "You have not told me your name in this session yet. I only store profile facts you state explicitly."
+    if kind == "memory_attr_get":
+        key = data.get("key", "that")
+        val = data.get("value")
+        if val:
+            return f"From your session profile, you told me your **{key}** is **{val}**."
+        return f"You have not told me your **{key}** in this session yet."
+    if kind == "var_list":
+        vs = data.get("vars") or {}
+        if not vs:
+            return "No math variables are saved in this session yet. Try `a = 190`."
+        lines = [f"- **`{k}`** = `{v}`" for k, v in sorted(vs.items())]
+        return "Saved session math variables:\n" + "\n".join(lines)
+    if kind == "var_clear":
+        return "Cleared all saved math variables for this session."
+    if kind == "var_forget":
+        return f"Removed variable **`{data.get('key', '')}`** from this session."
     if kind == "memory_profile_dump":
         profile = data.get("profile") or {}
         if not profile:

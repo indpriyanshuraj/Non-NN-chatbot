@@ -9,6 +9,7 @@ catches division by zero cleanly, and performs independent recomputation.
 from __future__ import annotations
 
 import datetime as dt
+import keyword
 import math
 import re
 from decimal import ROUND_HALF_UP, Decimal
@@ -25,6 +26,18 @@ from sympy.parsing.sympy_parser import (
 )
 
 from assistant.nlp.numbers import normalize_word_numbers
+from assistant.tools.icse_math import (
+    MethodPrefs,
+    column_add_steps,
+    column_sub_steps,
+    distributive_mul_steps,
+    long_div_steps,
+    parse_method_prefs,
+    render_math_response,
+    try_icse_math,
+)
+from assistant.tools.safe_expr import _fmt_val as _safe_fmt
+from assistant.tools.safe_expr import safe_eval
 
 _X = sp.Symbol("x")
 _Y = sp.Symbol("y")
@@ -45,6 +58,7 @@ _LINEAR_UNITS: dict[str, tuple[str, sp.Rational]] = {
     "kilometer": ("length", sp.Rational(1000)), "kilometers": ("length", sp.Rational(1000)),
     "meter": ("length", sp.Rational(1)), "meters": ("length", sp.Rational(1)),
     "metre": ("length", sp.Rational(1)), "metres": ("length", sp.Rational(1)),
+    "m": ("length", sp.Rational(1)),
     "cm": ("length", sp.Rational(1, 100)), "mm": ("length", sp.Rational(1, 1000)),
     "mi": ("length", sp.Rational(1609344, 1000)), "mile": ("length", sp.Rational(1609344, 1000)),
     "miles": ("length", sp.Rational(1609344, 1000)),
@@ -90,6 +104,10 @@ class ToolOutput:
     recomputed_ok: bool
     expression: str = ""
     error: str = ""
+    assign_var: tuple[str, str] | None = None
+    last_answer: str | None = None
+    method_name: str = "standard"
+    steps: tuple[str, ...] = ()
 
 
 def _format_num(val: sp.Basic) -> str:
@@ -335,11 +353,107 @@ def _explain_fraction(a_s: str, b_s: str) -> ToolOutput:
     )
 
 
-def solve_maths(text: str) -> ToolOutput:
-    """Solve arithmetic, word-numbers, step-by-step division, calculus, geometry, finance & stats."""
+def solve_maths(
+    text: str,
+    *,
+    variables: dict[str, Any] | None = None,
+    options: dict[str, Any] | None = None,
+) -> ToolOutput:
+    """Solve safe AST unary/binary/ternary/comparison, ICSE Class 3 word problems, multi-turn vars & SymPy."""
     raw = text.strip()
     norm_raw = normalize_word_numbers(raw)
     low = norm_raw.casefold()
+    prefs: MethodPrefs = parse_method_prefs(raw, options)
+    var_map: dict[str, Any] = dict(variables or {})
+
+    # Strip trailing method/step directives so expressions parse cleanly.
+    stripped_raw = re.sub(
+        r"\s*(?:,?\s*(?:show\s+steps?|step\s*by\s*step|with\s+steps?|with\s+method|show\s+method|show\s+working|with\s+working|explain\s+steps?|with\s+check|check\s+answer|verify|only\s+answer|direct\s+answer|just\s+(?:the\s+)?answer|no\s+steps|without\s+steps|answer\s+only|short\s+answer|briefly|in\s+detail|in\s+column|(?:using|by)\s+(?:column|long\s+division|distributive|lcm|cross[\s\-]+multipl(?:y|ication)|unitary|mental(?:\s+maths?)?|rounding|formula|check)(?:\s+method)?))\s*[?.!]*$",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    ).strip() or raw
+
+    # A. Multi-turn variable assignment: "a = 190", "if a = 190", "let b = a * 2", "set apples = 12"
+    m_assign = re.match(
+        r"^(?:(?:if|let|set|suppose|assume|given|where)\s+)?([a-zA-Z][a-zA-Z0-9_]{0,15})\s*(?<![=!<>])=(?!=)\s*(.+?)[?.!]*$",
+        stripped_raw,
+        re.IGNORECASE,
+    )
+    if m_assign:
+        vname, rhs_s = m_assign.group(1), m_assign.group(2).strip()
+        # Ensure it's not a reserved word or an equation with the same variable on RHS (e.g. "x = 2*x - 3")
+        rhs_tokens = set(re.findall(r"[a-zA-Z_][a-zA-Z0-9_]*", rhs_s.casefold()))
+        reserved = {"solve", "calculate", "compute", "what", "how", "is", "ans", "true", "false"}
+        if vname.casefold() not in reserved and not keyword.iskeyword(vname.casefold()) and vname.casefold() not in rhs_tokens:
+            ev = safe_eval(rhs_s, variables=var_map, record_steps=True)
+            if ev.ok:
+                val_s = _safe_fmt(ev.value)
+                steps = list(ev.steps) + [f"Saved session variable **`{vname}` = `{val_s}`** (available in follow-up messages)."]
+                ans_line = f"Saved **`{vname}` = `{val_s}`**."
+                if ev.used_vars:
+                    ans_line = f"**`{vname}` = `{val_s}`** (computed from `{rhs_s}`)."
+                return ToolOutput(
+                    ok=True, kind="maths",
+                    value={"variable": vname, "result": val_s},
+                    formatted=render_math_response(ans_line, steps, prefs, method_name="variable"),
+                    recomputed_ok=True,
+                    expression=f"{vname} = {rhs_s}",
+                    assign_var=(vname, val_s),
+                    last_answer=val_s,
+                    method_name="variable",
+                    steps=tuple(steps),
+                )
+
+    # B. Follow-up arithmetic against previous `ans` ("now add 5", "subtract 10", "double it", "add 5 to it")
+    if "ans" in var_map:
+        m_follow = re.match(
+            r"^(?:now\s+|then\s+)?(?:(add|plus)\s+([+-]?\d+(?:\.\d+)?)(?:\s+(?:more|to\s+(?:it|that|this|ans)))?|(subtract|minus)\s+([+-]?\d+(?:\.\d+)?)(?:\s+from\s+(?:it|that|this|ans))?|(multiply(?:\s+(?:it|that|this|ans))?(?:\s+by)?|times)\s+([+-]?\d+(?:\.\d+)?)|(divide(?:\s+(?:it|that|this|ans))?(?:\s+by)?)\s+([+-]?\d+(?:\.\d+)?)|(double|triple|square)\s+(?:it|that|this|ans)|halve\s+(?:it|that|this|ans))\s*[?.!]*$",
+            normalize_word_numbers(stripped_raw).casefold(),
+        )
+        if m_follow:
+            if m_follow.group(1):
+                expr_f = f"ans + {m_follow.group(2)}"
+            elif m_follow.group(3):
+                expr_f = f"ans - {m_follow.group(4)}"
+            elif m_follow.group(5):
+                expr_f = f"ans * {m_follow.group(6)}"
+            elif m_follow.group(7):
+                expr_f = f"ans / {m_follow.group(8)}"
+            elif m_follow.group(9) == "double":
+                expr_f = "ans * 2"
+            elif m_follow.group(9) == "triple":
+                expr_f = "ans * 3"
+            elif m_follow.group(9) == "square":
+                expr_f = "ans ^ 2"
+            else:
+                expr_f = "ans / 2"
+            ev = safe_eval(expr_f, variables=var_map, record_steps=True)
+            if ev.ok:
+                val_s = _safe_fmt(ev.value)
+                return ToolOutput(
+                    ok=True, kind="maths", value={"result": val_s},
+                    formatted=render_math_response(f"`{expr_f}` = **`{val_s}`**.", ev.steps, prefs, method_name="follow_up"),
+                    recomputed_ok=True, expression=expr_f, last_answer=val_s, method_name="follow_up", steps=tuple(ev.steps),
+                )
+
+    # C. ICSE Class 3 chapters, word problems & customizable methods
+    icse_res = try_icse_math(stripped_raw, prefs)
+    if icse_res is not None:
+        if not icse_res.ok:
+            return ToolOutput(ok=False, kind=icse_res.kind, value=None, formatted=icse_res.answer_text, recomputed_ok=False, error=icse_res.kind)
+        last_v = str(icse_res.value.get("result")) if isinstance(icse_res.value, dict) and icse_res.value.get("result") is not None else None
+        if last_v is not None and not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", last_v):
+            last_v = None
+        return ToolOutput(
+            ok=True, kind=icse_res.kind, value=icse_res.value,
+            formatted=render_math_response(icse_res.answer_text, icse_res.steps, prefs, method_name=icse_res.method_name),
+            recomputed_ok=icse_res.recomputed_ok,
+            expression=icse_res.expression or stripped_raw,
+            last_answer=last_v,
+            method_name=icse_res.method_name,
+            steps=tuple(icse_res.steps),
+        )
 
     date_out = try_date_arithmetic(raw)
     if date_out is not None:
@@ -375,6 +489,7 @@ def solve_maths(text: str) -> ToolOutput:
             formatted=f"**{_format_num(p)}% of {_format_num(base)} = {_format_num(res)}** (`{p}/100 × {base}`).",
             recomputed_ok=sp.simplify(res - (base * p) / 100) == 0,
             expression=f"({p}/100)*{base}",
+            last_answer=_format_num(res),
         )
 
     # 1b. Percentage change: "percentage increase from 50 to 75"
@@ -795,8 +910,8 @@ def solve_maths(text: str) -> ToolOutput:
         except Exception:
             pass
 
-    # 9. Single equation solving: "solve 2x + 6 = 14" or quadratic "x^2 - 5x + 6 = 0"
-    m_eq = re.search(r"([0-9a-zA-Z\s+\-*/().^]+=[0-9a-zA-Z\s+\-*/().^]+)", eq_source)
+    # 9. Single equation solving: "solve 2x + 6 = 14" or quadratic "x^2 - 5x + 6 = 0" (skip ==, !=, <=, >=)
+    m_eq = re.search(r"([0-9a-zA-Z\s+\-*/().^]+(?<![=!<>])=(?!=)[0-9a-zA-Z\s+\-*/().^]+)", eq_source)
     if m_eq:
         lhs_s, rhs_s = m_eq.group(1).split("=", 1)
         try:
@@ -821,8 +936,54 @@ def solve_maths(text: str) -> ToolOutput:
         except Exception as exc:
             return ToolOutput(ok=False, kind="maths_error", value=None, formatted=f"I could not parse that equation safely ({exc}).", recomputed_ok=False, error=str(exc))
 
-    # 10. Plain / natural-language arithmetic ("89 divide 2", "two plus five", "8/9")
-    expr_candidate = re.sub(r"^(?:calculate|compute|evaluate|what is|find)\s+", "", _normalize_natural_math(raw).casefold()).strip(" ?.!=")
+    # 10. Safe AST evaluator (unary, binary, ternary `a if c else b` / `c ? a : b`, comparisons, session vars!)
+    if stripped_raw.casefold().startswith(("what is ", "calculate ", "compute ", "evaluate ", "check ")):
+        expr_try = re.sub(r"^(?:what\s+is|calculate|compute|evaluate|check)\s+", "", _normalize_natural_math(stripped_raw), flags=re.IGNORECASE).strip(" .!=")
+    else:
+        expr_try = _normalize_natural_math(stripped_raw).strip(" .!=")
+    if expr_try.endswith("?") and ":" not in expr_try:
+        expr_try = expr_try[:-1].strip()
+    ast_ev = safe_eval(expr_try, variables=var_map, record_steps=True)
+    if ast_ev.ok:
+        val_s = _safe_fmt(ast_ev.value)
+        steps = list(ast_ev.steps)
+        # Enrich trivial binary int arithmetic with requested column/distributive/long-division/mental/check steps!
+        m_bin_int = re.fullmatch(r"(\d+)\s*([+\-*/])\s*(\d+)", expr_try.replace(" ", ""))
+        mname = "safe_ast"
+        if m_bin_int:
+            bi_a, bi_op, bi_b = int(m_bin_int.group(1)), m_bin_int.group(2), int(m_bin_int.group(3))
+            if bi_op == "+" and prefs.method == "mental":
+                rnd = int(round(bi_b, -1))
+                steps = [f"Round `{bi_b}` → `{rnd}`", f"`{bi_a} + {rnd} = {bi_a + rnd}`, adjust `{bi_b - rnd:+d}` → **`{bi_a + bi_b}`**"]
+                mname = "mental"
+            elif bi_op == "+" and prefs.method in {"column", "check", "auto"} and prefs.show_steps == "full":
+                steps = column_add_steps(bi_a, bi_b) + ([f"**Check (reverse subtraction):** `{bi_a + bi_b} - {bi_b} = {bi_a}` ✓"] if prefs.method == "check" else [])
+                mname = "check" if prefs.method == "check" else "column"
+            elif bi_op == "-" and prefs.method == "mental":
+                rnd = int(round(bi_b, -1))
+                steps = [f"Round `{bi_b}` → `{rnd}`", f"`{bi_a} - {rnd} = {bi_a - rnd}`, adjust `{rnd - bi_b:+d}` → **`{bi_a - bi_b}`**"]
+                mname = "mental"
+            elif bi_op == "-" and prefs.method in {"column", "check", "auto"} and prefs.show_steps == "full":
+                steps = column_sub_steps(bi_a, bi_b) + ([f"**Check (reverse addition):** `{bi_a - bi_b} + {bi_b} = {bi_a}` ✓"] if prefs.method == "check" else [])
+                mname = "check" if prefs.method == "check" else "column"
+            elif bi_op == "*" and prefs.method in {"distributive", "check", "auto"} and prefs.show_steps == "full":
+                steps = distributive_mul_steps(bi_a, bi_b) + ([f"**Check (reverse division):** `{bi_a * bi_b} ÷ {bi_b} = {bi_a}` ✓"] if prefs.method == "check" and bi_b != 0 else [])
+                mname = "check" if prefs.method == "check" else "distributive"
+            elif bi_op == "/" and prefs.method in {"long_division", "check", "auto"} and prefs.show_steps == "full":
+                steps = long_div_steps(bi_a, bi_b)
+                mname = "long_division"
+        last_v = val_s if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", val_s) else None
+        return ToolOutput(
+            ok=True, kind="maths", value={"result": val_s},
+            formatted=render_math_response(f"`{expr_try}` = **`{val_s}`**.", steps, prefs, method_name=mname),
+            recomputed_ok=True, expression=ast_ev.expression, last_answer=last_v,
+            method_name=mname, steps=tuple(steps),
+        )
+    if "division by zero" in ast_ev.error.casefold():
+        return ToolOutput(ok=False, kind="division_by_zero", value=None, formatted="Division by zero is undefined — please use a non-zero divisor.", recomputed_ok=False, expression=expr_try, error="division_by_zero")
+
+    # 11. SymPy symbolic fallback (never uses Python eval())
+    expr_candidate = re.sub(r"^(?:calculate|compute|evaluate|what is|find)\s+", "", _normalize_natural_math(stripped_raw).casefold()).strip(" ?.!=")
     try:
         expr = _safe_parse(expr_candidate)
         if _is_non_finite(expr):
@@ -835,6 +996,7 @@ def solve_maths(text: str) -> ToolOutput:
             rechecked = abs(complex(simplified.evalf()) - complex(expr.evalf())) < 1e-6
         formatted_val = _format_num(simplified)
         shown = _normalise_expression(expr_candidate)
+        last_v = formatted_val if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", formatted_val) else None
         return ToolOutput(
             ok=rechecked,
             kind="maths",
@@ -842,6 +1004,7 @@ def solve_maths(text: str) -> ToolOutput:
             formatted=f"`{shown}` = **{formatted_val}**.",
             recomputed_ok=rechecked,
             expression=shown,
+            last_answer=last_v,
         )
     except ZeroDivisionError:
         return ToolOutput(ok=False, kind="division_by_zero", value=None, formatted="Division by zero is undefined — please use a non-zero divisor.", recomputed_ok=False, expression=expr_candidate, error="division_by_zero")

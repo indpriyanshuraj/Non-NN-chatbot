@@ -125,6 +125,9 @@ _PROTECTED_WORDS = frozenset(
         "narrative", "descriptive", "argumentative", "informal", "formal",
         "syntax", "elements", "atomic", "nope", "nah", "yeah", "okay", "tldr",
         "sqrt", "cbrt", "calc", "lcm", "gcd", "hcf", "sin", "cos", "tan", "log",
+        "paise", "rupee", "rupees", "litre", "litres", "liter", "liters",
+        "millilitre", "millilitres", "cuboid", "pentagon", "hexagon", "heptagon",
+        "octagon", "successor", "predecessor", "unitary", "distributive",
         # Romanized Hindi/Gujarati cues
         "hai", "hain", "nahi", "nahin", "kya", "aap", "kaise", "kaisa", "kaisi",
         "ho", "hoon", "namaste", "mujhe", "mera", "meri", "mere", "tum", "main",

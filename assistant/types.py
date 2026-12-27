@@ -221,6 +221,7 @@ class SessionState:
     topic: list[str] = field(default_factory=list)
     turns: list[TurnRecord] = field(default_factory=list)
     profile: dict[str, str] = field(default_factory=dict)
+    vars: dict[str, str] = field(default_factory=dict)
     turn_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
@@ -231,6 +232,7 @@ class SessionState:
             "topic": self.topic,
             "turns": [t.to_dict() for t in self.turns],
             "profile": self.profile,
+            "vars": self.vars,
             "turn_count": self.turn_count,
         }
 
