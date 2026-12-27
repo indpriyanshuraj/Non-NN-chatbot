@@ -6,6 +6,7 @@ import re
 
 from assistant.nlp.coref import resolve_coreference
 from assistant.nlp.intent_classifier import get_intent_classifier
+from assistant.nlp.length_control import compute_length_spec
 from assistant.nlp.slots import extract_comparison_pair, extract_slots
 from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.normalise import NormalisedInput, apply_spell_correction
@@ -31,8 +32,24 @@ _TALK_ABOUT_RE = re.compile(r"\bwhat did we talk about\b", re.IGNORECASE)
 _SET_NAME_RE = re.compile(r"\bmy name is\s+([A-Za-z][A-Za-z0-9 '\-]{0,40})", re.IGNORECASE)
 _SET_CITY_RE = re.compile(r"\bi live in\s+([A-Za-z][A-Za-z '\-]{1,40})", re.IGNORECASE)
 
-_TIME_RE = re.compile(r"\b(?:what time is it|current time|time now|tell me the time)\b", re.IGNORECASE)
-_DATE_RE = re.compile(r"\b(?:what is today'?s date|today'?s date|what date is it|what day is it|current date)\b", re.IGNORECASE)
+_DATETIME_RE = re.compile(
+    r"\b(?:(?:what is|tell me)?\s*(?:today'?s?|current)?\s*date\s+and\s+time|time\s+and\s+date)\b",
+    re.IGNORECASE,
+)
+_TIME_RE = re.compile(r"\b(?:what time is it|current time|time now|tell me the time|what is the time)\b", re.IGNORECASE)
+_DATE_RE = re.compile(
+    r"\b(?:what is today'?s? date|today'?s? date|what date is it|what day is it|current date|today date)\b",
+    re.IGNORECASE,
+)
+_SUMMARIZE_LAST_RE = re.compile(
+    r"^\s*(?:summarize|summarise|tldr)\s+(?:what you summarized|your (?:last|previous) (?:reply|answer|response|summary)|that|it|this)"
+    r"(?:\s+(?:(?:in|to|under|within|about|around|near|compulsory|cunolosry|strictly|exactly|max(?:imum)?|at most)\s+)?(?:~\s*)?\d+\s+(?:words?|sentences?)|\s+(?:briefly|short|concisely))?\s*[?.!]*$",
+    re.IGNORECASE,
+)
+_SUMMARIZE_INLINE_RE = re.compile(
+    r"(?:^\s*(?:summarize|summarise|give (?:me )?a summary of|summary of|tldr)\s*[:\-]?\s+|[\s,;]+(?:summarize|summarise|tldr)\s*[?.!]*$)",
+    re.IGNORECASE,
+)
 
 _COMPUTE_RE = re.compile(
     r"(?:\d+\s*%\s*of\s*[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|\b(?:calculate|compute|convert|solve|factorial|average of|ratio of|perimeter of|area of|days?\s+between|\d+\s+days?\s+(?:from today|from now|after today|ago)|\d+(?:\.\d+)?\s*m$)\b|\d+\s*!\s*$)",
@@ -98,7 +115,9 @@ _SUBJECT_STRIP_RE = re.compile(
     re.IGNORECASE,
 )
 _SUBJECT_TAIL_RE = re.compile(
-    r"\s+(?:located(?: in)?|famous for|on earth|in the solar system|in vacuum.*|today|end|right now)$",
+    r"(?:\s*[?.!]*\s+(?:in detail|detailed|more detail|more info(?:rmation)?|elaborate|explain fully|longer|larger|brief(?:ly)?|short|concisely|"
+    r"(?:(?:about|around|near|approx(?:imately)?|roughly|in|to|compulsory|cunolosry|strictly|exactly|exact|must be|at most|max(?:imum)?|under|within|no more than|limit to)\s+|~)\s*\d+\s*(?:words?|sentences?))"
+    r"|\s+(?:located(?: in)?|famous for|on earth|in the solar system|in vacuum.*|today|end|right now))+$",
     re.IGNORECASE,
 )
 
@@ -235,10 +254,43 @@ def understand(
             intent="memory_history", constraint={**base_constraint, "mode": "summary"}, confidence=0.90
         )
 
+    if _DATETIME_RE.search(text_for_match):
+        return SemanticFrame(intent="local_datetime", constraint=base_constraint, confidence=0.96)
     if _TIME_RE.search(text_for_match):
         return SemanticFrame(intent="local_time", constraint=base_constraint, confidence=0.96)
     if _DATE_RE.search(text_for_match):
         return SemanticFrame(intent="local_date", constraint=base_constraint, confidence=0.96)
+
+    # Summarize previous assistant reply / summary (fixes "Summarize what you summarized"!).
+    if _SUMMARIZE_LAST_RE.match(working_raw):
+        ls = compute_length_spec(working_raw, source_words=0)
+        return SemanticFrame(
+            intent="summarize_last",
+            target=working_raw,
+            constraint={**base_constraint, "length_spec": ls.to_dict()},
+            confidence=0.92,
+        )
+
+    # Inline summarization of pasted text (e.g. "<text> summarize" or "summarize: <text>").
+    if _SUMMARIZE_INLINE_RE.search(working_raw) and len(working_raw.split()) >= 6 and "@" not in working_raw:
+        ls = compute_length_spec(working_raw, source_words=len(working_raw.split()))
+        return SemanticFrame(
+            intent="summarize_inline",
+            target=working_raw,
+            constraint={**base_constraint, "length_spec": ls.to_dict()},
+            confidence=0.88,
+        )
+
+    # Pasted multi-line instruction/document without explicit question prefix -> don't hit Wikipedia!
+    if working_raw.count("\n") >= 3 and len(working_raw.split()) >= 40:
+        if not re.match(r"^(?:who|what|when|where|which|how|define|calculate|convert|solve)\b", working_raw.casefold()):
+            ls = compute_length_spec(working_raw, source_words=len(working_raw.split()))
+            return SemanticFrame(
+                intent="summarize_inline",
+                target=working_raw,
+                constraint={**base_constraint, "length_spec": ls.to_dict(), "auto_pasted": True},
+                confidence=0.72,
+            )
 
     if not lang.supported and not lang.mixed:
         return SemanticFrame(

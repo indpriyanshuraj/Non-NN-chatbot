@@ -175,10 +175,10 @@ class Config:
     max_input_chars: int = 20_000
     long_input_word_threshold: int = 500
     max_turns_kept: int = 20
-    request_deadline_ms: int = 4000
+    request_deadline_ms: int = 10000
     max_tasks_per_plan: int = 5
     max_retries_per_task: int = 2
-    max_reply_words: int = 250
+    max_reply_words: int = 350
     max_sse_tasks: int = 64
     sse_task_ttl_seconds: int = 300
     source_policies: dict[str, SourcePolicy] = field(

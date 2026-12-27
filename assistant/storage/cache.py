@@ -131,6 +131,34 @@ class CacheStore:
             "CREATE INDEX IF NOT EXISTS idx_cache_last_access ON cache(last_access)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_cache_source ON cache(source)")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS query_log (
+              id          INTEGER PRIMARY KEY AUTOINCREMENT,
+              query_norm  TEXT NOT NULL,
+              query_raw   TEXT NOT NULL,
+              route_class TEXT NOT NULL,
+              source      TEXT NOT NULL,
+              confidence  REAL NOT NULL,
+              elapsed_ms  REAL NOT NULL,
+              created_at  INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS case_base (
+              key             TEXT PRIMARY KEY,
+              canonical_query TEXT NOT NULL,
+              route_class     TEXT NOT NULL,
+              answer          TEXT NOT NULL,
+              citations_json  TEXT NOT NULL DEFAULT '[]',
+              confidence      REAL NOT NULL,
+              hits            INTEGER NOT NULL DEFAULT 1,
+              updated_at      INTEGER NOT NULL
+            )
+            """
+        )
         conn.commit()
         self._conn = conn
 
@@ -337,11 +365,141 @@ class CacheStore:
         if self._fts_initialized:
             arow = conn.execute("SELECT COUNT(*) AS n FROM articles_fts").fetchone()
             article_count = int(arow["n"]) if arow else 0
+        qrow = conn.execute("SELECT COUNT(*) AS n FROM query_log").fetchone()
+        crow = conn.execute("SELECT COUNT(*) AS n FROM case_base").fetchone()
         return {
             "entries": int(row["entries"]) if row else 0,
             "payload_bytes": int(row["payload_bytes"]) if row else 0,
             "max_bytes": self.max_bytes,
             "fts_loaded": self._fts_initialized,
             "fts_articles": article_count,
+            "query_log_entries": int(qrow["n"]) if qrow else 0,
+            "case_base_entries": int(crow["n"]) if crow else 0,
             "db_path": str(self.db_path),
         }
+
+    def log_query(
+        self,
+        query_raw: str,
+        route_class: str,
+        source: str,
+        confidence: float,
+        elapsed_ms: float,
+    ) -> None:
+        conn = self._require_conn()
+        now = int(self._clock())
+        conn.execute(
+            """
+            INSERT INTO query_log (query_norm, query_raw, route_class, source, confidence, elapsed_ms, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                canonicalize_query(query_raw),
+                query_raw[:500],
+                route_class,
+                source,
+                float(confidence),
+                float(elapsed_ms),
+                now,
+            ),
+        )
+        # Keep query log bounded (last 2,000 rows).
+        conn.execute(
+            """
+            DELETE FROM query_log
+            WHERE id NOT IN (SELECT id FROM query_log ORDER BY id DESC LIMIT 2000)
+            """
+        )
+        conn.commit()
+
+    def store_case(
+        self,
+        query: str,
+        route_class: str,
+        answer: str,
+        citations: list[dict[str, Any]],
+        confidence: float,
+    ) -> None:
+        """Persist high-confidence static Q/A pairs for fast case-based reuse."""
+        if confidence < 0.85 or route_class not in {"factoid", "definition", "comparison"}:
+            return
+        conn = self._require_conn()
+        now = int(self._clock())
+        canon = canonicalize_query(query)
+        key = hashlib.sha256(f"case\0{route_class}\0{canon}".encode("utf-8")).hexdigest()
+        conn.execute(
+            """
+            INSERT INTO case_base (key, canonical_query, route_class, answer, citations_json, confidence, hits, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+            ON CONFLICT(key) DO UPDATE SET
+              answer = excluded.answer,
+              citations_json = excluded.citations_json,
+              confidence = excluded.confidence,
+              hits = case_base.hits + 1,
+              updated_at = excluded.updated_at
+            """,
+            (
+                key,
+                canon,
+                route_class,
+                answer,
+                json.dumps(citations, ensure_ascii=False, separators=(",", ":")),
+                float(confidence),
+                now,
+            ),
+        )
+        conn.execute(
+            """
+            DELETE FROM case_base
+            WHERE key NOT IN (SELECT key FROM case_base ORDER BY updated_at DESC LIMIT 500)
+            """
+        )
+        conn.commit()
+
+    def lookup_case(self, query: str, route_class: str, *, max_age_seconds: int = 7 * 86_400) -> dict[str, Any] | None:
+        if route_class not in {"factoid", "definition", "comparison"}:
+            return None
+        conn = self._require_conn()
+        now = int(self._clock())
+        canon = canonicalize_query(query)
+        key = hashlib.sha256(f"case\0{route_class}\0{canon}".encode("utf-8")).hexdigest()
+        row = conn.execute(
+            "SELECT * FROM case_base WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None or now - int(row["updated_at"]) > max_age_seconds:
+            return None
+        conn.execute("UPDATE case_base SET hits = hits + 1 WHERE key = ?", (key,))
+        conn.commit()
+        return {
+            "answer": row["answer"],
+            "citations": json.loads(row["citations_json"]),
+            "confidence": float(row["confidence"]),
+            "hits": int(row["hits"]) + 1,
+        }
+
+    def purge_expired(self) -> int:
+        """Delete entries strictly past ttl + stale_ttl."""
+        conn = self._require_conn()
+        now = int(self._clock())
+        cur = conn.execute(
+            "DELETE FROM cache WHERE ? >= fetched_at + ttl + stale_ttl", (now,)
+        )
+        conn.commit()
+        return cur.rowcount
+
+    def popular_expiring_entries(self, *, within_seconds: int = 600, limit: int = 10) -> list[dict[str, Any]]:
+        """Identify recently accessed entries approaching/past TTL for background refresh."""
+        conn = self._require_conn()
+        now = int(self._clock())
+        rows = conn.execute(
+            """
+            SELECT key, source, fetched_at, last_access, ttl, stale_ttl
+            FROM cache
+            WHERE (? + ?) >= (fetched_at + ttl)
+              AND source IN ('wikipedia_summary', 'wikipedia_extract', 'wikidata', 'open_meteo')
+            ORDER BY last_access DESC
+            LIMIT ?
+            """,
+            (now, int(within_seconds), max(1, min(50, limit))),
+        ).fetchall()
+        return [dict(r) for r in rows]

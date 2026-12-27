@@ -117,10 +117,16 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ## Milestone 6 — Adaptation
 
-- [ ] Query log & case-based answer reuse from past `(query, good answer)` pairs
-- [ ] Non-blocking background refresh job for popular expiring cache entries
-- [ ] Periodic cache hard-limit eviction verification and maintenance CLI subcommands
-- [ ] Evaluate optional expansions (LSA topic space, pruned Kneser-Ney) only if eval set justifies them
+- [x] Query log (`query_log`, bounded to last 2,000 rows) & case-based answer reuse (`case_base`, bounded to 500 entries, `confidence >= 0.85`, bypassed on custom length/detail or attachments) from past `(query, good answer)` pairs
+- [x] Non-blocking background maintenance loop (`_maintenance_loop`, every 15 min) running `purge_expired()`, `evict_if_needed()`, and `popular_expiring_entries()` inspection *(unsolicited background upstream re-fetching is intentionally not triggered automatically to preserve offline/mobile data & rate limits)*
+- [x] Periodic cache hard-limit eviction verification and maintenance CLI subcommands (`--cache-stats`, `--cache-purge`, `--cache-evict`, `--cache-refresh-dry`)
+- [x] Evaluate optional expansions (LSA topic space, pruned Kneser-Ney) against eval set (`route_accuracy=0.9619`, `fact_exact_match=0.4435`, `p50=1.095 ms`, `p95=2.121 ms`, `active_rss_mb=105.26 MB`, `models_disk_bytes=0`) — deferred as not justified yet because remaining offline misses are live-API lookups
+
+### Chat-History, Length Control & Web UI Optimizations
+
+- [x] Real chat-history fixes: `local_datetime` combined date+time handler, `summarize_last` ("Summarize what you summarized"), inline `summarize_inline` + auto-detected pasted multiline prose (no `;` fragment splitting), `main` disambiguation preventing false `hi` detection on git/English text, live `procedural` Wikipedia delegation, HTML/CSS/script stripping before attachment summarization, `request_deadline_ms` raised to `10000`
+- [x] Richer Wikipedia retrieval (`exchars=4000/6000` + `rank_multi_sentences` skipping article stubs) and customizable/auto length control (`assistant/nlp/length_control.py`: `approx`, `compulsory` incl. typo tolerance, per-section caps, `options` override, and source-scaled auto caps)
+- [x] Sticky composer web layout fix (`web/styles.css`: fixed `100dvh` `.app-shell`, `flex: 1 1 0%; min-height: 0` `.chat-viewport`, capped scrollable textarea) so long chats never push the textbox or Send button off-screen
 
 ---
 

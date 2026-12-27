@@ -37,6 +37,9 @@ def plan(
         "memory_history",
         "local_time",
         "local_date",
+        "local_datetime",
+        "summarize_inline",
+        "summarize_last",
         "pragmatic",
     }:
         tasks.append(

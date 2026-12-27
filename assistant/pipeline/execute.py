@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import html as html_lib
 import re
 import time
 from typing import Any
 
+from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
 from assistant.nlp.wordnet_lite import lesk_disambiguate, lookup_senses
 from assistant.nonfact.creative import generate_haiku, generate_poem, generate_story
 from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.claims import detect_source_conflicts, sanitize_external_text
-from assistant.pipeline.ranker import rank_candidates
+from assistant.pipeline.ranker import rank_candidates, rank_multi_sentences
 from assistant.sources.base import SourceError
 from assistant.sources.registry import SourceRegistry
 from assistant.storage.session import SessionStore
@@ -30,11 +32,35 @@ from assistant.types import (
     TaskResult,
 )
 
-_PENDING_ADAPTER_MILESTONE: dict[str, str] = {
-    "procedural": "Milestone 6 (step extraction planner)",
-}
+_PENDING_ADAPTER_MILESTONE: dict[str, str] = {}
 _SYMBOLIC_ENGINE = SymbolicEngine(max_depth=4)
 _MENTION_RE = re.compile(r"@([A-Za-z0-9._\-]+)")
+_STYLE_SCRIPT_RE = re.compile(r"<(?:script|style|noscript|svg)[^>]*>.*?</(?:script|style|noscript|svg)>", re.IGNORECASE | re.DOTALL)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_SEPARATOR_LINE_RE = re.compile(r"^[\s\-_=*~#./\\|]{3,}$")
+_CSS_NOISE_RE = re.compile(r"^\s*(?:--[\w-]+\s*:|[a-z-]+\s*:\s*[^;]+;\s*$|\}\s*$|\{\s*$|@media\b|@supports\b)")
+
+
+def _clean_text_for_summary(text: str, filename: str = "") -> str:
+    """Strip HTML/CSS/script noise and separator lines before TextRank summarization."""
+    cleaned = text
+    is_html = filename.casefold().endswith((".html", ".htm")) or "<html" in text.casefold() or "<style" in text.casefold()
+    if is_html:
+        cleaned = _STYLE_SCRIPT_RE.sub("\n", cleaned)
+        cleaned = _HTML_COMMENT_RE.sub(" ", cleaned)
+        cleaned = re.sub(r"</?(?:p|div|li|h[1-6]|br|tr|section|article|header|footer|title|label)[^>]*>", "\n", cleaned, flags=re.IGNORECASE)
+        cleaned = _HTML_TAG_RE.sub(" ", cleaned)
+        cleaned = html_lib.unescape(cleaned)
+    kept_lines: list[str] = []
+    for raw in cleaned.splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if not line or len(line) < 4:
+            continue
+        if _SEPARATOR_LINE_RE.match(line) or _CSS_NOISE_RE.match(line):
+            continue
+        kept_lines.append(line)
+    return "\n".join(kept_lines)
 
 _STOPWORDS = frozenset(
     {
@@ -100,6 +126,7 @@ async def execute_plan(
     sources: SourceRegistry | None = None,
     *,
     attachments: list[Attachment] | None = None,
+    options: dict[str, Any] | None = None,
     on_task_done: Any = None,
 ) -> list[TaskResult]:
     """Execute independent tasks concurrently within the plan budget."""
@@ -128,6 +155,7 @@ async def execute_plan(
                 session_store,
                 sources,
                 attachments=attachments or [],
+                options=options,
             )
             for node in ready
         ]
@@ -166,38 +194,47 @@ async def _rank_wiki_passage(
     passage: str,
     sources: SourceRegistry,
     *,
+    length_spec: LengthSpec | None = None,
     allow_extract_fetch: bool = True,
 ) -> tuple[str, list[dict[str, Any]], bool]:
-    """Pick the best claim-verified sentence from summary, expanding to extract if needed."""
-    winner, evaluated, flagged = rank_candidates(raw_query, passage)
-    # Expand to the plain-text extract when the summary only matches the title noun
-    # (e.g. "telephone" without answering "who invented/patented/discovered ...").
+    """Return multi-sentence claim-verified prose from summary/extract matching length_spec."""
+    spec = length_spec or compute_length_spec(raw_query)
+    # Fetch fuller extract (6000 chars) whenever Wikipedia is available so answers are not tiny!
+    best_passage = passage
+    flagged = False
+    winner, evaluated, f1 = rank_candidates(raw_query, passage)
+    flagged = flagged or f1
+
     q_low = raw_query.casefold()
     relation_query = any(
         kw in q_low
         for kw in ("who ", "when ", "invent", "discover", "patent", "born", "died", "wrote", "created", "painted")
     )
-    min_v = 0.65 if relation_query else 0.40
-    needs_deeper = (
-        allow_extract_fetch
-        and sources.wikipedia is not None
-        and (winner is None or winner.terms.get("V", 0.0) < min_v)
+    wants_longer = (
+        spec.detail_requested
+        or spec.target_sentences >= 3
+        or (relation_query and (winner is None or winner.terms.get("V", 0.0) < 0.65))
+        or len(passage.split()) < min(120, spec.whole_max_words)
     )
-    if needs_deeper:
+    if allow_extract_fetch and sources.wikipedia is not None and wants_longer:
         try:
-            ext = await sources.wikipedia.extract(title, chars=3000)
+            ext = await sources.wikipedia.extract(title, chars=6000 if spec.detail_requested else 4000)
         except SourceError:
             ext = None
-        if ext and ext.get("extract"):
-            w2, e2, f2 = rank_candidates(raw_query, str(ext["extract"]))
-            flagged = flagged or f2
-            if w2 is not None and (winner is None or w2.score > winner.score):
-                winner, evaluated = w2, e2
+        if ext and ext.get("extract") and len(str(ext["extract"])) > len(passage):
+            best_passage = str(ext["extract"])
 
-    if winner is not None:
-        return winner.text, _serialize_candidates(evaluated), flagged
-    scan = sanitize_external_text(passage)
-    fallback_text = re.sub(r"\s+", " ", scan.sanitized).strip()[:300]
+    ranked_text, eval_multi, f2 = rank_multi_sentences(
+        raw_query,
+        best_passage,
+        target_sentences=spec.target_sentences,
+        max_words=spec.whole_max_words,
+    )
+    flagged = flagged or f2
+    if ranked_text:
+        return ranked_text, _serialize_candidates(eval_multi or evaluated), flagged
+    scan = sanitize_external_text(best_passage)
+    fallback_text = cap_text_words(re.sub(r"\s+", " ", scan.sanitized).strip(), spec.whole_max_words)
     return fallback_text, _serialize_candidates(evaluated), flagged or scan.flagged
 
 
@@ -207,6 +244,8 @@ async def _execute_factoid(
     session: SessionState,
     sources: SourceRegistry,
     started: float,
+    *,
+    options: dict[str, Any] | None = None,
 ) -> TaskResult:
     subject = str(frame.constraint.get("subject") or frame.target).strip()
     wd_prop = frame.constraint.get("wikidata_property")
@@ -215,9 +254,12 @@ async def _execute_factoid(
     last_error = ""
     conflicts: list[str] = []
 
-    # 1. Exact structured property query -> try Wikidata first.
+    # Resolve customizable / auto length spec for Wikipedia responses.
+    wiki_spec = compute_length_spec(raw_query, options=options)
+
+    # 1. Exact structured property query -> try Wikidata first (skip if user asked for detail/longer prose).
     wd_hit: dict[str, Any] | None = None
-    if wd_prop and sources.wikidata is not None:
+    if wd_prop and sources.wikidata is not None and not wiki_spec.detail_requested:
         try:
             wd = await sources.wikidata.lookup_fact(subject, str(wd_prop))
         except SourceError as exc:
@@ -259,7 +301,7 @@ async def _execute_factoid(
             and _is_relevant_wiki_hit(subject, raw_query, summ["title"], summ["extract"])
         ):
             best_sent, cand_trace, inj_flagged = await _rank_wiki_passage(
-                raw_query, summ["title"], summ["extract"], sources
+                raw_query, summ["title"], summ["extract"], sources, length_spec=wiki_spec
             )
             session.last_entities = [{"name": summ["title"], "type": "article"}]
             return TaskResult(
@@ -298,7 +340,7 @@ async def _execute_factoid(
                 summ = None
             if summ is not None and summ["type"] != "disambiguation" and summ["extract"]:
                 best_sent, cand_trace, inj_flagged = await _rank_wiki_passage(
-                    raw_query, summ["title"], summ["extract"], sources
+                    raw_query, summ["title"], summ["extract"], sources, length_spec=wiki_spec
                 )
                 if wd_hit is not None:
                     conflicts.extend(
@@ -352,7 +394,7 @@ async def _execute_factoid(
             cached_hits = []
         if cached_hits and _is_relevant_wiki_hit(subject, raw_query, cached_hits[0]["title"], cached_hits[0]["body"]):
             best_sent, cand_trace, inj_flagged = await _rank_wiki_passage(
-                raw_query, cached_hits[0]["title"], cached_hits[0]["body"], sources, allow_extract_fetch=False
+                raw_query, cached_hits[0]["title"], cached_hits[0]["body"], sources, length_spec=wiki_spec, allow_extract_fetch=False
             )
             return TaskResult(
                 task_id=task_id,
@@ -695,6 +737,8 @@ async def _execute_attachments(
     raw_query: str,
     attachments: list[Attachment],
     started: float,
+    *,
+    options: dict[str, Any] | None = None,
 ) -> TaskResult | None:
     """Summarize or inspect attached text files referenced via @filename (future-plan baseline)."""
     if not attachments:
@@ -719,18 +763,54 @@ async def _execute_attachments(
             elapsed_ms=(time.perf_counter() - started) * 1000.0,
         )
 
-    summaries: list[dict[str, Any]] = []
-    any_flagged = False
+    cleaned_entries: list[tuple[Attachment, str, bool]] = []
+    total_src_words = 0
     for att in selected:
         scan = sanitize_external_text(att.text)
-        any_flagged = any_flagged or scan.flagged
-        top_sents = summarize_text(scan.sanitized, top_k=3)
+        clean_body = _clean_text_for_summary(scan.sanitized, att.name)
+        total_src_words += len(clean_body.split())
+        cleaned_entries.append((att, clean_body, scan.flagged))
+
+    ls = compute_length_spec(
+        raw_query,
+        source_words=total_src_words,
+        num_sections=len(cleaned_entries),
+        options=options,
+    )
+
+    summaries: list[dict[str, Any]] = []
+    any_flagged = False
+    remaining_words = ls.whole_max_words
+    for att, clean_body, flagged in cleaned_entries:
+        any_flagged = any_flagged or flagged
+        if ls.mode == "compulsory" and remaining_words <= 0:
+            break
+        per_file_cap = (
+            min(ls.section_max_words, remaining_words)
+            if ls.mode == "compulsory"
+            else min(ls.section_max_words, max(20, remaining_words))
+        )
+        top_sents = summarize_text(clean_body, top_k=max(2, min(8, round(per_file_cap / 20))))
+        if not top_sents and clean_body:
+            top_sents = [clean_body[:400]]
+        capped_sents: list[str] = []
+        used = 0
+        for s in top_sents:
+            w = len(s.split())
+            if capped_sents and used + w > per_file_cap:
+                break
+            budget = max(1, per_file_cap - used) if ls.mode == "compulsory" else max(12, per_file_cap - used)
+            capped = cap_text_words(s, budget, hard=(ls.mode == "compulsory"))
+            capped_sents.append(capped)
+            used += len(capped.split())
+        remaining_words = max(0, remaining_words - used)
         summaries.append(
             {
                 "name": att.name,
                 "chars": len(att.text),
                 "words": len(att.text.split()),
-                "summary": top_sents or ([scan.sanitized[:220]] if scan.sanitized else []),
+                "clean_words": len(clean_body.split()),
+                "summary": capped_sents,
             }
         )
     return TaskResult(
@@ -739,6 +819,7 @@ async def _execute_attachments(
             "kind": "attachment_summary",
             "files": summaries,
             "injection_flagged": any_flagged,
+            "length_spec": ls.to_dict(),
         },
         confidence=0.90,
         source="attachment_textrank",
@@ -756,13 +837,14 @@ async def _run_single_task(
     sources: SourceRegistry | None,
     *,
     attachments: list[Attachment] | None = None,
+    options: dict[str, Any] | None = None,
 ) -> TaskResult:
     started = time.perf_counter()
     intent = frame.intent
 
     # Handle attached text files referenced via @filename or summary prompt.
     if attachments:
-        att_res = await _execute_attachments(task_id, frame.target, attachments, started)
+        att_res = await _execute_attachments(task_id, frame.target, attachments, started, options=options)
         if att_res is not None:
             return att_res
 
@@ -875,6 +957,64 @@ async def _run_single_task(
                 "topics": topics,
             }
         conf, src = 0.90, "session_textrank" if mode == "summary" else "session_store"
+    elif intent == "local_datetime":
+        now = dt.datetime.now().astimezone()
+        value = {
+            "kind": "local_datetime",
+            "date_formatted": now.strftime("%A, %d %B %Y"),
+            "time_formatted": now.strftime("%H:%M (%Z)"),
+            "iso": now.isoformat(timespec="seconds"),
+        }
+        conf, src = 1.0, "local_clock"
+    elif intent == "summarize_last":
+        prev = next((t.text for t in reversed(session.turns) if t.role == "assistant"), "")
+        if not prev:
+            value = {"kind": "not_found", "query": "previous assistant reply"}
+            conf, src = 0.0, "session_store"
+        else:
+            stripped_prev = re.sub(r"\n\s*\*\((?:summary|limit)\s*[·:].*\)\*\s*$", "", prev, flags=re.IGNORECASE).strip()
+            clean_prev = _clean_text_for_summary(stripped_prev or prev)
+            ls = compute_length_spec(frame.target, source_words=len(clean_prev.split()), options=options)
+            sents = summarize_text(clean_prev, top_k=ls.target_sentences)
+            summary_txt = cap_text_words(" ".join(sents) if sents else clean_prev, ls.whole_max_words, hard=(ls.mode == "compulsory"))
+            value = {"kind": "inline_summary", "summary": summary_txt, "source_words": len(clean_prev.split()), "length_spec": ls.to_dict()}
+            conf, src = 0.90, "local_textrank"
+    elif intent == "summarize_inline":
+        stripped_src = re.sub(
+            r"(?:^\s*(?:summarize|summarise|give (?:me )?a summary of|summary of|tldr)\s*[:\-]?\s+|[\s,;]+(?:summarize|summarise|tldr)\s*[?.!]*$)",
+            "",
+            frame.target,
+            flags=re.IGNORECASE,
+        ).strip()
+        clean_src = _clean_text_for_summary(stripped_src)
+        ls = compute_length_spec(frame.target, source_words=len(clean_src.split()), options=options)
+        sents = summarize_text(clean_src, top_k=max(2, ls.target_sentences))
+        summary_txt = cap_text_words(" ".join(sents) if sents else clean_src, ls.whole_max_words, hard=(ls.mode == "compulsory"))
+        value = {
+            "kind": "inline_summary",
+            "summary": summary_txt,
+            "source_words": len(clean_src.split()),
+            "length_spec": ls.to_dict(),
+            "auto_pasted": bool(frame.constraint.get("auto_pasted")),
+        }
+        conf, src = 0.86, "local_textrank"
+    elif intent == "procedural":
+        if sources is not None and sources.wikipedia is not None:
+            proc_q = re.sub(r"^how (?:to|do i)\s+", "", frame.target, flags=re.IGNORECASE).strip(" ?!.")
+            fake_frame = SemanticFrame(
+                intent="factoid",
+                target=frame.target,
+                constraint={"subject": proc_q},
+                confidence=0.78,
+            )
+            return await _execute_factoid(task_id, fake_frame, session, sources, started, options=options)
+        value = {
+            "kind": "not_wired",
+            "intent": intent,
+            "milestone": "Milestone 1/3 (Wikipedia adapter offline)",
+            "source": args.get("source", "wikipedia"),
+        }
+        conf, src = 0.0, "pending:wikipedia"
     elif intent == "local_time":
         now = dt.datetime.now().astimezone()
         value = {
@@ -893,7 +1033,7 @@ async def _run_single_task(
         conf, src = 1.0, "local_clock"
     elif intent == "factoid":
         if sources is not None and (sources.wikipedia is not None or sources.wikidata is not None):
-            return await _execute_factoid(task_id, frame, session, sources, started)
+            return await _execute_factoid(task_id, frame, session, sources, started, options=options)
         value = {
             "kind": "not_wired",
             "intent": intent,

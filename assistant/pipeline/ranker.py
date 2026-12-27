@@ -226,3 +226,70 @@ def rank_candidates(
     winner = survivors[0] if survivors else None
     evaluated.sort(key=lambda c: (c.passed_claim_gate and c.passed_constraint_gate, c.score), reverse=True)
     return winner, evaluated, scan.flagged
+
+
+def rank_multi_sentences(
+    query: str,
+    passage: str,
+    *,
+    target_sentences: int = 3,
+    max_words: int = 320,
+    weights: dict[str, float] | None = None,
+    ppm_model=None,
+    kn_model=None,
+    vectors=None,
+) -> tuple[str, list[RankedCandidate], bool]:
+    """Select multiple claim-verified sentences fitting target_sentences and max_words.
+
+    Gives richer Wikipedia answers when allowed instead of clipping to a single sentence.
+    """
+    winner, evaluated, flagged = rank_candidates(
+        query,
+        passage,
+        max_candidates=max(5, target_sentences + 3),
+        max_words=min(200, max(80, max_words)),
+        weights=weights,
+        ppm_model=ppm_model,
+        kn_model=kn_model,
+        vectors=vectors,
+    )
+    if winner is None:
+        return "", evaluated, flagged
+
+    survivors = [c for c in evaluated if c.passed_claim_gate and c.passed_constraint_gate]
+    # Also scan full passage ordering to pull clean supporting context without repeating.
+    scan = sanitize_external_text(passage)
+    all_sents = split_passage_sentences(scan.sanitized, max_sentences=30)
+    chosen: list[str] = []
+    seen_low: set[str] = set()
+    used_words = 0
+
+    for cand in survivors:
+        if len(chosen) >= target_sentences:
+            break
+        key = cand.text.casefold()
+        if key in seen_low or key.startswith(("this article is about", "for other uses")):
+            continue
+        wc = len(cand.text.split())
+        if chosen and used_words + wc > max_words:
+            break
+        chosen.append(cand.text)
+        seen_low.add(key)
+        used_words += wc
+
+    # If still under target_sentences and budget allows, append crisp lead context sentences.
+    if len(chosen) < target_sentences and all_sents:
+        for sent in all_sents:
+            if len(chosen) >= target_sentences:
+                break
+            key = sent.casefold()
+            if key in seen_low or key.startswith(("this article is about", "for other uses")):
+                continue
+            wc = len(sent.split())
+            if used_words + wc > max_words:
+                break
+            chosen.append(sent)
+            seen_low.add(key)
+            used_words += wc
+
+    return " ".join(chosen).strip(), evaluated, flagged

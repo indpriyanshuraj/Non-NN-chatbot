@@ -74,8 +74,12 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
 
     kind = primary.value.get("kind") if isinstance(primary.value, dict) else ""
 
-    if kind in {"local_time", "local_date"}:
-        fmt_nums = set(_NUM_RE.findall(str(primary.value.get("formatted", ""))))
+    if kind in {"local_time", "local_date", "local_datetime"}:
+        if kind == "local_datetime":
+            fmt_text = f"{primary.value.get('date_formatted', '')} {primary.value.get('time_formatted', '')}"
+        else:
+            fmt_text = str(primary.value.get("formatted", ""))
+        fmt_nums = set(_NUM_RE.findall(fmt_text))
         iso_nums = set(_NUM_RE.findall(str(primary.value.get("iso", ""))))
         if fmt_nums - iso_nums:
             reasons.append("number_mismatch_local_clock")
@@ -87,6 +91,10 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
                 all_results=tuple(results),
             )
         reasons.append("local_clock_verified")
+    elif kind == "case_reuse":
+        reasons.append("grounded_in:case_base")
+    elif kind == "inline_summary":
+        reasons.append("textrank_inline_summary_verified")
     elif kind in {"factoid_wiki", "factoid_wikidata", "definition_wiktionary", "definition_wordnet", "place_route", "place_pois"}:
         if not primary.citations:
             reasons.append("missing_citation_provenance")

@@ -6,6 +6,7 @@ import time
 from typing import Awaitable, Callable
 
 from assistant.config import Config
+from assistant.nlp.length_control import compute_length_spec
 from assistant.nlp.slots import split_multi_questions
 from assistant.pipeline.execute import execute_plan
 from assistant.pipeline.format import format_reply
@@ -17,6 +18,7 @@ from assistant.pipeline.route import route
 from assistant.pipeline.understand import understand
 from assistant.pipeline.verify import verify
 from assistant.sources.registry import SourceRegistry
+from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, AnswerResponse, Citation, TraceEvent
 
@@ -32,10 +34,12 @@ class PipelineEngine:
         config: Config,
         session_store: SessionStore,
         sources: SourceRegistry | None = None,
+        cache: CacheStore | None = None,
     ) -> None:
         self.config = config
         self.session_store = session_store
         self.sources = sources
+        self.cache = cache
 
     async def run(
         self,
@@ -216,8 +220,22 @@ class PipelineEngine:
             )
         )
 
-        # 6. execute
+        # 6. execute (with Milestone 6 case-base lookup when eligible)
         t0 = time.perf_counter()
+        ls_req = compute_length_spec(
+            request.text,
+            default_max_words=self.config.max_reply_words,
+            options=request.options,
+        )
+        reused_case = None
+        if (
+            self.cache is not None
+            and not request.attachments
+            and ls_req.mode == "auto"
+            and not ls_req.detail_requested
+            and routing.question_class in {"factoid", "definition"}
+        ):
+            reused_case = self.cache.lookup_case(request.text, routing.question_class)
 
         async def _on_task_done(res: object) -> None:
             if on_event is not None:
@@ -231,16 +249,32 @@ class PipelineEngine:
                     },
                 )
 
-        results = await execute_plan(
-            task_plan,
-            frame,
-            lang,
-            session,
-            self.session_store,
-            sources=self.sources,
-            attachments=request.attachments,
-            on_task_done=_on_task_done,
-        )
+        if reused_case is not None:
+            from assistant.types import TaskResult
+            reused_cites = [Citation(**c) for c in (reused_case.get("citations") or []) if isinstance(c, dict)]
+            results = [
+                TaskResult(
+                    task_id="t1",
+                    value={"kind": "case_reuse", "answer": reused_case["answer"], "hits": reused_case["hits"]},
+                    confidence=reused_case["confidence"],
+                    source="case_base",
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                    citations=reused_cites,
+                )
+            ]
+            await _on_task_done(results[0])
+        else:
+            results = await execute_plan(
+                task_plan,
+                frame,
+                lang,
+                session,
+                self.session_store,
+                sources=self.sources,
+                attachments=request.attachments,
+                options=request.options,
+                on_task_done=_on_task_done,
+            )
         citations: list[Citation] = []
         for res in results:
             citations.extend(res.citations)
@@ -298,25 +332,69 @@ class PipelineEngine:
         await emit(
             TraceEvent(
                 stage="realise",
-                decision="ranked_candidate_realised" if "candidates" in rank_evidence else "template_realised",
+                decision=(
+                    "case_base_reused"
+                    if reused_case is not None
+                    else ("ranked_candidate_realised" if "candidates" in rank_evidence else "template_realised")
+                ),
                 score=verification.confidence,
                 evidence=rank_evidence,
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
         )
 
-        # 9. format
+        # 9. format (respects user-requested or auto-scaled length caps without slicing summary footers)
         t0 = time.perf_counter()
-        final_answer = format_reply(draft, max_words=self.config.max_reply_words)
+        primary_kind = (
+            verification.primary.value.get("kind")
+            if verification.primary and isinstance(verification.primary.value, dict)
+            else ""
+        )
+        if reused_case is not None:
+            final_answer = str(reused_case["answer"])
+        elif primary_kind in {"inline_summary", "attachment_summary"}:
+            final_answer = draft.strip()
+        else:
+            final_answer = format_reply(
+                draft,
+                max_words=ls_req.whole_max_words,
+                hard=(ls_req.mode == "compulsory"),
+            )
         await emit(
             TraceEvent(
                 stage="format",
-                decision="markdown_ready",
+                decision="case_base_reused" if reused_case is not None else "markdown_ready",
                 score=1.0,
-                evidence={"word_count": len(final_answer.split())},
+                evidence={"word_count": len(final_answer.split()), "length_spec": ls_req.to_dict()},
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
         )
+
+        total_ms = (time.perf_counter() - total_start) * 1000.0
+
+        # Milestone 6: log query and persist high-confidence reusable Q/A pairs.
+        if self.cache is not None and not norm.is_empty:
+            self.cache.log_query(
+                norm.raw.strip(),
+                routing.question_class,
+                results[0].source if results else "none",
+                verification.confidence,
+                total_ms,
+            )
+            if (
+                reused_case is None
+                and verification.passed
+                and not request.attachments
+                and ls_req.mode == "auto"
+                and not ls_req.detail_requested
+            ):
+                self.cache.store_case(
+                    norm.raw.strip(),
+                    routing.question_class,
+                    final_answer,
+                    [c.to_dict() for c in citations],
+                    verification.confidence,
+                )
 
         if not norm.is_empty:
             session.last_intent = frame.intent
@@ -327,7 +405,6 @@ class PipelineEngine:
                 session, "assistant", final_answer, routing.question_class, "en"
             )
 
-        total_ms = (time.perf_counter() - total_start) * 1000.0
         return AnswerResponse(
             answer=final_answer,
             trace=trace,

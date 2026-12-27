@@ -115,6 +115,8 @@ def realise(
     kind = data.get("kind", "unknown")
     idx = session.turn_count
 
+    if kind == "case_reuse":
+        return str(data.get("answer", ""))
     if kind == "empty":
         return "Please type a question or message — I cannot answer an empty input."
     if kind == "too_long":
@@ -229,6 +231,17 @@ def realise(
         return f"The local device time is **{data['formatted']}**."
     if kind == "local_date":
         return f"Today's local date is **{data['formatted']}** (`{data['iso']}`)."
+    if kind == "local_datetime":
+        return (
+            f"Today's local date is **{data['date_formatted']}** and the time is "
+            f"**{data['time_formatted']}** (`{data['iso']}`)."
+        )
+    if kind == "inline_summary":
+        ls = data.get("length_spec") or {}
+        mode = ls.get("mode", "auto")
+        cap = ls.get("whole_max_words", 0)
+        note = " *(auto-detected pasted text)*" if data.get("auto_pasted") else ""
+        return f"{data.get('summary', '')}\n\n*(summary · {mode} cap {cap}w){note}*"
     if kind == "factoid_wikidata":
         opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
         closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
@@ -289,10 +302,17 @@ def realise(
         blocks: list[str] = []
         for f in data.get("files") or []:
             sents = f.get("summary") or []
-            bullets = "\n".join(f"- {s[:180]}" for s in sents)
-            blocks.append(f"### `{f['name']}` ({f['words']} words)\n{bullets}")
+            bullets = "\n".join(f"- {s}" for s in sents)
+            cw = f.get("clean_words", f.get("words", 0))
+            blocks.append(f"### `{f['name']}` ({cw} readable words)\n{bullets}")
+        ls = data.get("length_spec") or {}
+        cap_note = (
+            f"\n\n*(limit: {ls.get('mode', 'auto')} · whole ≤{ls.get('whole_max_words', '?')}w, per-section ≤{ls.get('section_max_words', '?')}w)*"
+            if ls
+            else ""
+        )
         inj = "\n\n*(Instruction-like text inside an attached file was neutralized.)*" if data.get("injection_flagged") else ""
-        return "\n\n".join(blocks) + inj
+        return "\n\n".join(blocks) + cap_note + inj
     if kind == "not_found":
         tmpl = _NOT_FOUND[idx % len(_NOT_FOUND)]
         return tmpl.format(query=data.get("query", "that query"))

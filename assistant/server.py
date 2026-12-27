@@ -129,8 +129,11 @@ class AssistantApp:
                 crossref=CrossrefClient(self.http_client),
                 open_library=OpenLibraryClient(self.http_client),
             )
-        self.engine = PipelineEngine(config, self.sessions, sources=self.sources)
+        self.engine = PipelineEngine(
+            config, self.sessions, sources=self.sources, cache=self.cache
+        )
         self._tasks: OrderedDict[str, _TaskStream] = OrderedDict()
+        self._refresh_task: asyncio.Task[None] | None = None
         self.web_app = self._build_web_app()
 
     def _build_web_app(self) -> web.Application:
@@ -179,12 +182,27 @@ class AssistantApp:
 
     async def _on_startup(self, _app: web.Application) -> None:
         # Tiered loading (build-plan §2): open core cache & session stores immediately;
-        # FTS5 initializes lazily on first retrieval; PPM/vectors defer until Milestone 5.
+        # FTS5 initializes lazily on first retrieval; PPM/vectors defer until built/loaded.
         self.cache.open()
         self.sessions.open()
         await self.http_client.start()
+        self._refresh_task = asyncio.create_task(self._maintenance_loop())
+
+    async def _maintenance_loop(self) -> None:
+        """Non-blocking periodic cache eviction & expiring-entry inspection (Milestone 6)."""
+        interval_s = 900  # 15 minutes
+        try:
+            while True:
+                await asyncio.sleep(interval_s)
+                self.cache.purge_expired()
+                self.cache.evict_if_needed()
+                _ = self.cache.popular_expiring_entries(within_seconds=600, limit=5)
+        except asyncio.CancelledError:
+            return
 
     async def _on_cleanup(self, _app: web.Application) -> None:
+        if self._refresh_task is not None and not self._refresh_task.done():
+            self._refresh_task.cancel()
         for stream in list(self._tasks.values()):
             if stream.bg_task is not None and not stream.bg_task.done():
                 stream.bg_task.cancel()

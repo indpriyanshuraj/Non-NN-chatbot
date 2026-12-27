@@ -120,16 +120,26 @@ def extract_slots(text: str) -> ExtractedSlots:
 
 
 def split_multi_questions(raw_text: str, *, max_parts: int = 3) -> list[str]:
-    """Split compound messages containing multiple distinct questions (build-plan §14)."""
+    """Split short compound questions only (never break pasted multiline prose on ';')."""
     clean = raw_text.strip()
     if not clean:
         return []
-    # Split on '?' followed by more text, or explicit ';' separators.
+    # Do NOT split multiline pasted documents or long instructions on semicolons!
+    if "\n" in clean or len(clean.split()) > 32:
+        return [clean]
     parts = [p.strip() for p in re.split(r"(?<=\?)\s+|;\s*", clean) if p.strip()]
     if len(parts) <= 1:
         return [clean]
-    # Avoid splitting short punctuation noise like "Really? !"
+    # Do not split off trailing length/detail modifiers like "What is Java? in detail" or "What is X? compulsory 60 words".
+    if len(parts) == 2 and parts[0].endswith("?") and not parts[1].endswith("?"):
+        tail_low = parts[1].casefold()
+        if re.match(
+            r"^(?:in detail|detailed|more detail|more info|elaborate|explain fully|longer|larger|brief(?:ly)?|short|concise|"
+            r"(?:about|around|near|approx|roughly|in|to|compulsory|cunolosry|strictly|exactly|exact|must be|at most|max(?:imum)?|under|within|no more than|limit to|~)\s*\d+\s*(?:words?|sentences?))\b",
+            tail_low,
+        ):
+            return [clean]
     meaningful = [p for p in parts if len(re.findall(r"[^\W_]+", p, re.UNICODE)) >= 2]
-    if len(meaningful) <= 1:
+    if len(meaningful) <= 1 or any(len(p.split()) > 20 for p in meaningful):
         return [clean]
     return meaningful[:max_parts]

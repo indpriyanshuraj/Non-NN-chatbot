@@ -44,7 +44,7 @@ _HI_ROMAN_CUES = frozenset(
     {
         "hai", "hain", "nahi", "nahin", "kya", "aap", "kaise", "kaisa", "kaisi",
         "ho", "hun", "hoon", "namaste", "mujhe", "mera", "meri", "mere", "tum",
-        "tumhara", "tera", "teri", "main", "mein", "aur", "kyun", "kahan", "kab",
+        "tumhara", "tera", "teri", "mein", "aur", "kyun", "kahan", "kab",
         "kaun", "accha", "acha", "theek", "thik", "shukriya", "dhanyavad", "batao",
         "bataiye", "karo", "karna", "raha", "rahi", "rahe", "tha", "thi", "the",
         "bahut", "kitna", "kitni", "samajh", "bhai", "yeh", "woh", "kal", "aaj",
@@ -265,6 +265,10 @@ def _classify_latin_token(tok: str) -> tuple[str, float]:
     in_gu = low in _GU_ROMAN_CUES
     in_hi = low in _HI_ROMAN_CUES
     in_en = low in _EN_CUES
+    # "main" is both English ("main branch", "main idea") and romanized Hindi ("I").
+    # Count it as Hindi only when the input isn't obviously English/code; handled via cue list.
+    if low == "main":
+        return "und", 0.30
     # Note: words shared between Hindi and Gujarati ("khabar", "kaam", "karo") stay ambiguous slightly lower.
     if in_gu and not in_en and not in_hi:
         return "gu", 0.86
