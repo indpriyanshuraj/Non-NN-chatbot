@@ -202,10 +202,10 @@ def realise(
             "my pragmatic rules are limited. Let me know if you want me to look something up."
         )
     if kind == "poem":
-        lines = data.get("lines") or []
+        poem_lines = data.get("lines") or []
         scheme = data.get("scheme", "ABAB")
         verified = "rhyme verified" if data.get("rhyme_verified") else "near-rhyme"
-        return "\n".join(lines) + f"\n\n*({scheme} · {verified})*"
+        return "\n".join(poem_lines) + f"\n\n*({scheme} · {verified})*"
     if kind == "story":
         steps = data.get("steps") or []
         return "\n".join(steps)
@@ -278,9 +278,9 @@ def realise(
             "i_said": "What you said earlier in this session:",
             "summary": "TextRank summary of this session:",
         }.get(mode, "Recent turns from this session:")
-        lines = [f"- **{t['role']}**: {t['text'][:140]}" for t in turns]
+        turn_lines = [f"- **{t['role']}**: {t['text'][:140]}" for t in turns]
         topic_line = f"\nTopics: {', '.join(f'`{t}`' for t in topics)}" if mode == "summary" and topics else ""
-        return heading + "\n" + "\n".join(lines) + topic_line
+        return heading + "\n" + "\n".join(turn_lines) + topic_line
     if kind == "local_time":
         return f"The local device time is **{data['formatted']}**."
     if kind == "local_date":
@@ -346,13 +346,13 @@ def realise(
         items = data.get("items") or []
         if not items:
             return f"No headlines came back for the {data.get('topic', 'top')} feed right now."
-        lines = []
+        headline_lines = []
         for item in items[:5]:
             title = item.get("title", "")
             url = item.get("url", "")
-            lines.append(f"- [{title}]({url})" if url else f"- {title}")
+            headline_lines.append(f"- [{title}]({url})" if url else f"- {title}")
         stale_note = " *(stale cache)*" if any(i.get("stale") for i in items) else ""
-        return f"Latest {data.get('topic', 'top')} headlines:{stale_note}\n" + "\n".join(lines)
+        return f"Latest {data.get('topic', 'top')} headlines:{stale_note}\n" + "\n".join(headline_lines)
     if kind == "joke":
         joke = data.get("joke") or {}
         setup = joke.get("setup") or ""
@@ -378,9 +378,9 @@ def realise(
         blocks: list[str] = []
         for f in data.get("files") or []:
             sents = f.get("summary") or []
-            bullets = "\n".join(f"- {s}" for s in sents)
+            summary_bullets = "\n".join(f"- {s}" for s in sents)
             cw = f.get("clean_words", f.get("words", 0))
-            blocks.append(f"### `{f['name']}` ({cw} readable words)\n{bullets}")
+            blocks.append(f"### `{f['name']}` ({cw} readable words)\n{summary_bullets}")
         ls = data.get("length_spec") or {}
         cap_note = (
             f"\n\n*(limit: {ls.get('mode', 'auto')} · whole ≤{ls.get('whole_max_words', '?')}w, per-section ≤{ls.get('section_max_words', '?')}w)*"
@@ -393,11 +393,11 @@ def realise(
         files = data.get("files") or []
         if not files:
             return "No files are saved in this session yet. Upload text/code or `.docx` files and reference them with `@filename`."
-        lines = [
+        file_lines = [
             f"- **`@{f['name']}`** ({f.get('clean_words', 0)} words, {f.get('chunk_count', 0)} chunks, `{f.get('extractor', 'utf8_stdlib')}`)"
             for f in files
         ]
-        return "Saved files in this session:\n" + "\n".join(lines)
+        return "Saved files in this session:\n" + "\n".join(file_lines)
     if kind == "file_qa":
         matches = data.get("matches") or []
         blocks = [

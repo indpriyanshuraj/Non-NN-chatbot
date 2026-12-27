@@ -90,7 +90,13 @@ _SUMMARIZE_INLINE_RE = re.compile(
 )
 
 _COMPUTE_RE = re.compile(
-    r"(?:\d+\s*%\s*of\s*[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|\b(?:calculate|compute|convert|solve|factorial|average of|ratio of|perimeter of|area of|days?\s+between|\d+\s+days?\s+(?:from today|from now|after today|ago)|\d+(?:\.\d+)?\s*m$)\b|\d+\s*!\s*$)",
+    r"(?:\d+\s*%\s*of\s*[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|"
+    r"\b(?:calculate|compute|convert|solve|factorial|average of|ratio of|perimeter of|area of|"
+    r"volume of|circumference of|days?\s+between|\d+\s+days?\s+(?:from today|from now|after today|ago)|"
+    r"gcd|hcf|greatest common divisor|lcm|is \d+ (?:a )?prime|prime number|round \d|"
+    r"\d+ choose \d+|percentage (?:increase|decrease)|% off|percent off|is what percent of|"
+    r"increase \d+ by|decrease \d+ by|square root of|sqrt of|times|plus|minus|divided by|"
+    r"to the power of|squared|cubed|how many \w+ in \d+|\d+(?:\.\d+)?\s*m$)\b|\d+\s*!\s*$|\d+\s*\^\s*\d+)",
     re.IGNORECASE,
 )
 _DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+)\b", re.IGNORECASE)

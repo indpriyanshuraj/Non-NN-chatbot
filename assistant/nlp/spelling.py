@@ -72,7 +72,12 @@ _BASE_VOCAB_WORDS = (
     "summary details detail note notes word words letter letter case capital punctuation "
     "translate translation language english hindi gujarati convert conversion unit units "
     "chart graph table row rows column columns file files data record records "
-    "first second third last next previous final total sum count amount"
+    "first second third last next previous final total sum count amount "
+    "prime primes square root squared cubed power decimal circle radius diameter "
+    "triangle cube volume circumference percentage discount increase decrease average "
+    "ratio perimeter factorial solve equation expression plus minus divided choose "
+    "digit digits product quotient remainder modulo fraction numerator denominator "
+    "angle degrees area length width height weight speed distance time"
 )
 
 _IGNORE_WORDS = frozenset(
@@ -180,8 +185,9 @@ class SymSpellCorrector:
         if not candidates:
             return word
         best_word, (best_dist, _) = min(candidates.items(), key=lambda kv: kv[1])
-        # Avoid aggressive distance-2 edits on short 4-char words.
-        if len(low) <= 4 and best_dist > 1:
+        # Distance-2 edits are only trusted on longer words. On 5-6 letter words
+        # they turn real words into other words ("prime" -> "time").
+        if len(low) <= 6 and best_dist > 1:
             return word
         return best_word
 

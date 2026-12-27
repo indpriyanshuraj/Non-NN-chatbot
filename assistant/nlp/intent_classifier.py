@@ -211,14 +211,16 @@ _HAND_FEATURE_NAMES = (
 )
 
 
-def _extract_tokens_and_hand(text: str) -> Counter[str]:
+def _extract_tokens_and_hand(text: str) -> dict[str, float]:
     low = text.casefold().strip()
     words = _TOKEN_RE.findall(low)
-    feats: Counter[str] = Counter()
+    feats: dict[str, float] = {}
     for w in words:
-        feats[f"w:{w}"] += 1
+        key = f"w:{w}"
+        feats[key] = feats.get(key, 0.0) + 1.0
     for i in range(len(words) - 1):
-        feats[f"b:{words[i]}_{words[i + 1]}"] += 1
+        key = f"b:{words[i]}_{words[i + 1]}"
+        feats[key] = feats.get(key, 0.0) + 1.0
 
     # Hand features
     if "?" in text:
@@ -289,9 +291,9 @@ class MaxEntIntentClassifier:
         y = np.zeros(n_docs, dtype=np.int64)
         for row_i, (feats, (_, label)) in enumerate(zip(doc_feats, data)):
             for k, val in feats.items():
-                idx = self.vocab.get(k)
-                if idx is not None:
-                    x[row_i, idx] = val * self.idf[idx]
+                vidx = self.vocab.get(k)
+                if vidx is not None:
+                    x[row_i, vidx] = val * self.idf[vidx]
             norm = np.linalg.norm(x[row_i])
             if norm > 0.0:
                 x[row_i] /= norm

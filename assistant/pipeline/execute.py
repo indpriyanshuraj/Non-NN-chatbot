@@ -15,6 +15,7 @@ from assistant.nlp.wordnet_lite import lesk_disambiguate, lookup_senses
 from assistant.nonfact.creative import generate_haiku, generate_poem, generate_story
 from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.claims import detect_source_conflicts, sanitize_external_text
+from assistant.pipeline.files import _MENTION_RE
 from assistant.pipeline.files import clean_text_for_summary as _clean_text_for_summary
 from assistant.pipeline.files import try_execute_file_task
 from assistant.pipeline.ranker import rank_candidates, rank_multi_sentences

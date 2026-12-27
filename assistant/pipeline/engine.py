@@ -396,7 +396,7 @@ class PipelineEngine:
                 and verification.passed
                 and not request.attachments
                 and "@" not in request.text
-                and not primary_kind.startswith(("file_", "attachment_"))
+                and not str(primary_kind or "").startswith(("file_", "attachment_"))
                 and ls_req.mode == "auto"
                 and not ls_req.detail_requested
             ):

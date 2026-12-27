@@ -89,10 +89,12 @@ class RssClient:
 
         async def _load() -> list[dict[str, Any]]:
             await bucket.acquire()
+            session = self.http._session
+            assert session is not None
             async with sem:
                 try:
                     timeout = aiohttp.ClientTimeout(total=policy.timeout_seconds)
-                    async with self.http._session.get(feed_url, timeout=timeout) as resp:
+                    async with session.get(feed_url, timeout=timeout) as resp:
                         if resp.status >= 400:
                             raise SourceError(f"HTTP {resp.status} from rss")
                         raw = await resp.content.read(_MAX_RSS_BYTES)
@@ -280,8 +282,8 @@ class JokeClient:
         data = res.data
         if not isinstance(data, dict):
             raise SourceError("Unexpected joke payload")
-        jokes = data.get("jokes") if isinstance(data.get("jokes"), list) else [data]
-        jokes = [j for j in jokes if isinstance(j, dict) and not j.get("error")]
+        raw_jokes: list[Any] = data["jokes"] if isinstance(data.get("jokes"), list) else [data]
+        jokes: list[dict[str, Any]] = [j for j in raw_jokes if isinstance(j, dict) and not j.get("error")]
         if not jokes:
             raise SourceError("No jokes returned")
         pick = random.choice(jokes)

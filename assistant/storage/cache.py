@@ -62,9 +62,9 @@ class SingleFlight:
     async def run(self, key: str, factory: Callable[[], Awaitable[T]]) -> T:
         existing = self._inflight.get(key)
         if existing is not None:
-            future, waiters = existing
+            existing_future, waiters = existing
             waiters[0] += 1
-            return await asyncio.shield(future)
+            return await asyncio.shield(existing_future)
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[T] = loop.create_future()

@@ -9,6 +9,7 @@ from assistant.sources.open_meteo import OpenMeteoClient
 from assistant.sources.reference import (
     CrossrefClient,
     FrankfurterClient,
+    JokeClient,
     OpenLibraryClient,
     RssClient,
 )

@@ -327,7 +327,7 @@ class AssistantApp:
         return AnswerRequest(
             session_id=session_id,
             text=raw_text,
-            options=options,
+            options=options or {},
             attachments=attachments,
         )
 
