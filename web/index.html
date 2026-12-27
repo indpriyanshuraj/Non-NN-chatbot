@@ -40,6 +40,10 @@
             New
           </button>
 
+          <button type="button" class="btn btn-subtle hide-sm" id="export-btn" title="Download this chat as Markdown" aria-label="Export chat">
+            Export
+          </button>
+
           <button type="button" class="btn btn-subtle" id="settings-open" command="show-modal" commandfor="settings-dialog" aria-label="Settings">
             Settings
           </button>
@@ -99,7 +103,7 @@
           <textarea
             id="chat-input"
             rows="2"
-            placeholder="Message Non-NN Assistant… type @ to reference attached files (Shift+Enter for newline)"
+            placeholder="Message Non-NN Assistant… @ to attach a file, / for commands, Shift+Enter for newline"
             autocomplete="off"
           ></textarea>
           <div class="composer-actions">
@@ -108,6 +112,9 @@
             </button>
             <button type="button" class="btn btn-subtle" id="newline-btn" title="Insert newline" aria-label="Insert newline">
               ↵
+            </button>
+            <button type="button" class="btn btn-subtle" id="dictate-btn" title="Dictate a message (browser speech recognition)" aria-label="Dictate a message" hidden>
+              Voice
             </button>
             <button type="button" class="btn btn-subtle" id="stop-btn" hidden>Stop</button>
             <button type="submit" class="btn btn-accent" id="send-btn">Send</button>

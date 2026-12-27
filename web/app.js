@@ -853,6 +853,72 @@ function renderThinking(shell, statements) {
   shell.thinkingEl.open = false;
 }
 
+function fallbackCopy(text, done) {
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.appendChild(area);
+  area.select();
+  try {
+    document.execCommand("copy");
+    done();
+  } catch {
+    /* ignore */
+  }
+  document.body.removeChild(area);
+}
+
+function makeCopyButton(text) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "meta-btn";
+  btn.textContent = "Copy";
+  btn.addEventListener("click", () => {
+    const done = () => {
+      btn.textContent = "Copied";
+      setTimeout(() => (btn.textContent = "Copy"), 1200);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+    } else {
+      fallbackCopy(text, done);
+    }
+  });
+  return btn;
+}
+
+function makeSpeakButton(text) {
+  if (!("speechSynthesis" in window)) return null;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "meta-btn";
+  btn.textContent = "Read";
+  btn.addEventListener("click", () => {
+    if (btn.dataset.speaking === "1") {
+      window.speechSynthesis.cancel();
+      btn.dataset.speaking = "";
+      btn.textContent = "Read";
+      btn.classList.remove("active");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text.slice(0, 4000));
+    utterance.lang = document.documentElement.lang || "en-IN";
+    utterance.onend = () => {
+      btn.dataset.speaking = "";
+      btn.textContent = "Read";
+      btn.classList.remove("active");
+    };
+    btn.dataset.speaking = "1";
+    btn.textContent = "Stop";
+    btn.classList.add("active");
+    window.speechSynthesis.speak(utterance);
+  });
+  return btn;
+}
+
 function finalizeAssistantMeta(shell, payload, traceId) {
   const inspectBtn = document.createElement("button");
   inspectBtn.type = "button";
@@ -878,6 +944,12 @@ function finalizeAssistantMeta(shell, payload, traceId) {
   }
   if (typeof payload.elapsed_ms === "number") {
     nodes.push(makePill(`${payload.elapsed_ms.toFixed(1)} ms`));
+  }
+  const answerText = String(payload.answer || "");
+  if (answerText) {
+    nodes.push(makeCopyButton(answerText));
+    const speakBtn = makeSpeakButton(answerText);
+    if (speakBtn) nodes.push(speakBtn);
   }
   nodes.push(inspectBtn);
   shell.meta.replaceChildren(...nodes);
@@ -1105,6 +1177,11 @@ async function sendMessage(rawText, sentAttachments, badgeRefs) {
 
 /* ---------- IME-safe Enter handling + @mention navigation ---------- */
 chatInput.addEventListener("keydown", (event) => {
+  if (event.key === "/" && chatInput.value === "" && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault();
+    void openPalette();
+    return;
+  }
   if (!mentionMenu.hidden && state.mentionMatches.length) {
     if (event.key === "ArrowDown") {
       event.preventDefault();
@@ -1452,6 +1529,13 @@ function buildRestoredTurn(turn) {
     body.className = "msg-body";
     renderMarkdown(body, turn.text);
     bubble.appendChild(body);
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    meta.appendChild(makeCopyButton(turn.text));
+    const speakBtn = makeSpeakButton(turn.text);
+    if (speakBtn) meta.appendChild(speakBtn);
+    article.append(bubble, meta);
+    return article;
   }
   article.appendChild(bubble);
   return article;
@@ -1603,6 +1687,89 @@ sidebarNewChatBtn?.addEventListener("click", () => {
   startNewSession();
   void loadSessionList();
 });
+
+
+/* ---------- Client-only tools: dictation, export, auto-grow ---------- */
+const dictateBtn = document.getElementById("dictate-btn");
+const exportBtn = document.getElementById("export-btn");
+const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognizer = null;
+
+if (SpeechRecognitionCtor && dictateBtn) {
+  dictateBtn.hidden = false;
+  dictateBtn.addEventListener("click", () => {
+    if (recognizer) {
+      recognizer.stop();
+      recognizer = null;
+      dictateBtn.classList.remove("listening");
+      dictateBtn.textContent = "Voice";
+      return;
+    }
+    const rec = new SpeechRecognitionCtor();
+    rec.lang = document.documentElement.lang || "en-IN";
+    rec.interimResults = true;
+    rec.continuous = false;
+    rec.maxAlternatives = 1;
+    const base = chatInput.value;
+    rec.onresult = (event) => {
+      let heard = "";
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        heard += event.results[i][0].transcript;
+      }
+      chatInput.value = `${base}${base && !base.endsWith(" ") ? " " : ""}${heard.trim()}`;
+      autoGrowComposer();
+    };
+    rec.onerror = () => {
+      announce("Speech recognition is not available right now.");
+    };
+    rec.onend = () => {
+      recognizer = null;
+      dictateBtn.classList.remove("listening");
+      dictateBtn.textContent = "Voice";
+    };
+    recognizer = rec;
+    dictateBtn.classList.add("listening");
+    dictateBtn.textContent = "Listening";
+    try {
+      rec.start();
+    } catch {
+      recognizer = null;
+      dictateBtn.classList.remove("listening");
+      dictateBtn.textContent = "Voice";
+    }
+  });
+}
+
+function autoGrowComposer() {
+  chatInput.style.height = "auto";
+  chatInput.style.height = `${Math.min(chatInput.scrollHeight, 240)}px`;
+}
+chatInput.addEventListener("input", autoGrowComposer);
+
+function exportTranscript() {
+  const lines = [`# Chat ${state.sessionId}`, ""];
+  for (const article of messagesEl.querySelectorAll("article.msg")) {
+    const isUser = article.classList.contains("msg-user");
+    const bubble = article.querySelector(".msg-bubble");
+    const text = (bubble ? bubble.innerText : "").trim();
+    if (!text) continue;
+    lines.push(`**${isUser ? "You" : "Assistant"}:**`, "", text, "");
+  }
+  if (lines.length <= 2) {
+    announce("Nothing to export yet.");
+    return;
+  }
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `chat-${state.sessionId}.md`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+exportBtn?.addEventListener("click", exportTranscript);
 
 /* ---------- Boot ---------- */
 const initialTheme = readStorage(STORAGE_KEYS.colorScheme);

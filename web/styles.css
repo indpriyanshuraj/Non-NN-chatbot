@@ -1256,3 +1256,9 @@ code {
 .palette-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
 .palette-row:hover, .palette-row.active { background: var(--surface-2, rgba(255, 255, 255, 0.08)); }
 .palette-hint { font-size: 0.72rem; opacity: 0.6; }
+
+
+/* ---------- Client-side message tools ---------- */
+.meta-btn.active { font-weight: 700; }
+#dictate-btn.listening { outline: 2px solid var(--accent, #4f8cff); }
+#chat-input { resize: none; }
