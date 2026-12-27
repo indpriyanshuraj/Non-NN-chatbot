@@ -28,6 +28,7 @@ class SourceRegistry:
     osrm: OsrmClient | None = None
     frankfurter: FrankfurterClient | None = None
     rss: RssClient | None = None
+    joke: JokeClient | None = None
     crossref: CrossrefClient | None = None
     open_library: OpenLibraryClient | None = None
 
@@ -42,6 +43,7 @@ class SourceRegistry:
             "osrm": self.osrm is not None,
             "frankfurter": self.frankfurter is not None,
             "rss": self.rss is not None,
+            "joke": self.joke is not None,
             "crossref": self.crossref is not None,
             "open_library": self.open_library is not None,
         }

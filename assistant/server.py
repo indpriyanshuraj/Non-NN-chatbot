@@ -29,6 +29,7 @@ from assistant.sources.base import HttpSourceClient
 from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
 from assistant.sources.reference import (
+    JokeClient,
     CrossrefClient,
     FrankfurterClient,
     OpenLibraryClient,
@@ -129,6 +130,7 @@ class AssistantApp:
                 osrm=OsrmClient(self.http_client),
                 frankfurter=FrankfurterClient(self.http_client),
                 rss=RssClient(self.http_client),
+                joke=JokeClient(self.http_client),
                 crossref=CrossrefClient(self.http_client),
                 open_library=OpenLibraryClient(self.http_client),
             )

@@ -97,6 +97,22 @@ _DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w
 _WEATHER_RE = re.compile(r"\b(?:weather|forecast|temperature|rain|umbrella)\b", re.IGNORECASE)
 _PLACE_RE = re.compile(r"\b(?:how far|distance|directions|route to|near me)\b", re.IGNORECASE)
 _COMPARE_RE = re.compile(r"\b(?:vs\.?|versus|compare)\b", re.IGNORECASE)
+_NEWS_RE = re.compile(
+    r"\b(?:latest |top )?(?:news|headlines|top stories)\b|\bwhat(?:\'?s| is) happening in the world\b",
+    re.IGNORECASE,
+)
+_JOKE_RE = re.compile(
+    r"\b(?:tell (?:me )?(?:a |another )?joke|another joke|make me laugh|say something funny|"
+    r"give me a joke)\b",
+    re.IGNORECASE,
+)
+_TEXT_TOOL_RE = re.compile(
+    r"\b(?:how many (?:words?|letters?|characters?|vowels?|consonants?|lines?|emojis?) (?:are )?(?:in|does)|"
+    r"palindrome|anagrams?|uppercase|lowercase|reverse (?:this|the) (?:text|string)|"
+    r"sort (?:the )?lines|remove duplicate lines|dedupe lines|sha-?256|sha-?1|sha-?512|md5|"
+    r"remove emojis?|strip emojis?|delete emojis?|count emojis?)\b",
+    re.IGNORECASE,
+)
 _CREATIVE_RE = re.compile(r"\b(?:poem|story|haiku|limerick|rhyme)\b", re.IGNORECASE)
 _PROCEDURAL_RE = re.compile(r"\bhow (?:to|do i)\b", re.IGNORECASE)
 _AMBIGUOUS_IT_RE = re.compile(r"^(?:book|fix|check|send|open|delete)\s+it\b[.!?]*$", re.IGNORECASE)
@@ -441,6 +457,30 @@ def understand(
             entities=list(pair) if pair else [],
             confidence=0.82,
         )
+    if _NEWS_RE.search(text_for_match):
+        topic = "top"
+        for key, mapped in (
+            ("india", "india"),
+            ("technology", "technology"),
+            ("tech", "technology"),
+            ("science", "science"),
+            ("sports", "sport"),
+            ("sport", "sport"),
+            ("world", "world"),
+        ):
+            if re.search(rf"\b{key}\b", text_for_match):
+                topic = mapped
+                break
+        return SemanticFrame(
+            intent="news",
+            target=target_text,
+            constraint={**base_constraint, "topic": topic},
+            confidence=0.88,
+        )
+    if _JOKE_RE.search(text_for_match):
+        return SemanticFrame(intent="joke", constraint=base_constraint, confidence=0.90)
+    if _TEXT_TOOL_RE.search(text_for_match):
+        return SemanticFrame(intent="text_tool", target=target_text, constraint=base_constraint, confidence=0.88)
     if _CREATIVE_RE.search(text_for_match):
         return SemanticFrame(intent="creative", target=target_text, constraint=base_constraint, confidence=0.82)
     if _PROCEDURAL_RE.search(text_for_match):

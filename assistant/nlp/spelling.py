@@ -57,7 +57,22 @@ _BASE_VOCAB_WORDS = (
     "going doing coming looking making taking getting saying seeing trying using "
     "working talking asking giving finding feeling thinking knowing telling needing "
     "wanting waiting playing running walking reading writing sitting standing starting "
-    "stopping living moving turning bringing calling happening looking meaning asking"
+    "stopping living moving turning bringing calling happening looking meaning asking "
+    "remove strip delete add count reverse sort dedupe uppercase lowercase capitalize hash "
+    "encrypt decrypt compress archive joke jokes news headline headlines emoji emojis "
+    "palindrome anagram letter letters vowel vowels consonant consonants line lines "
+    "sentence sentences character characters tell show give list check verify explain "
+    "describe summarize translate weather forecast temperature rain umbrella city country "
+    "distance route directions near far hour minute second today tomorrow yesterday morning "
+    "evening night week month year number numbers math arithmetic calculate solve compute "
+    "definition mean meaning quick fast easy simple correct wrong right left top bottom "
+    "open close start stop begin finish read write speak listen watch play run walk talk "
+    "text texts string strings message messages sentence sentences example examples sample "
+    "list item items order sequence result output input question answer reply value values "
+    "summary details detail note notes word words letter letter case capital punctuation "
+    "translate translation language english hindi gujarati convert conversion unit units "
+    "chart graph table row rows column columns file files data record records "
+    "first second third last next previous final total sum count amount"
 )
 
 _IGNORE_WORDS = frozenset(

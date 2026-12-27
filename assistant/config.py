@@ -141,6 +141,14 @@ def default_source_policies() -> dict[str, SourcePolicy]:
             ttl_seconds=30 * minute,
             stale_ttl_seconds=6 * 3600,
         ),
+        "joke": SourcePolicy(
+            name="joke",
+            rate_per_sec=0.2,
+            burst=1,
+            max_concurrent=1,
+            ttl_seconds=6 * 3600,
+            stale_ttl_seconds=2 * day,
+        ),
         "crossref": SourcePolicy(
             name="crossref",
             rate_per_sec=1.0,

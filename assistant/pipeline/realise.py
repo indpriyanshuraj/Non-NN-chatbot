@@ -342,6 +342,28 @@ def realise(
             return f"No `{data['amenity']}` points of interest found near **{data['city']}**."
         lines = "\n".join(f"- {p['name']}" for p in pois)
         return f"Nearby `{data['amenity']}` results in **{data['city']}**:\n{lines}"
+    if kind == "news":
+        items = data.get("items") or []
+        if not items:
+            return f"No headlines came back for the {data.get('topic', 'top')} feed right now."
+        lines = []
+        for item in items[:5]:
+            title = item.get("title", "")
+            url = item.get("url", "")
+            lines.append(f"- [{title}]({url})" if url else f"- {title}")
+        stale_note = " *(stale cache)*" if any(i.get("stale") for i in items) else ""
+        return f"Latest {data.get('topic', 'top')} headlines:{stale_note}\n" + "\n".join(lines)
+    if kind == "joke":
+        joke = data.get("joke") or {}
+        setup = joke.get("setup") or ""
+        punch = joke.get("punchline") or ""
+        if not setup:
+            return "I could not fetch a joke right now."
+        if punch:
+            return f"{setup}\n\n{punch}"
+        return setup
+    if kind == "text_tool":
+        return _format_text_tool(data)
     if kind == "weather":
         return _format_weather(data, idx)
     if kind in {"maths", "unit_conversion", "date_arithmetic", "ambiguous_unit", "division_by_zero", "maths_error"}:
@@ -445,3 +467,27 @@ def realise(
         "I am not sure how to handle that yet. "
         "Try asking a factoid question, checking weather in a city, asking the local time/date, or telling me your name."
     )
+
+
+def _format_text_tool(data: dict) -> str:
+    tool = data.get("tool")
+    if tool == "count":
+        return f"**{data['count']}** {data['unit']}{'' if data['count'] == 1 else 's'} in `{data['text']}`."
+    if tool == "palindrome":
+        verdict = "is a palindrome" if data.get("answer") else "is not a palindrome"
+        return f"`{data['text']}` {verdict}."
+    if tool == "anagram":
+        verdict = "are anagrams" if data.get("answer") else "are not anagrams"
+        return f"`{data['first']}` and `{data['second']}` {verdict}."
+    if tool == "transform":
+        return f"{data.get('op', '').title()} result:\n\n```\n{data.get('result', '')}\n```"
+    if tool == "hash":
+        return f"**{data['algo'].upper()}** of `{data['text']}`:\n\n`{data['digest']}`"
+    if tool == "strip_emoji":
+        result = data.get("result") or "(nothing left)"
+        return f"Without emoji:\n\n{result}"
+    if tool == "count_emoji":
+        inventory = data.get("inventory") or []
+        extra = (" " + " ".join(f"{e}×{c}" for e, c in inventory[:8])) if inventory else ""
+        return f"**{data['count']}** emoji{'' if data['count'] == 1 else 's'} found.{extra}"
+    return "I could not run that text tool."

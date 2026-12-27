@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+
 import asyncio
 import time
 import xml.etree.ElementTree as ET
@@ -237,3 +239,64 @@ class OpenLibraryClient:
                 }
             )
         return out
+
+
+NEWS_FEEDS: dict[str, str] = {
+    "top": "https://feeds.bbci.co.uk/news/rss.xml",
+    "world": "https://feeds.bbci.co.uk/news/world/rss.xml",
+    "india": "https://www.thehindu.com/news/national/feeder/default.rss",
+    "technology": "https://feeds.bbci.co.uk/news/technology/rss.xml",
+    "science": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
+    "sport": "https://feeds.bbci.co.uk/sport/rss.xml",
+}
+
+
+class JokeClient:
+    """Keyless joke API reader (JokeAPI v2, cached in batches of 10)."""
+
+    def __init__(
+        self,
+        http: HttpSourceClient,
+        *,
+        api_url: str = "https://v2.jokeapi.dev/joke/Any",
+        batch_size: int = 10,
+    ) -> None:
+        self.http = http
+        self.api_url = api_url
+        self.batch_size = max(1, min(10, batch_size))
+
+    async def random_joke(self) -> dict[str, Any] | None:
+        res = await self.http.fetch_json(
+            "joke",
+            self.api_url,
+            cache_query=f"joke:batch:{self.batch_size}",
+            params={
+                "amount": self.batch_size,
+                "type": "twopart,single",
+                "blacklistFlags": "nsfw,religious,political,racist,sexist,explicit",
+                "safe-mode": "",
+            },
+        )
+        data = res.data
+        if not isinstance(data, dict):
+            raise SourceError("Unexpected joke payload")
+        jokes = data.get("jokes") if isinstance(data.get("jokes"), list) else [data]
+        jokes = [j for j in jokes if isinstance(j, dict) and not j.get("error")]
+        if not jokes:
+            raise SourceError("No jokes returned")
+        pick = random.choice(jokes)
+        if pick.get("type") == "twopart":
+            return {
+                "setup": str(pick.get("setup") or "").strip(),
+                "punchline": str(pick.get("delivery") or "").strip(),
+                "category": str(pick.get("category") or ""),
+                "stale": res.stale,
+                "source": "jokeapi",
+            }
+        return {
+            "setup": str(pick.get("joke") or "").strip(),
+            "punchline": "",
+            "category": str(pick.get("category") or ""),
+            "stale": res.stale,
+            "source": "jokeapi",
+        }

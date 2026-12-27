@@ -19,7 +19,19 @@ from assistant.pipeline.files import clean_text_for_summary as _clean_text_for_s
 from assistant.pipeline.files import try_execute_file_task
 from assistant.pipeline.ranker import rank_candidates, rank_multi_sentences
 from assistant.sources.base import SourceError
+from assistant.sources.reference import NEWS_FEEDS
 from assistant.sources.registry import SourceRegistry
+from assistant.tools.texttools import (
+    are_anagrams,
+    count_emojis,
+    count_text,
+    emoji_inventory,
+    hash_text,
+    is_palindrome,
+    parse_text_tool,
+    strip_emojis,
+    transform_text,
+)
 from assistant.storage.session import SessionStore
 from assistant.tools.inference import FactTuple, SymbolicEngine
 from assistant.tools.maths import solve_maths, try_currency_parse
@@ -1167,6 +1179,46 @@ async def _run_single_task(
             "source": args.get("source", "open_meteo"),
         }
         conf, src = 0.0, "pending:open_meteo"
+    elif intent == "news":
+        if sources is not None and sources.rss is not None:
+            topic = str(frame.constraint.get("topic") or "top")
+            feed = NEWS_FEEDS.get(topic, NEWS_FEEDS["top"])
+            try:
+                items = await sources.rss.fetch_headlines(feed, limit=5)
+            except SourceError as exc:
+                value = {"kind": "source_unavailable", "source": "rss", "reason": str(exc)}
+                conf, src = 0.0, "source_error"
+            else:
+                value = {"kind": "news", "topic": topic, "items": items}
+                conf, src = 0.85, "rss"
+        else:
+            value = {
+                "kind": "not_wired",
+                "intent": intent,
+                "milestone": "RSS adapter",
+                "source": "rss",
+            }
+            conf, src = 0.0, "pending:rss"
+    elif intent == "joke":
+        if sources is not None and sources.joke is not None:
+            try:
+                joke = await sources.joke.random_joke()
+            except SourceError as exc:
+                value = {"kind": "source_unavailable", "source": "joke_api", "reason": str(exc)}
+                conf, src = 0.0, "source_error"
+            else:
+                value = {"kind": "joke", "joke": joke or {}}
+                conf, src = 0.85, "joke_api"
+        else:
+            value = {
+                "kind": "not_wired",
+                "intent": intent,
+                "milestone": "joke adapter",
+                "source": "joke_api",
+            }
+            conf, src = 0.0, "pending:joke"
+    elif intent == "text_tool":
+        value, conf, src = _execute_text_tool(frame)
     elif intent in _PENDING_ADAPTER_MILESTONE:
         value = {
             "kind": "not_wired",
@@ -1187,3 +1239,68 @@ async def _run_single_task(
         source=src,
         elapsed_ms=elapsed,
     )
+
+
+def _execute_text_tool(frame: SemanticFrame) -> tuple[dict[str, Any], float, str]:
+    """Local text tools: counting, palindromes, anagrams, transforms, hashing, emoji."""
+    parsed = parse_text_tool(frame.target)
+    if parsed is None:
+        return {"kind": "not_found", "query": frame.target}, 0.3, "text_tool_miss"
+
+    tool = str(parsed.get("tool"))
+    if tool == "count":
+        kind = str(parsed.get("kind") or "words")
+        text = str(parsed.get("text") or "")
+        return (
+            {"kind": "text_tool", "tool": "count", "unit": kind.rstrip("s"), "count": count_text(kind, text), "text": text},
+            0.95,
+            "local_text_tools",
+        )
+    if tool == "palindrome":
+        text = str(parsed.get("text") or "")
+        return (
+            {"kind": "text_tool", "tool": "palindrome", "text": text, "answer": is_palindrome(text)},
+            0.95,
+            "local_text_tools",
+        )
+    if tool == "anagram":
+        first = str(parsed.get("first") or "")
+        second = str(parsed.get("second") or "")
+        return (
+            {"kind": "text_tool", "tool": "anagram", "first": first, "second": second,
+             "answer": are_anagrams(first, second)},
+            0.95,
+            "local_text_tools",
+        )
+    if tool == "transform":
+        op = str(parsed.get("op") or "")
+        text = str(parsed.get("text") or "")
+        return (
+            {"kind": "text_tool", "tool": "transform", "op": op, "text": text, "result": transform_text(op, text)},
+            0.95,
+            "local_text_tools",
+        )
+    if tool == "hash":
+        algo = str(parsed.get("algo") or "sha256")
+        text = str(parsed.get("text") or "")
+        return (
+            {"kind": "text_tool", "tool": "hash", "algo": algo, "text": text, "digest": hash_text(algo, text)},
+            0.95,
+            "local_text_tools",
+        )
+    if tool == "strip_emoji":
+        text = str(parsed.get("text") or "")
+        return (
+            {"kind": "text_tool", "tool": "strip_emoji", "text": text, "result": strip_emojis(text)},
+            0.95,
+            "local_text_tools",
+        )
+    if tool == "count_emoji":
+        text = str(parsed.get("text") or "")
+        return (
+            {"kind": "text_tool", "tool": "count_emoji", "text": text, "count": count_emojis(text),
+             "inventory": emoji_inventory(text)},
+            0.95,
+            "local_text_tools",
+        )
+    return {"kind": "not_found", "query": frame.target}, 0.3, "text_tool_miss"
