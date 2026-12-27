@@ -49,18 +49,18 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ## Milestone 2 — Understanding
 
-- [ ] Enhanced normalisation: contraction expansion, sentence splitting, SymSpell / edit-distance spelling correction (original text preserved; never translate/transliterate)
-- [ ] Full Unicode Script detection (Devanagari, Gujarati, Bengali, Tamil, Telugu, Latin, etc.)
-- [ ] Character n-gram (1–4) language classifier (Naive Bayes / MaxEnt) with abstention on short/ambiguous inputs
-- [ ] Romanized language detection combining character n-grams with function-word/frequency evidence (English vs romanized Hindi vs romanized Gujarati)
-- [ ] Basic mixed-language (code-switching) token/segment span classification and unsupported-language honest handling
-- [ ] Language-specific tokenisation and stemming (do not run English Porter stemmer on non-English text)
-- [ ] Intent classifier (MaxEnt / logistic regression over TF-IDF + hand features)
-- [ ] Slot extraction (CRF or regex for place, date, quantity, unit, name) and semantic frame filling (`{intent, target, constraint, outcome}`)
-- [ ] Coreference resolution (pronouns against `last_entities`, Centering theory focus tracking)
-- [ ] TextRank extractive summarisation for "what did we talk about" (last 20 turns) and >500-word input confirmation
-- [ ] Full 12-class routing table wired to handlers (`factoid`, `definition`, `live_data`, `place`, `computation`, `comparison`, `memory`, `pragmatic`, `creative`, `procedural`, `ambiguous`, `unknown`)
-- [ ] Edge cases: multi-question splitting, comparison dual retrieval, ambiguous reference clarification, contradictory constraint prompts, user correction repair
+- [x] Enhanced normalisation: contraction expansion, sentence splitting, SymSpell / edit-distance spelling correction (original text preserved; never translate/transliterate)
+- [x] Full Unicode Script detection (Devanagari, Gujarati, Bengali, Tamil, Telugu, Latin, Arabic, Cyrillic, etc.)
+- [x] Character n-gram (1–4) language classifier (Multinomial Naive Bayes) with abstention on short/ambiguous inputs
+- [x] Romanized language detection combining character n-grams with function-word/frequency evidence (English vs romanized Hindi vs romanized Gujarati)
+- [x] Basic mixed-language (code-switching) token/segment span classification and unsupported-language honest handling
+- [x] Language-specific tokenisation and stemming (do not run English Porter stemmer on non-English text)
+- [x] Intent classifier (MaxEnt / multinomial logistic regression via numpy over TF-IDF + hand features)
+- [x] Slot extraction (regex for place, date, quantity, unit, comparison pair) and semantic frame filling (`{intent, target, constraint, outcome}`)
+- [x] Coreference resolution (pronouns against `last_entities`, Centering theory focus tracking)
+- [x] TextRank extractive summarisation for "what did we talk about" (last 20 turns) and >500-word input confirmation
+- [x] Full 12-class routing table wired (live handlers active for `factoid`, `live_data`, `comparison`, `memory`, `pragmatic`, `ambiguous`, `social`, `unknown`; `definition`, `place`, `computation`, `procedural`, `creative` route cleanly and abstain honestly until M3–M5)
+- [x] Edge cases: multi-question splitting, comparison dual retrieval, ambiguous reference clarification, contradictory constraint prompts, user correction repair
 
 ---
 

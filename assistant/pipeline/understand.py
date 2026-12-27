@@ -1,16 +1,13 @@
-"""Stage 3: Understanding baseline + Milestone 1 slot extraction (build-plan §8.3).
-
-Handles social turns, explicit profile statements/memory queries, local
-clock/date questions, edge-case guards, and lightweight entity/property/place
-extraction for Wikipedia, Wikidata, and Open-Meteo ahead of Milestone 2's
-MaxEnt classifier and CRF slot extractor.
-"""
+"""Stage 3: Understanding with MaxEnt classifier, slots, SymSpell, and coref (§8.3)."""
 
 from __future__ import annotations
 
 import re
 
-from assistant.pipeline.normalise import NormalisedInput
+from assistant.nlp.coref import resolve_coreference
+from assistant.nlp.intent_classifier import get_intent_classifier
+from assistant.nlp.slots import extract_comparison_pair, extract_slots
+from assistant.pipeline.normalise import NormalisedInput, apply_spell_correction
 from assistant.types import LanguageInfo, SemanticFrame, SessionState
 
 _GREETING_RE = re.compile(
@@ -54,7 +51,16 @@ _FACTOID_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Structured Wikidata fact patterns: (regex, property_key, subject_group)
+# Pragmatic cues (lightweight rule backup paired with MaxEnt classifier).
+_PRAGMATIC_SARCASM_RE = re.compile(
+    r"\b(?:oh great|great,|fantastic,|awesome,|brilliant,|just love|love it when|oh sure)\b",
+    re.IGNORECASE,
+)
+_PRAGMATIC_DISPROPORTION_RE = re.compile(
+    r"\b(?:hours?|days?|weeks?|all (?:day|week|night|evening))\b.*\b(?:minutes?|seconds?|broke|break|crash|crashed|corrupted|lost|closed|ruin|dead|died|bugs?|error|exhausted|ok)\b",
+    re.IGNORECASE,
+)
+
 _WIKIDATA_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bcapital of\s+(?:the\s+)?(.+?)[?.!]*$", re.IGNORECASE), "capital"),
     (re.compile(r"\bpopulation of\s+(?:the\s+)?(.+?)(?:\s+today)?[?.!]*$", re.IGNORECASE), "population"),
@@ -92,14 +98,12 @@ def _extract_factoid_slots(raw: str) -> dict[str, str]:
         m = pat.search(clean)
         if m:
             subj = m.group(1).strip(" ?!.")
-            # Trim trailing context words like "in 1922" for search clarity while keeping raw query.
             subj = re.sub(r"\s+in\s+\d{4}$", "", subj, flags=re.IGNORECASE).strip()
             if subj:
                 return {"subject": subj, "wikidata_property": prop_key}
 
     subject = _SUBJECT_STRIP_RE.sub("", clean).strip(" ?!.")
     subject = _SUBJECT_TAIL_RE.sub("", subject).strip(" ?!.")
-    # Trim trailing "mean"/"born" style leftovers cleanly.
     if subject.casefold().startswith("the "):
         subject = subject[4:]
     return {"subject": subject or clean.strip(" ?!.")}
@@ -118,7 +122,6 @@ def _extract_weather_slots(raw: str) -> dict[str, object]:
     m = _WEATHER_PLACE_RE.search(raw.strip())
     if m:
         candidate = m.group(1).strip(" ?!.")
-        # Avoid capturing year numbers like "in the year 2099"
         if not re.match(r"^(?:the\s+)?year\b", candidate, re.IGNORECASE):
             place = candidate
     return {"place": place, "day_offset": day_offset}
@@ -134,102 +137,189 @@ def understand(
     if norm.is_too_long:
         return SemanticFrame(
             intent="too_long",
+            target=norm.raw.strip(),
             constraint={"word_count": norm.word_count},
             confidence=1.0,
         )
 
-    text = norm.cleaned
+    # Selective SymSpell strictly for English (preserves original raw text).
+    if lang.language == "en":
+        norm = apply_spell_correction(norm, "en")
 
-    if _REPAIR_RE.search(text):
-        return SemanticFrame(intent="repair", target=norm.raw.strip(), confidence=0.90)
-    if _GREETING_RE.match(text):
-        return SemanticFrame(intent="greeting", confidence=0.95)
-    if _WHO_ARE_YOU_RE.search(text):
-        return SemanticFrame(intent="who_are_you", confidence=0.95)
-    if _THANKS_RE.match(text):
-        return SemanticFrame(intent="thanks", confidence=0.95)
-    if _GOODBYE_RE.match(text):
-        return SemanticFrame(intent="goodbye", confidence=0.95)
+    # For mixed-language inputs, keep English spans available while retaining original.
+    working_raw = norm.raw.strip()
+    if lang.mixed and lang.spans:
+        en_parts = [s.text for s in lang.spans if s.language == "en"]
+        if en_parts and not lang.supported:
+            pass
+
+    slots = extract_slots(working_raw)
+    base_constraint: dict[str, object] = slots.to_dict()
+    if norm.spell_changes:
+        base_constraint["spell_changes"] = [list(pair) for pair in norm.spell_changes]
+
+    if slots.contradictions:
+        return SemanticFrame(
+            intent="contradictory_constraints",
+            target=working_raw,
+            constraint={**base_constraint, "conflicts": slots.contradictions},
+            confidence=0.90,
+        )
+
+    # Coreference resolution against session.last_entities (Centering theory).
+    coref = resolve_coreference(working_raw, session)
+    text_for_match = norm.cleaned
+    target_text = working_raw
+    if coref.antecedent is not None:
+        target_text = coref.resolved_text
+        text_for_match = coref.resolved_text.casefold()
+        base_constraint["coref_antecedent"] = coref.antecedent
+        base_constraint["coref_pronoun"] = coref.pronoun or ""
+        base_constraint["coref_resolved"] = coref.resolved_text
+
+    # High-precision deterministic guards first (match repair on raw before spell correction).
+    if _REPAIR_RE.search(working_raw.casefold()):
+        return SemanticFrame(intent="repair", target=working_raw, constraint=base_constraint, confidence=0.92)
+    if _GREETING_RE.match(text_for_match):
+        return SemanticFrame(intent="greeting", constraint=base_constraint, confidence=0.95)
+    if _WHO_ARE_YOU_RE.search(text_for_match):
+        return SemanticFrame(intent="who_are_you", constraint=base_constraint, confidence=0.95)
+    if _THANKS_RE.match(text_for_match):
+        return SemanticFrame(intent="thanks", constraint=base_constraint, confidence=0.95)
+    if _GOODBYE_RE.match(text_for_match):
+        return SemanticFrame(intent="goodbye", constraint=base_constraint, confidence=0.95)
 
     # Explicit-only profile writes (build-plan §10: never infer and store).
-    name_match = _SET_NAME_RE.search(norm.raw.strip())
+    name_match = _SET_NAME_RE.search(working_raw)
     if name_match:
         return SemanticFrame(
             intent="profile_set",
             target="name",
-            constraint={"value": name_match.group(1).strip(" .,!?")},
-            confidence=0.92,
+            constraint={**base_constraint, "value": name_match.group(1).strip(" .,!?")},
+            confidence=0.94,
         )
-    city_match = _SET_CITY_RE.search(norm.raw.strip())
+    city_match = _SET_CITY_RE.search(working_raw)
     if city_match:
         return SemanticFrame(
             intent="profile_set",
             target="city",
-            constraint={"value": city_match.group(1).strip(" .,!?")},
-            confidence=0.92,
+            constraint={**base_constraint, "value": city_match.group(1).strip(" .,!?")},
+            confidence=0.94,
         )
 
-    if _WHO_AM_I_RE.search(text):
-        return SemanticFrame(intent="memory_who_am_i", confidence=0.92)
-    if _KNOW_ABOUT_ME_RE.search(text):
-        return SemanticFrame(intent="memory_profile_dump", confidence=0.92)
-    if _YOU_SAID_RE.search(text):
-        return SemanticFrame(intent="memory_history", constraint={"mode": "you_said"}, confidence=0.90)
-    if _I_SAID_RE.search(text):
-        return SemanticFrame(intent="memory_history", constraint={"mode": "i_said"}, confidence=0.90)
-    if _TALK_ABOUT_RE.search(text):
-        return SemanticFrame(intent="memory_history", constraint={"mode": "summary"}, confidence=0.88)
+    if _WHO_AM_I_RE.search(text_for_match):
+        return SemanticFrame(intent="memory_who_am_i", constraint=base_constraint, confidence=0.94)
+    if _KNOW_ABOUT_ME_RE.search(text_for_match):
+        return SemanticFrame(intent="memory_profile_dump", constraint=base_constraint, confidence=0.94)
+    if _YOU_SAID_RE.search(text_for_match):
+        return SemanticFrame(
+            intent="memory_history", constraint={**base_constraint, "mode": "you_said"}, confidence=0.92
+        )
+    if _I_SAID_RE.search(text_for_match):
+        return SemanticFrame(
+            intent="memory_history", constraint={**base_constraint, "mode": "i_said"}, confidence=0.92
+        )
+    if _TALK_ABOUT_RE.search(text_for_match):
+        return SemanticFrame(
+            intent="memory_history", constraint={**base_constraint, "mode": "summary"}, confidence=0.90
+        )
 
-    if _TIME_RE.search(text):
-        return SemanticFrame(intent="local_time", confidence=0.95)
-    if _DATE_RE.search(text):
-        return SemanticFrame(intent="local_date", confidence=0.95)
+    if _TIME_RE.search(text_for_match):
+        return SemanticFrame(intent="local_time", constraint=base_constraint, confidence=0.96)
+    if _DATE_RE.search(text_for_match):
+        return SemanticFrame(intent="local_date", constraint=base_constraint, confidence=0.96)
 
     if not lang.supported and not lang.mixed:
         return SemanticFrame(
             intent="unsupported_language",
-            target=norm.raw.strip(),
-            constraint={"language": lang.language, "script": lang.script},
+            target=working_raw,
+            constraint={**base_constraint, "language": lang.language, "script": lang.script},
             confidence=lang.confidence,
         )
 
-    if _AMBIGUOUS_IT_RE.match(text) and not session.last_entities:
+    if _AMBIGUOUS_IT_RE.match(text_for_match) and coref.antecedent is None:
         return SemanticFrame(
             intent="ambiguous",
-            target=text,
-            constraint={"missing_referent": "it"},
-            confidence=0.80,
-        )
-
-    if _WEATHER_RE.search(text):
-        slots = _extract_weather_slots(norm.raw)
-        return SemanticFrame(
-            intent="live_data",
-            target=norm.raw.strip(),
-            constraint=slots,
-            entities=[str(slots["place"])] if slots.get("place") else [],
+            target=text_for_match,
+            constraint={
+                **base_constraint,
+                "missing_referent": "it",
+                "candidates": [e.get("name", "") for e in session.last_entities[:2] if e.get("name")],
+            },
             confidence=0.82,
         )
-    if _PLACE_RE.search(text):
-        return SemanticFrame(intent="place", target=norm.raw.strip(), confidence=0.78)
-    if _COMPUTE_RE.search(text):
-        return SemanticFrame(intent="computation", target=norm.raw.strip(), confidence=0.80)
-    if _DEFINE_RE.search(text):
-        return SemanticFrame(intent="definition", target=norm.raw.strip(), confidence=0.82)
-    if _COMPARE_RE.search(text):
-        return SemanticFrame(intent="comparison", target=norm.raw.strip(), confidence=0.78)
-    if _CREATIVE_RE.search(text):
-        return SemanticFrame(intent="creative", target=norm.raw.strip(), confidence=0.78)
-    if _PROCEDURAL_RE.search(text):
-        return SemanticFrame(intent="procedural", target=norm.raw.strip(), confidence=0.75)
-    if _FACTOID_RE.search(text):
-        slots = _extract_factoid_slots(norm.raw)
+
+    # Pragmatic cues (disproportion/sarcasm) before falling into generic factoid/unknown.
+    if _PRAGMATIC_SARCASM_RE.search(working_raw) or _PRAGMATIC_DISPROPORTION_RE.search(working_raw):
+        cue_type = "sarcasm_hedge" if _PRAGMATIC_SARCASM_RE.search(working_raw) else "disproportion_effort"
         return SemanticFrame(
-            intent="factoid",
-            target=norm.raw.strip(),
-            constraint=slots,
-            entities=[slots["subject"]] if slots.get("subject") else [],
-            confidence=0.72,
+            intent="pragmatic",
+            target=working_raw,
+            constraint={**base_constraint, "pragmatic_cue": cue_type},
+            confidence=0.78,
         )
 
-    return SemanticFrame(intent="unknown", target=norm.raw.strip(), confidence=0.25)
+    # High-signal domain patterns.
+    if _WEATHER_RE.search(text_for_match):
+        wslots = _extract_weather_slots(target_text)
+        return SemanticFrame(
+            intent="live_data",
+            target=target_text,
+            constraint={**base_constraint, **wslots},
+            entities=[str(wslots["place"])] if wslots.get("place") else [],
+            confidence=0.84,
+        )
+    if _PLACE_RE.search(text_for_match):
+        return SemanticFrame(
+            intent="place", target=target_text, constraint=base_constraint, entities=slots.places, confidence=0.80
+        )
+    if _COMPUTE_RE.search(text_for_match):
+        return SemanticFrame(intent="computation", target=target_text, constraint=base_constraint, confidence=0.82)
+    if _DEFINE_RE.search(text_for_match):
+        return SemanticFrame(intent="definition", target=target_text, constraint=base_constraint, confidence=0.84)
+    if _COMPARE_RE.search(text_for_match):
+        pair = extract_comparison_pair(target_text)
+        if pair:
+            base_constraint["comparison_pair"] = list(pair)
+        return SemanticFrame(
+            intent="comparison",
+            target=target_text,
+            constraint=base_constraint,
+            entities=list(pair) if pair else [],
+            confidence=0.82,
+        )
+    if _CREATIVE_RE.search(text_for_match):
+        return SemanticFrame(intent="creative", target=target_text, constraint=base_constraint, confidence=0.82)
+    if _PROCEDURAL_RE.search(text_for_match):
+        return SemanticFrame(intent="procedural", target=target_text, constraint=base_constraint, confidence=0.78)
+    if _FACTOID_RE.search(text_for_match):
+        fslots = _extract_factoid_slots(target_text)
+        return SemanticFrame(
+            intent="factoid",
+            target=target_text,
+            constraint={**base_constraint, **fslots},
+            entities=[fslots["subject"]] if fslots.get("subject") else [],
+            confidence=0.74,
+        )
+
+    # MaxEnt classifier fallback over TF-IDF + hand features for implicit intents
+    # (especially pragmatic frustration/effort turns without exact rule phrases).
+    clf = get_intent_classifier()
+    pred_label, pred_prob, top_scores = clf.predict(text_for_match)
+    base_constraint["maxent_top3"] = top_scores
+    if pred_prob >= 0.34 and pred_label != "unknown":
+        mapped_intent = pred_label
+        if pred_label == "pragmatic":
+            base_constraint["pragmatic_cue"] = "classifier_effort_or_tone"
+        elif pred_label == "factoid":
+            base_constraint.update(_extract_factoid_slots(target_text))
+        elif pred_label == "social":
+            mapped_intent = "greeting"
+        return SemanticFrame(
+            intent=mapped_intent,
+            target=target_text,
+            constraint=base_constraint,
+            confidence=round(pred_prob, 4),
+        )
+
+    return SemanticFrame(intent="unknown", target=target_text, constraint=base_constraint, confidence=0.25)

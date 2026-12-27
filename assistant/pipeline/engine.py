@@ -1,4 +1,4 @@
-"""Pipeline orchestrator executing all 9 stages and emitting live trace events."""
+"""Pipeline orchestrator executing all 9 stages + multi-question splitting."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import time
 from typing import Awaitable, Callable
 
 from assistant.config import Config
+from assistant.nlp.slots import split_multi_questions
 from assistant.pipeline.execute import execute_plan
 from assistant.pipeline.format import format_reply
 from assistant.pipeline.language import identify_language_and_script
@@ -36,6 +37,79 @@ class PipelineEngine:
         self.sources = sources
 
     async def run(
+        self,
+        request: AnswerRequest,
+        *,
+        on_trace: TraceCallback | None = None,
+    ) -> AnswerResponse:
+        # Multi-question splitting (build-plan §14): split only when below long-input threshold.
+        raw_words = len(request.text.split())
+        if 0 < raw_words <= self.config.long_input_word_threshold:
+            sub_questions = split_multi_questions(request.text, max_parts=3)
+            if len(sub_questions) > 1:
+                return await self._run_multi(request, sub_questions, on_trace=on_trace)
+        return await self._run_single(request, on_trace=on_trace)
+
+    async def _run_multi(
+        self,
+        request: AnswerRequest,
+        sub_questions: list[str],
+        *,
+        on_trace: TraceCallback | None = None,
+    ) -> AnswerResponse:
+        total_start = time.perf_counter()
+        combined_trace: list[TraceEvent] = []
+        combined_citations: list[Citation] = []
+        answers: list[str] = []
+        confs: list[float] = []
+        first_lang = None
+
+        split_ev = TraceEvent(
+            stage="normalise",
+            decision="multi_question_split",
+            score=1.0,
+            evidence={"sub_questions": sub_questions, "count": len(sub_questions)},
+            elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+        )
+        combined_trace.append(split_ev)
+        if on_trace is not None:
+            await on_trace(split_ev)
+
+        for idx, sub_q in enumerate(sub_questions, start=1):
+            sub_resp = await self._run_single(
+                AnswerRequest(session_id=request.session_id, text=sub_q, options=request.options)
+            )
+            if first_lang is None:
+                first_lang = sub_resp.language
+            answers.append(f"{idx}. {sub_resp.answer}")
+            confs.append(sub_resp.confidence)
+            combined_citations.extend(sub_resp.citations)
+            for ev in sub_resp.trace:
+                tagged = TraceEvent(
+                    stage=ev.stage,
+                    decision=f"[q{idx}] {ev.decision}",
+                    score=ev.score,
+                    evidence=ev.evidence,
+                    elapsed_ms=ev.elapsed_ms,
+                )
+                combined_trace.append(tagged)
+                if on_trace is not None:
+                    await on_trace(tagged)
+
+        assert first_lang is not None
+        merged = format_reply("\n".join(answers), max_words=max(self.config.max_reply_words, 350))
+        return AnswerResponse(
+            answer=merged,
+            trace=combined_trace,
+            citations=combined_citations,
+            confidence=min(confs) if confs else 0.0,
+            language=first_lang,
+            session_id=request.session_id,
+            elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+            route_class="multi",
+        )
+
+    async def _run_single(
         self,
         request: AnswerRequest,
         *,
@@ -85,6 +159,7 @@ class PipelineEngine:
                     "supported": lang.supported,
                     "abstained": lang.abstained,
                     "span_count": len(lang.spans),
+                    "spans": [s.to_dict() for s in lang.spans[:8]],
                 },
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
@@ -203,7 +278,6 @@ class PipelineEngine:
             )
         )
 
-        # Persist non-empty conversation turns to the session log.
         if not norm.is_empty:
             session.last_intent = frame.intent
             self.session_store.append_turn(

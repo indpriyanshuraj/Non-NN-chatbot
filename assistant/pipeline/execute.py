@@ -8,6 +8,7 @@ import re
 import time
 from typing import Any
 
+from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
 from assistant.sources.base import SourceError
 from assistant.sources.registry import SourceRegistry
 from assistant.storage.session import SessionStore
@@ -23,10 +24,8 @@ from assistant.types import (
 _PENDING_ADAPTER_MILESTONE: dict[str, str] = {
     "definition": "Milestone 3 (Wiktionary & WordNet subset)",
     "place": "Milestone 3 (Nominatim & OSRM adapters)",
-    "comparison": "Milestone 2/3 (dual retrieval + comparison template)",
     "procedural": "Milestone 3 (Wikipedia + step extraction)",
     "computation": "Milestone 4 (SymPy maths & unit conversion)",
-    "pragmatic": "Milestone 5 (pragmatic lexicon & disproportion rules)",
     "creative": "Milestone 5 (Tracery grammar & CMUdict)",
 }
 
@@ -325,8 +324,21 @@ async def _run_single_task(
         value: dict[str, Any] = {"kind": "empty"}
         conf, src = 1.0, "local_guard"
     elif intent == "too_long":
-        value = {"kind": "too_long", "word_count": frame.constraint.get("word_count", 0)}
-        conf, src = 1.0, "local_guard"
+        summary = summarize_text(
+            frame.target, top_k=3, language=lang.language if lang.language in {"en", "hi", "gu"} else "en"
+        )
+        value = {
+            "kind": "too_long",
+            "word_count": frame.constraint.get("word_count", 0),
+            "summary": summary,
+        }
+        conf, src = 1.0, "local_textrank"
+    elif intent == "contradictory_constraints":
+        value = {
+            "kind": "contradictory_constraints",
+            "conflicts": list(frame.constraint.get("conflicts") or []),
+        }
+        conf, src = 0.90, "dialogue_guard"
     elif intent == "unsupported_language":
         value = {
             "kind": "unsupported_language",
@@ -336,8 +348,18 @@ async def _run_single_task(
         }
         conf, src = 1.0, "language_guard"
     elif intent == "ambiguous":
-        value = {"kind": "ambiguous", "target": frame.target}
+        value = {
+            "kind": "ambiguous",
+            "target": frame.target,
+            "candidates": list(frame.constraint.get("candidates") or []),
+        }
         conf, src = 0.85, "dialogue_guard"
+    elif intent == "pragmatic":
+        value = {
+            "kind": "pragmatic_cue",
+            "cue": str(frame.constraint.get("pragmatic_cue") or "effort_or_tone"),
+        }
+        conf, src = 0.72, "pragmatic_rules"
     elif intent in {"greeting", "who_are_you", "thanks", "goodbye"}:
         value = {"kind": intent, "turn_count": session.turn_count, "profile": session.profile}
         conf, src = 0.95, "template"
@@ -368,13 +390,25 @@ async def _run_single_task(
         mode = str(frame.constraint.get("mode") or "summary")
         if mode == "you_said":
             filtered = [t for t in session.turns if t.role == "assistant"][-3:]
+            recent = [{"role": t.role, "text": t.text} for t in filtered]
+            value = {"kind": "memory_history", "mode": mode, "turns": recent, "topics": session.topic}
         elif mode == "i_said":
             filtered = [t for t in session.turns if t.role == "user"][-3:]
+            recent = [{"role": t.role, "text": t.text} for t in filtered]
+            value = {"kind": "memory_history", "mode": mode, "turns": recent, "topics": session.topic}
         else:
-            filtered = session.turns[-6:]
-        recent = [{"role": t.role, "text": t.text} for t in filtered]
-        value = {"kind": "memory_history", "mode": mode, "turns": recent}
-        conf, src = 0.90, "session_store"
+            user_texts = [t.text for t in session.turns if t.role == "user"]
+            topics = top_terms(user_texts, limit=5)
+            session.topic = topics
+            ranked = textrank_summarize(user_texts, top_k=3)
+            recent = [{"role": "user", "text": s} for s in ranked]
+            value = {
+                "kind": "memory_history",
+                "mode": "summary",
+                "turns": recent,
+                "topics": topics,
+            }
+        conf, src = 0.90, "session_textrank" if mode == "summary" else "session_store"
     elif intent == "local_time":
         now = dt.datetime.now().astimezone()
         value = {
@@ -398,6 +432,45 @@ async def _run_single_task(
             "kind": "not_wired",
             "intent": intent,
             "milestone": "Milestone 1 (Wikipedia & Wikidata adapters)",
+            "source": args.get("source", "wikipedia"),
+        }
+        conf, src = 0.0, "pending:wikipedia"
+    elif intent == "comparison":
+        query = str(args.get("query") or frame.target).strip()
+        if sources is not None and sources.wikipedia is not None:
+            fake_frame = SemanticFrame(
+                intent="factoid",
+                target=query,
+                constraint={"subject": query},
+                confidence=0.8,
+            )
+            sub = await _execute_factoid(task_id, fake_frame, session, sources, started)
+            if sub.confidence >= 0.4 and isinstance(sub.value, dict):
+                return TaskResult(
+                    task_id=task_id,
+                    value={
+                        "kind": "comparison_item",
+                        "label": query,
+                        "title": sub.value.get("title", query),
+                        "summary": sub.value.get("summary", ""),
+                        "stale": sub.value.get("stale", False),
+                    },
+                    confidence=sub.confidence,
+                    source=sub.source,
+                    elapsed_ms=sub.elapsed_ms,
+                    citations=sub.citations,
+                )
+            return TaskResult(
+                task_id=task_id,
+                value={"kind": "comparison_miss", "label": query},
+                confidence=0.0,
+                source="wikipedia_miss",
+                elapsed_ms=sub.elapsed_ms,
+            )
+        value = {
+            "kind": "not_wired",
+            "intent": intent,
+            "milestone": "Milestone 1/2 (Wikipedia comparison retrieval)",
             "source": args.get("source", "wikipedia"),
         }
         conf, src = 0.0, "pending:wikipedia"

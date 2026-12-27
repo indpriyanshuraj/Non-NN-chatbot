@@ -1,4 +1,4 @@
-"""Stage 7: Verification gate baseline + Milestone 1 provenance checks (§8.8)."""
+"""Stage 7: Verification gate baseline + Milestone 1–2 provenance checks (§8.8)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ class VerificationResult:
     confidence: float
     reasons: list[str]
     primary: TaskResult | None
+    all_results: tuple[TaskResult, ...] = ()
 
 
 def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> VerificationResult:
@@ -25,6 +26,28 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
             confidence=0.0,
             reasons=["no_task_results"],
             primary=None,
+            all_results=(),
+        )
+
+    # Dual-retrieval comparison branch: pass if at least one side grounded with citation.
+    kinds = {r.value.get("kind") for r in results if isinstance(r.value, dict)}
+    if "comparison_item" in kinds or "comparison_miss" in kinds:
+        grounded = [r for r in results if r.confidence >= min_confidence and r.citations]
+        if grounded:
+            avg_conf = sum(r.confidence for r in grounded) / len(results)
+            return VerificationResult(
+                passed=True,
+                confidence=round(avg_conf, 4),
+                reasons=[f"comparison_grounded:{len(grounded)}/{len(results)}"],
+                primary=grounded[0],
+                all_results=tuple(results),
+            )
+        return VerificationResult(
+            passed=False,
+            confidence=0.0,
+            reasons=["comparison_no_grounded_sources"],
+            primary=results[0],
+            all_results=tuple(results),
         )
 
     primary = results[0]
@@ -46,6 +69,7 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
             confidence=primary.confidence,
             reasons=reasons,
             primary=primary,
+            all_results=tuple(results),
         )
 
     kind = primary.value.get("kind") if isinstance(primary.value, dict) else ""
@@ -60,6 +84,7 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
                 confidence=0.0,
                 reasons=reasons,
                 primary=primary,
+                all_results=tuple(results),
             )
         reasons.append("local_clock_verified")
     elif kind in {"factoid_wiki", "factoid_wikidata"}:
@@ -70,6 +95,7 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
                 confidence=0.0,
                 reasons=reasons,
                 primary=primary,
+                all_results=tuple(results),
             )
         reasons.append(f"grounded_in:{primary.source}")
         if primary.value.get("stale"):
@@ -82,6 +108,7 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
                 confidence=0.0,
                 reasons=reasons,
                 primary=primary,
+                all_results=tuple(results),
             )
         reasons.append("weather_payload_verified")
         if primary.value.get("stale"):
@@ -94,4 +121,5 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
         confidence=primary.confidence,
         reasons=reasons,
         primary=primary,
+        all_results=tuple(results),
     )

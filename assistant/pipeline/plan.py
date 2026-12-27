@@ -17,7 +17,7 @@ def plan(
     intent = frame.intent
     tasks: list[TaskNode] = []
 
-    if intent in {"empty", "too_long", "ambiguous", "unsupported_language"}:
+    if intent in {"empty", "too_long", "ambiguous", "contradictory_constraints", "unsupported_language"}:
         tasks.append(
             TaskNode(
                 id="t1",
@@ -37,6 +37,7 @@ def plan(
         "memory_history",
         "local_time",
         "local_date",
+        "pragmatic",
     }:
         tasks.append(
             TaskNode(
@@ -46,18 +47,21 @@ def plan(
             )
         )
     elif intent == "comparison":
+        pair = frame.constraint.get("comparison_pair") or []
+        left = str(pair[0]) if len(pair) == 2 else frame.target
+        right = str(pair[1]) if len(pair) == 2 else frame.target
         tasks.append(
             TaskNode(
                 id="t1",
                 type="retrieve",
-                args={"source": "wikipedia", "query": frame.target, "branch": "a"},
+                args={"source": "wikipedia", "query": left, "branch": "a"},
             )
         )
         tasks.append(
             TaskNode(
                 id="t2",
                 type="retrieve",
-                args={"source": "wikipedia", "query": frame.target, "branch": "b"},
+                args={"source": "wikipedia", "query": right, "branch": "b"},
             )
         )
         tasks.append(

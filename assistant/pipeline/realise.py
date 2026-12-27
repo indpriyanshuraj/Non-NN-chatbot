@@ -79,6 +79,24 @@ def realise(
     lang: LanguageInfo,
     session: SessionState,
 ) -> str:
+    # Handle dual-retrieval comparison template first.
+    if verification.all_results and any(
+        isinstance(r.value, dict) and r.value.get("kind") in {"comparison_item", "comparison_miss"}
+        for r in verification.all_results
+    ):
+        bullets = []
+        for res in verification.all_results:
+            if not isinstance(res.value, dict):
+                continue
+            if res.value.get("kind") == "comparison_item":
+                stale_note = " *(stale cache)*" if res.value.get("stale") else ""
+                bullets.append(
+                    f"- **{res.value['title']}**: {res.value.get('summary', '')}{stale_note}"
+                )
+            else:
+                bullets.append(f"- **{res.value.get('label', 'item')}**: no grounded summary found.")
+        return "Here is a side-by-side overview from retrieved summaries:\n" + "\n".join(bullets)
+
     primary = verification.primary
     if primary is None or not isinstance(primary.value, dict):
         return "I could not produce a verified answer for that request."
@@ -91,10 +109,20 @@ def realise(
         return "Please type a question or message — I cannot answer an empty input."
     if kind == "too_long":
         wc = data.get("word_count", 0)
+        summary = data.get("summary") or []
+        if summary:
+            lines = "\n".join(f"- {s[:160]}" for s in summary[:3])
+            return (
+                f"Your message is {wc} words long (over 500). TextRank key sentences:\n"
+                f"{lines}\nPlease confirm which question you want me to answer."
+            )
         return (
             f"Your message is {wc} words long (over the 500-word threshold). "
-            "TextRank summarisation arrives in Milestone 2; for now, please shorten it to one question."
+            "Please shorten it to one question."
         )
+    if kind == "contradictory_constraints":
+        conflicts = "; ".join(data.get("conflicts") or ["conflicting requirements"])
+        return f"I noticed contradictory constraints ({conflicts}). Which constraint should I drop?"
     if kind == "unsupported_language":
         return (
             f"I detected `{data.get('language', 'und')}` ({data.get('script', 'Unknown')} script), "
@@ -102,9 +130,31 @@ def realise(
             "If you can ask in English, I can process it with the English pipeline."
         )
     if kind == "ambiguous":
+        cands = [c for c in (data.get("candidates") or []) if c]
+        if len(cands) >= 2:
+            return f"That reference is ambiguous. Did you mean **{cands[0]}** or **{cands[1]}**?"
+        if len(cands) == 1:
+            return f"That reference is ambiguous. Did you mean **{cands[0]}**?"
         return (
             "That reference is ambiguous because there is no recent entity in this session. "
             "Which item or topic did you mean?"
+        )
+    if kind == "pragmatic_cue":
+        cue = data.get("cue", "effort_or_tone")
+        if cue == "disproportion_effort":
+            return (
+                "That sounds like a frustrating disproportion between effort and result — "
+                "a lot of time invested only for something to break quickly. "
+                "Tell me what broke if you want help looking up a fix."
+            )
+        if cue == "sarcasm_hedge":
+            return (
+                "I noticed a contrast between a positive word and a negative situation (a possible sarcasm cue). "
+                "I cannot read tone perfectly, so let me know if you want factual help troubleshooting it."
+            )
+        return (
+            "I picked up a possible frustration or effort cue in that message, though I am hedging because "
+            "my pragmatic rules are limited. Let me know if you want me to look something up."
         )
     if kind == "ask_city":
         return "Which city should I check the weather for? (You can also tell me \"I live in <city>\".)"
@@ -143,15 +193,17 @@ def realise(
     if kind == "memory_history":
         turns = data.get("turns") or []
         mode = data.get("mode", "summary")
+        topics = data.get("topics") or []
         if not turns:
             return "There are no earlier turns matching that in this session yet."
         heading = {
             "you_said": "My recent replies in this session:",
             "i_said": "What you said earlier in this session:",
-            "summary": "Recent turns from this session (TextRank summary arrives in Milestone 2):",
+            "summary": "TextRank summary of this session:",
         }.get(mode, "Recent turns from this session:")
         lines = [f"- **{t['role']}**: {t['text'][:140]}" for t in turns]
-        return heading + "\n" + "\n".join(lines)
+        topic_line = f"\nTopics: {', '.join(f'`{t}`' for t in topics)}" if mode == "summary" and topics else ""
+        return heading + "\n" + "\n".join(lines) + topic_line
     if kind == "local_time":
         return f"The local device time is **{data['formatted']}**."
     if kind == "local_date":

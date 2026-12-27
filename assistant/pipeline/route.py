@@ -29,6 +29,7 @@ _ROUTE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "local_time": ("live_data", ("local_clock",)),
     "local_date": ("live_data", ("local_clock",)),
     "unsupported_language": ("unknown", ("language_guard",)),
+    "contradictory_constraints": ("ambiguous", ("ask_user",)),
     "ambiguous": ("ambiguous", ("ask_user",)),
     "factoid": ("factoid", ("wikipedia", "wikidata")),
     "definition": ("definition", ("wiktionary", "wordnet")),

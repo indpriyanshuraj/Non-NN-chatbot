@@ -1,0 +1,135 @@
+"""Slot extraction, multi-question splitting, and contradiction detection (§8.3, §14)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+_QUANTITY_UNIT_RE = re.compile(
+    r"(?P<qty>[+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*"
+    r"(?P<unit>%|°[cfk]?|km|mi|miles?|m|cm|mm|kg|g|lb|lbs|pounds?|hours?|hrs?|minutes?|mins?|seconds?|secs?|days?|weeks?|years?|usd|inr|eur|gbp)?\b",
+    re.IGNORECASE,
+)
+
+_COMPARE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^\s*(.+?)\s+(?:vs\.?|versus)\s+(.+?)[?.!]*$", re.IGNORECASE),
+    re.compile(r"^\s*compare\s+(?:the\s+)?(.+?)\s+(?:and|with|to)\s+(.+?)[?.!]*$", re.IGNORECASE),
+)
+
+_DATE_WORD_RE = re.compile(
+    r"\b(\d{4}-\d{2}-\d{2}|today|tomorrow|yesterday|tonight|this (?:morning|afternoon|evening|week)|over the weekend)\b",
+    re.IGNORECASE,
+)
+
+_PLACE_PREPOSITION_RE = re.compile(
+    r"\b(?:in|for|at|from|to|between)\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,2})"
+)
+
+_MAX_WORDS_RE = re.compile(r"\b(?:under|less than|at most|max(?:imum)?)\s+(\d+)\s+words?\b", re.IGNORECASE)
+_MIN_WORDS_RE = re.compile(r"\b(?:over|more than|at least|min(?:imum)?)\s+(\d+)\s+words?\b", re.IGNORECASE)
+
+
+@dataclass
+class ExtractedSlots:
+    places: list[str] = field(default_factory=list)
+    dates: list[str] = field(default_factory=list)
+    quantities: list[dict[str, str]] = field(default_factory=list)
+    comparison_pair: tuple[str, str] | None = None
+    contradictions: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, object]:
+        out: dict[str, object] = {}
+        if self.places:
+            out["places"] = self.places
+        if self.dates:
+            out["dates"] = self.dates
+        if self.quantities:
+            out["quantities"] = self.quantities
+        if self.comparison_pair:
+            out["comparison_pair"] = list(self.comparison_pair)
+        if self.contradictions:
+            out["contradictions"] = self.contradictions
+        return out
+
+
+def extract_comparison_pair(text: str) -> tuple[str, str] | None:
+    clean = text.strip()
+    for pat in _COMPARE_PATTERNS:
+        m = pat.match(clean)
+        if m:
+            left = m.group(1).strip(" ?.!,'\"")
+            right = m.group(2).strip(" ?.!,'\"")
+            # Strip trailing shared qualifier only if right ends with generic noun? Keep intact cleanly.
+            if left and right:
+                return (left, right)
+    return None
+
+
+def detect_contradictions(text: str) -> list[str]:
+    low = text.casefold()
+    issues: list[str] = []
+
+    max_m = _MAX_WORDS_RE.search(text)
+    min_m = _MIN_WORDS_RE.search(text)
+    if max_m and min_m and int(max_m.group(1)) < int(min_m.group(1)):
+        issues.append(
+            f"word count cannot be both <= {max_m.group(1)} and >= {min_m.group(1)}"
+        )
+
+    if any(k in low for k in ("short summary", "one sentence", "briefly", "tldr")) and any(
+        k in low for k in ("very detailed", "exhaustive", "long essay", "1000 words")
+    ):
+        issues.append("length cannot be both brief/one-sentence and detailed/long essay")
+
+    if "only english" in low and ("in hindi" in low or "in gujarati" in low):
+        issues.append("language cannot be both 'only English' and another target language")
+
+    if "today only" in low and "tomorrow" in low:
+        issues.append("date constraint conflicts between 'today only' and 'tomorrow'")
+
+    return issues
+
+
+def extract_slots(text: str) -> ExtractedSlots:
+    places = []
+    for m in _PLACE_PREPOSITION_RE.finditer(text):
+        p = m.group(1).strip()
+        if p not in places:
+            places.append(p)
+
+    dates = []
+    for m in _DATE_WORD_RE.finditer(text):
+        d = m.group(1).casefold()
+        if d not in dates:
+            dates.append(d)
+
+    quantities = []
+    for m in _QUANTITY_UNIT_RE.finditer(text):
+        qty = m.group("qty")
+        unit = (m.group("unit") or "").strip()
+        if qty:
+            quantities.append({"value": qty, "unit": unit})
+
+    return ExtractedSlots(
+        places=places,
+        dates=dates,
+        quantities=quantities,
+        comparison_pair=extract_comparison_pair(text),
+        contradictions=detect_contradictions(text),
+    )
+
+
+def split_multi_questions(raw_text: str, *, max_parts: int = 3) -> list[str]:
+    """Split compound messages containing multiple distinct questions (build-plan §14)."""
+    clean = raw_text.strip()
+    if not clean:
+        return []
+    # Split on '?' followed by more text, or explicit ';' separators.
+    parts = [p.strip() for p in re.split(r"(?<=\?)\s+|;\s*", clean) if p.strip()]
+    if len(parts) <= 1:
+        return [clean]
+    # Avoid splitting short punctuation noise like "Really? !"
+    meaningful = [p for p in parts if len(re.findall(r"[^\W_]+", p, re.UNICODE)) >= 2]
+    if len(meaningful) <= 1:
+        return [clean]
+    return meaningful[:max_parts]

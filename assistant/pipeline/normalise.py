@@ -1,13 +1,18 @@
-"""Stage 1: Normalisation (build-plan §8.1).
+"""Stage 1: Normalisation with language-aware tokenisation & SymSpell helper (§8.1).
 
 Keeps original text intact and never translates or transliterates input.
+Spelling correction runs selectively on English tokens via SymSpell after
+language identification so non-English/romanized words are never corrupted.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from assistant.nlp.spelling import get_spell_corrector
+from assistant.nlp.stemmer import tokenize_for_language
 
 _CONTRACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bcan't\b", re.IGNORECASE), "cannot"),
@@ -44,6 +49,7 @@ class NormalisedInput:
     word_count: int
     is_empty: bool
     is_too_long: bool
+    spell_changes: list[tuple[str, str]] = field(default_factory=list)
 
 
 def normalise(raw_text: str, *, long_word_threshold: int = 500) -> NormalisedInput:
@@ -77,4 +83,28 @@ def normalise(raw_text: str, *, long_word_threshold: int = 500) -> NormalisedInp
         word_count=word_count,
         is_empty=word_count == 0,
         is_too_long=word_count > long_word_threshold,
+    )
+
+
+def apply_spell_correction(norm: NormalisedInput, language: str) -> NormalisedInput:
+    """Apply SymSpell strictly when input is English (never mangles Hindi/Gujarati/romanized)."""
+    if norm.is_empty or language != "en":
+        return norm
+    corrector = get_spell_corrector()
+    corrected_raw, changes = corrector.correct_text(norm.raw.strip())
+    if not changes:
+        return norm
+    expanded = corrected_raw
+    for pattern, repl in _CONTRACTIONS:
+        expanded = pattern.sub(repl, expanded)
+    cleaned = re.sub(r"\s+", " ", expanded.casefold()).strip()
+    return NormalisedInput(
+        raw=norm.raw,  # Original text ALWAYS preserved (build-plan §8.1 & §13.3).
+        cleaned=cleaned,
+        sentences=norm.sentences,
+        tokens=tokenize_for_language(cleaned, language),
+        word_count=norm.word_count,
+        is_empty=norm.is_empty,
+        is_too_long=norm.is_too_long,
+        spell_changes=changes,
     )
