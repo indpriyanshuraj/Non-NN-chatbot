@@ -138,10 +138,15 @@ def rank_candidates(
     max_candidates: int = 5,
     max_words: int = 120,
     weights: dict[str, float] | None = None,
+    ppm_model=None,
+    kn_model=None,
+    vectors=None,
 ) -> tuple[RankedCandidate | None, list[RankedCandidate], bool]:
     """Generate 3–5 sentence candidates, apply two hard gates, and rank survivors.
 
-    Returns (winner_or_None, all_evaluated_candidates, any_injection_flagged).
+    Uses optional eval-gated PPM-D (`ppm_model`), Modified Kneser-Ney (`kn_model`),
+    and PPMI+SVD (`vectors`) when supplied; otherwise falls back to lightweight
+    classical baselines. Returns (winner_or_None, all_evaluated_candidates, any_injection_flagged).
     """
     scan = sanitize_external_text(passage)
     raw_sents = split_passage_sentences(scan.sanitized, max_sentences=25)
@@ -184,9 +189,12 @@ def rank_candidates(
             gate_reasons.append("unsafe_html_script")
 
         r_score = _score_relevance(query, cand, expand=False)
-        n_score = _score_word_fluency(cand)
-        p_score = _score_char_fluency(cand)
-        v_score = _score_relevance(query, cand, expand=True)
+        n_score = kn_model.fluency_score(cand) if kn_model is not None else _score_word_fluency(cand)
+        p_score = ppm_model.fluency_score(cand) if ppm_model is not None else _score_char_fluency(cand)
+        if vectors is not None:
+            v_score = _clamp01(0.5 * _score_relevance(query, cand, expand=True) + 0.5 * vectors.sentence_similarity(query, cand))
+        else:
+            v_score = _score_relevance(query, cand, expand=True)
         g_score = _score_grammaticality(cand)
         total = (
             w["R"] * r_score

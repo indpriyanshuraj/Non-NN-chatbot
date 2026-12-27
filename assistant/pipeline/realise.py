@@ -150,6 +150,9 @@ def realise(
             "Which item or topic did you mean?"
         )
     if kind == "pragmatic_cue":
+        custom_resp = data.get("response")
+        if custom_resp:
+            return str(custom_resp)
         cue = data.get("cue", "effort_or_tone")
         if cue == "disproportion_effort":
             return (
@@ -166,6 +169,14 @@ def realise(
             "I picked up a possible frustration or effort cue in that message, though I am hedging because "
             "my pragmatic rules are limited. Let me know if you want me to look something up."
         )
+    if kind == "poem":
+        lines = data.get("lines") or []
+        scheme = data.get("scheme", "ABAB")
+        verified = "rhyme verified" if data.get("rhyme_verified") else "near-rhyme"
+        return "\n".join(lines) + f"\n\n*({scheme} · {verified})*"
+    if kind == "story":
+        steps = data.get("steps") or []
+        return "\n".join(steps)
     if kind == "ask_city":
         return "Which city should I check the weather for? (You can also tell me \"I live in <city>\".)"
     if kind == "greeting":

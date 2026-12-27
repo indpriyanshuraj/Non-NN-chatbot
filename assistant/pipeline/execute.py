@@ -11,6 +11,8 @@ from typing import Any
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
 from assistant.nlp.wordnet_lite import lesk_disambiguate, lookup_senses
+from assistant.nonfact.creative import generate_haiku, generate_poem, generate_story
+from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.claims import detect_source_conflicts, sanitize_external_text
 from assistant.pipeline.ranker import rank_candidates
 from assistant.sources.base import SourceError
@@ -29,8 +31,7 @@ from assistant.types import (
 )
 
 _PENDING_ADAPTER_MILESTONE: dict[str, str] = {
-    "procedural": "Milestone 4/5 (step extraction planner)",
-    "creative": "Milestone 5 (Tracery grammar & CMUdict)",
+    "procedural": "Milestone 6 (step extraction planner)",
 }
 _SYMBOLIC_ENGINE = SymbolicEngine(max_depth=4)
 _MENTION_RE = re.compile(r"@([A-Za-z0-9._\-]+)")
@@ -800,11 +801,31 @@ async def _run_single_task(
         }
         conf, src = 0.85, "dialogue_guard"
     elif intent == "pragmatic":
+        reading = analyze_pragmatics(frame.target)
         value = {
             "kind": "pragmatic_cue",
-            "cue": str(frame.constraint.get("pragmatic_cue") or "effort_or_tone"),
+            "cue": reading.cue if reading.cue != "neutral" else str(frame.constraint.get("pragmatic_cue") or "effort_or_tone"),
+            "response": reading.response,
+            "positive": list(reading.positive_hits),
+            "negative": list(reading.negative_hits),
+            "effort": list(reading.effort_hits),
+            "break": list(reading.break_hits),
+            "quantities": reading.quantity_hits,
         }
-        conf, src = 0.72, "pragmatic_rules"
+        conf, src = max(0.72, reading.confidence), "pragmatic_lexicon"
+    elif intent == "creative":
+        low_q = frame.target.casefold()
+        if "haiku" in low_q:
+            value = generate_haiku(frame.target)
+            src = "creative_haiku"
+        elif "story" in low_q:
+            value = generate_story(frame.target, seed=session.turn_count + 7)
+            src = "story_grammar"
+        else:
+            scheme = "AABB" if "aabb" in low_q else "ABAB"
+            value = generate_poem(frame.target, scheme=scheme, seed=session.turn_count + 7)
+            src = "poem_cmudict"
+        conf = 0.85
     elif intent in {"greeting", "who_are_you", "thanks", "goodbye"}:
         value = {"kind": intent, "turn_count": session.turn_count, "profile": session.profile}
         conf, src = 0.95, "template"

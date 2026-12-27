@@ -7,6 +7,7 @@ import re
 from assistant.nlp.coref import resolve_coreference
 from assistant.nlp.intent_classifier import get_intent_classifier
 from assistant.nlp.slots import extract_comparison_pair, extract_slots
+from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.normalise import NormalisedInput, apply_spell_correction
 from assistant.types import LanguageInfo, SemanticFrame, SessionState
 
@@ -259,15 +260,31 @@ def understand(
             confidence=0.82,
         )
 
-    # Pragmatic cues (disproportion/sarcasm) before falling into generic factoid/unknown.
-    if _PRAGMATIC_SARCASM_RE.search(working_raw) or _PRAGMATIC_DISPROPORTION_RE.search(working_raw):
-        cue_type = "sarcasm_hedge" if _PRAGMATIC_SARCASM_RE.search(working_raw) else "disproportion_effort"
-        return SemanticFrame(
-            intent="pragmatic",
-            target=working_raw,
-            constraint={**base_constraint, "pragmatic_cue": cue_type},
-            confidence=0.78,
-        )
+    # Pragmatic cues (disproportion / sarcasm / effort-frustration lexicon) before generic fallback.
+    prag_reading = analyze_pragmatics(working_raw)
+    if (
+        prag_reading.cue in {"disproportion_effort", "sarcasm_hedge", "effort_frustration"}
+        or _PRAGMATIC_SARCASM_RE.search(working_raw)
+        or _PRAGMATIC_DISPROPORTION_RE.search(working_raw)
+    ):
+        # Don't swallow explicit questions like "What is the weather..." or "Who invented..."
+        if not re.match(r"^(?:who|what|when|where|which|how|define|calculate|convert|solve)\b", working_raw.casefold()):
+            return SemanticFrame(
+                intent="pragmatic",
+                target=working_raw,
+                constraint={
+                    **base_constraint,
+                    "pragmatic_cue": prag_reading.cue if prag_reading.cue != "neutral" else "disproportion_effort",
+                    "pragmatic_hits": {
+                        "positive": list(prag_reading.positive_hits),
+                        "negative": list(prag_reading.negative_hits),
+                        "effort": list(prag_reading.effort_hits),
+                        "break": list(prag_reading.break_hits),
+                        "quantities": prag_reading.quantity_hits,
+                    },
+                },
+                confidence=max(0.76, prag_reading.confidence),
+            )
 
     # High-signal domain patterns.
     if _WEATHER_RE.search(text_for_match):
