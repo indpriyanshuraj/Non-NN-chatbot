@@ -1,112 +1,163 @@
-"""Compact SymSpell (symmetric-delete) English spelling corrector (build-plan §8.1).
+"""Enhanced English spell corrector: pretrained `pyspellchecker` (160k words) + SymSpell fallback.
 
-Runs selectively on lowercase English alphabetic tokens only so proper nouns,
-technical terms, and romanized Hindi/Gujarati words are never silently corrupted.
+Non-neural, MIT-licensed frequency dictionary (`pyspellchecker` 0.9.1) with:
+- High-precision common-misspelling table (`wirte`, `programing`, `cunolosry`, `wrods`, etc.)
+- Sentence-initial typo repair (`"Wirte a story"` -> `"write a story"`) while preserving
+  mid-sentence proper nouns (`Steve`, `Alex`, `Junagadh`, `Gujarat`)
+- Strict protection for technical terms and romanized Hindi/Gujarati cues
 """
 
 from __future__ import annotations
 
 import re
 
-# Compact starter frequency dictionary covering everyday questions, assistant
-# domains, and high-frequency vocabulary. Larger dictionary can load offline later.
-_BASE_VOCAB_WORDS = (
-    "about above across after again against all almost alone along already also although "
-    "always among and another answer any anyone anything around ask average away back "
-    "because been before behind being below between bicycle boiling book both break "
-    "calculate call came camera can cannot capital carbon card carry cause celsius "
-    "change check chemical city clean clear close cloud cloudy code coding cold colour "
-    "color compare comparison compute computer condition convert could country create "
-    "created current date day define definition degree delhi delete desert detail details did "
-    "diff difference differences different direction directions discover discovered distance document documents does done down during "
-    "earth east egg electric electricity element elements elephant eloquent email english error evening "
-    "every everything exact example explain fact factoid fahrenheit famous far fast "
-    "file files find first fix flat flow forecast forget forgot found france free "
-    "from front funny future gas general genetic get girl give good goodbye great "
-    "green group gujarat half happen happy have hello help here high history home "
-    "helium honest hour hours house how humidity hydrogen image important india indian "
-    "information internet invent invented invention iron island issue java javascript "
-    "junagadh just keep kernel key know known language large largest last late later "
-    "laugh learn left less life light like limit linux list little live local location "
-    "london long look lost love machine made main make many maps mars maths mean "
-    "meaning meant memory message mile miles minute minutes mistake mitigate mobile model "
-    "modern molecule money month moon more morning most mountain much mumbai music "
-    "name national natural nature near need never new news next night nitrogen north "
-    "not nothing now number ocean office often old only open opinion orange order "
-    "other out over overcast oxygen page paint painted paper paris park part past "
-    "people percent percentage perimeter period periodic pernicious phone photo "
-    "photosynthesis pixel place planet plant plants poem poetry point population "
-    "power pragmatic pressure pretty printing problem process program programming "
-    "project protocol python question quick rain rainbow rainstorm rainy ratio read "
-    "really reason recover red relative relativity reliability repair reply report "
-    "request reset resilient result right river road robot room route router run "
-    "safe safely samsung saturday say school science screen script search second "
-    "seconds security see seen send sentence series server session short show signal "
-    "simple since sky sleepy small snow solar solve some someone something sorry "
-    "sound south space speak speed spell square star stars start state station "
-    "storage story street student sun sunday sunny surat summarize summarise summary symbol syntax system table "
-    "take talk tallest tea telephone telescope tell temperature tenacious termux "
-    "test thank thanks that their them then there these they thing think this "
-    "thought told took said went gone knew kept felt gave "
-    "three through thunder thunderstorm time today tokyo tomorrow tonight too top "
-    "train travel tree true turn two ubiquitous umbrella under understand unit "
-    "units until up use used useful user value verbose version versus very video "
-    "wait want warm was water way weather week weekend west what when where which "
-    "while who why wide wife wind window windows winter with without word words "
-    "work world write written wrote year yes yesterday you young your zero "
-    "going doing coming looking making taking getting saying seeing trying using "
-    "working talking asking giving finding feeling thinking knowing telling needing "
-    "wanting waiting playing running walking reading writing sitting standing starting "
-    "stopping living moving turning bringing calling happening looking meaning asking "
-    "remove strip delete add count reverse sort dedupe uppercase lowercase capitalize hash "
-    "encrypt decrypt compress archive joke jokes news headline headlines emoji emojis "
-    "palindrome anagram letter letters vowel vowels consonant consonants line lines "
-    "sentence sentences character characters tell show give list check verify explain "
-    "describe summarize translate weather forecast temperature rain umbrella city country "
-    "distance route directions near far hour minute second today tomorrow yesterday morning "
-    "evening night week month year number numbers math arithmetic calculate solve compute "
-    "definition mean meaning quick fast easy simple correct wrong right left top bottom "
-    "open close start stop begin finish read write speak listen watch play run walk talk "
-    "text texts string strings message messages sentence sentences example examples sample "
-    "list item items order sequence result output input question answer reply value values "
-    "summary details detail note notes word words letter letter case capital punctuation "
-    "translate translation language english hindi gujarati convert conversion unit units "
-    "chart graph table row rows column columns file files data record records "
-    "first second third last next previous final total sum count amount "
-    "prime primes square root squared cubed power decimal circle radius diameter "
-    "triangle cube volume circumference percentage discount increase decrease average "
-    "ratio perimeter factorial solve equation expression plus minus divided choose "
-    "digit digits product quotient remainder modulo fraction numerator denominator "
-    "angle degrees area length width height weight speed distance time"
-)
+try:
+    from spellchecker import SpellChecker as _PkgSpellChecker
+except Exception:  # pragma: no cover - optional fallback
+    _PkgSpellChecker = None
 
-_IGNORE_WORDS = frozenset(
+_COMMON_TYPOS: dict[str, str] = {
+    "wirte": "write",
+    "wriite": "write",
+    "wrte": "write",
+    "wrods": "words",
+    "wrds": "words",
+    "wodrs": "words",
+    "sentenses": "sentences",
+    "sentances": "sentences",
+    "paragrafs": "paragraphs",
+    "paragraphes": "paragraphs",
+    "programing": "programming",
+    "cunolosry": "compulsory",
+    "compulsary": "compulsory",
+    "compulsry": "compulsory",
+    "minimun": "minimum",
+    "maximun": "maximum",
+    "betwen": "between",
+    "approxmately": "approximately",
+    "aprox": "approx",
+    "custimization": "customization",
+    "custimizable": "customizable",
+    "sacrism": "sarcasm",
+    "sarcsm": "sarcasm",
+    "sarcasum": "sarcasm",
+    "sumarize": "summarize",
+    "sumnarize": "summarize",
+    "summrize": "summarize",
+    "smmarize": "summarize",
+    "mesage": "message",
+    "messge": "message",
+    "esay": "essay",
+    "esays": "essays",
+    "descritive": "descriptive",
+    "discriptive": "descriptive",
+    "narative": "narrative",
+    "argumentive": "argumentative",
+    "arguementative": "argumentative",
+    "arguement": "argument",
+    "infomal": "informal",
+    "fomal": "formal",
+    "emial": "email",
+    "emali": "email",
+    "leter": "letter",
+    "lettre": "letter",
+    "recieve": "receive",
+    "beleive": "believe",
+    "thier": "their",
+    "wierd": "weird",
+    "occured": "occurred",
+    "seperate": "separate",
+    "definately": "definitely",
+    "goverment": "government",
+    "enviroment": "environment",
+    "tommorow": "tomorrow",
+    "tomorow": "tomorrow",
+    "calender": "calendar",
+    "begining": "beginning",
+    "neccessary": "necessary",
+    "adress": "address",
+    "succesful": "successful",
+    "diffrence": "difference",
+    "differnce": "difference",
+    "comparision": "comparison",
+    "cmpare": "compare",
+    "calulate": "calculate",
+    "calcualte": "calculate",
+    "divid": "divide",
+    "multipli": "multiply",
+    "substract": "subtract",
+    "percantage": "percentage",
+    "persent": "percent",
+    "speling": "spelling",
+    "speach": "speech",
+    "artical": "article",
+    "invitaiton": "invitation",
+    "fourty": "forty",
+    "wikipidea": "wikipedia",
+    "fuent": "fluent",
+    "fuently": "fluently",
+    "charecter": "character",
+    "charecters": "characters",
+    "charcter": "character",
+    "charcters": "characters",
+    "diery": "diary",
+    "diray": "diary",
+    "wether": "weather",
+    "wheather": "weather",
+    "waether": "weather",
+}
+
+_PROTECTED_WORDS = frozenset(
     {
+        # Technical / app / proper names
+        "termux", "sqlite", "fts", "aiohttp", "sympy", "langid", "cmudict",
+        "pyspellchecker", "github", "yaml", "json", "html", "css", "xml",
+        "pdf", "docx", "ocr", "sms", "whatsapp", "email", "http", "https",
+        "localhost", "api", "sse", "ppm", "ctw", "ppmi", "svd", "bm25",
+        "kneser", "ney", "textrank", "lesk", "wordnet", "wikidata", "wikipedia",
+        "wiktionary", "nominatim", "osrm", "overpass", "frankfurter", "crossref",
+        "junagadh", "rajkot", "gujarat", "gandhinagar", "ahmedabad", "surat",
+        "vadodara", "mumbai", "delhi", "india", "steve", "alex", "maya", "rohan",
+        "asha", "kiran", "priyanshu", "python", "java", "javascript", "rust",
+        "linux", "android", "regex", "token", "tokens", "emoji", "haiku",
+        "difference", "differences", "helium", "iridium", "hydrogen", "summary",
+        "summarize", "summarise", "compulsory", "diary", "dairy", "essay",
+        "narrative", "descriptive", "argumentative", "informal", "formal",
+        "syntax", "elements", "atomic", "nope", "nah", "yeah", "okay", "tldr",
+        "sqrt", "cbrt", "calc", "lcm", "gcd", "hcf", "sin", "cos", "tan", "log",
+        # Romanized Hindi/Gujarati cues
         "hai", "hain", "nahi", "nahin", "kya", "aap", "kaise", "kaisa", "kaisi",
-        "ho", "hoon", "namaste", "mujhe", "mera", "meri", "tum", "main", "mein",
-        "aur", "kyun", "kahan", "kab", "kaun", "accha", "theek", "shukriya",
-        "chhe", "che", "nathi", "kem", "cho", "tame", "tamne", "tamaru", "maru",
-        "shu", "kyan", "kyare", "kon", "saru", "aabhar", "namaskar", "mane",
-        "bhai", "aaj", "bahut", "varsad", "mausam", "batao",
+        "ho", "hoon", "namaste", "mujhe", "mera", "meri", "mere", "tum", "main",
+        "mein", "aur", "kyun", "kahan", "kab", "kaun", "accha", "acha", "theek",
+        "thik", "shukriya", "dhanyavad", "chhe", "che", "nathi", "kem", "cho",
+        "tame", "tamne", "tamaru", "tamaro", "maru", "maro", "mari", "shu", "su",
+        "kyan", "kyare", "kon", "saru", "saras", "majama", "aabhar", "namaskar",
+        "mane", "bhai", "aaj", "aaje", "kale", "bahut", "varsad", "mausam",
+        "havaman", "batao", "bataiye", "karo", "kaam", "ghar", "mitra", "dost",
+        "aavyu", "khabar", "madad", "paani", "yaar", "kripya", "chahiye",
+        # Irregular verbs that short fallback dictionaries might mangle
+        "meant", "said", "told", "took", "went", "gone", "knew", "kept", "felt", "gave",
+        "thought", "wrote", "written", "built", "spent", "broke", "broken",
     }
 )
 
-
-def _edits_delete(word: str, max_dist: int) -> set[str]:
-    deletes: set[str] = set()
-    queue = {word}
-    for _ in range(max_dist):
-        next_q: set[str] = set()
-        for w in queue:
-            if len(w) <= 1:
-                continue
-            for i in range(len(w)):
-                d = w[:i] + w[i + 1 :]
-                if d not in deletes:
-                    deletes.add(d)
-                    next_q.add(d)
-        queue = next_q
-    return deletes
+_BASE_FALLBACK_WORDS = (
+    "about above across after again against all almost alone along already also although "
+    "always among and another answer any anyone anything around ask average away back "
+    "because been before behind being below between book break calculate capital change "
+    "character check city clean clear close compare comparison compute condition convert "
+    "could create current date day define definition detail details diary diff difference "
+    "differences different direction discover distance divide email essay explain fact "
+    "file files find first fix forecast formal form from give good goodbye great help "
+    "history home hour hours how informal letter line lines list live long make maths "
+    "mean message minimum maximum multiply narrative nature near note number page "
+    "paragraph paragraphs percent percentage poem poetry problem program programming "
+    "question rain ratio read report right route school sentence sentences short show "
+    "simple solve speech spell spelling story subtract summarize summary table tell "
+    "temperature thank thanks that their them then there these they thing think this "
+    "time today tomorrow tonight under unit units very weather week word words work "
+    "world write wrote year yesterday you your zero"
+)
 
 
 def _damerau_levenshtein(a: str, b: str, max_dist: int = 2) -> int:
@@ -133,34 +184,43 @@ def _damerau_levenshtein(a: str, b: str, max_dist: int = 2) -> int:
     return dp[la][lb]
 
 
-class SymSpellCorrector:
-    """Symmetric-delete spell corrector with edit distance <= 2."""
+class EnhancedSpellCorrector:
+    """Uses pretrained `pyspellchecker` (160k words, MIT) with common-typo map & SymSpell fallback."""
 
-    def __init__(self, words: dict[str, int] | None = None, max_edit_distance: int = 2) -> None:
+    def __init__(self, max_edit_distance: int = 2) -> None:
         self.max_edit_distance = max_edit_distance
-        if words is None:
-            words = {}
-            for rank, tok in enumerate(_BASE_VOCAB_WORDS.split(), start=1):
-                # Higher weight for earlier/shorter core words if ties occur.
-                words[tok] = max(words.get(tok, 0), 1000 - rank)
-        self.freq: dict[str, int] = dict(words)
-        self.deletes: dict[str, list[str]] = {}
-        for word in self.freq:
-            for d in _edits_delete(word, max_edit_distance):
-                self.deletes.setdefault(d, []).append(word)
+        self._pkg_checker = None
+        if _PkgSpellChecker is not None:
+            try:
+                # Single 160k-word instance (cuts RAM in half vs separate d1+d2 copies).
+                self._pkg_checker = _PkgSpellChecker(language="en", distance=2)
+                self._pkg_checker.word_frequency.load_words(list(_PROTECTED_WORDS))
+            except Exception:  # pragma: no cover
+                self._pkg_checker = None
+        self._fallback_vocab = frozenset(_BASE_FALLBACK_WORDS.split()) | _PROTECTED_WORDS
 
-    def correct_word(self, word: str) -> str:
+    @property
+    def backend(self) -> str:
+        return "pyspellchecker_160k" if self._pkg_checker is not None else "symspell_fallback"
+
+    @property
+    def vocab_size(self) -> int:
+        if self._pkg_checker is not None:
+            return len(self._pkg_checker.word_frequency.dictionary)
+        return len(self._fallback_vocab)
+
+    def correct_word(self, word: str, *, allow_capitalized: bool = False) -> str:
         low = word.casefold()
-        if (
-            len(low) < 4
-            or not low.isascii()
-            or not low.isalpha()
-            or low in self.freq
-            or low in _IGNORE_WORDS
-        ):
+        if len(low) < 4 or not low.isascii() or not low.isalpha():
             return word
-        # Preserve capitalized proper nouns (unless sentence-initial handled by caller).
-        if word[0].isupper():
+        # High-precision common typo map runs even if capitalized at sentence start!
+        if low in _COMMON_TYPOS:
+            if not word[0].isupper() or allow_capitalized:
+                return _COMMON_TYPOS[low]
+        if low in _PROTECTED_WORDS:
+            return word
+        # Preserve mid-sentence capitalized proper nouns (Steve, Alex, Gujarat, Java...).
+        if word[0].isupper() and not allow_capitalized:
             return word
         # Inflected forms of known words are valid English, not typos.
         for suffix in ("ing", "ed", "es", "ly", "er", "est", "s"):
@@ -168,27 +228,31 @@ class SymSpellCorrector:
                 if low[: -len(suffix)] in self.freq:
                     return word
 
-        candidates: dict[str, tuple[int, int]] = {}
-        lookup_keys = {low} | _edits_delete(low, self.max_edit_distance)
-        for key in lookup_keys:
-            if key in self.freq:
-                dist = _damerau_levenshtein(low, key, self.max_edit_distance)
-                if dist <= self.max_edit_distance:
-                    candidates[key] = (dist, -self.freq[key])
-            for cand in self.deletes.get(key, ()):
-                if cand in candidates:
-                    continue
-                dist = _damerau_levenshtein(low, cand, self.max_edit_distance)
-                if dist <= self.max_edit_distance:
-                    candidates[cand] = (dist, -self.freq[cand])
+        if self._pkg_checker is not None:
+            # Skip already-known English words quickly.
+            if low in self._pkg_checker:
+                return word
+            # Check edit-distance-1 candidates first for precision & speed using the single instance.
+            e1 = self._pkg_checker.known(self._pkg_checker.edit_distance_1(low))
+            if e1:
+                best1 = max(e1, key=lambda w: self._pkg_checker.word_frequency[w])
+                if best1 != low and best1.isalpha():
+                    return best1
+            if len(low) >= 6:
+                c2 = self._pkg_checker.correction(low)
+                if c2 and c2 != low and c2.isalpha():
+                    return c2
+            return word
 
-        if not candidates:
+        if low in self._fallback_vocab:
             return word
-        best_word, (best_dist, _) = min(candidates.items(), key=lambda kv: kv[1])
-        # Distance-2 edits are only trusted on longer words. On 5-6 letter words
-        # they turn real words into other words ("prime" -> "time").
-        if len(low) <= 6 and best_dist > 1:
-            return word
+        best_word = word
+        best_dist = self.max_edit_distance + 1
+        for cand in self._fallback_vocab:
+            d = _damerau_levenshtein(low, cand, self.max_edit_distance)
+            if d < best_dist and (len(low) > 4 or d <= 1):
+                best_dist = d
+                best_word = cand
         return best_word
 
     def correct_text(self, text: str) -> tuple[str, list[tuple[str, str]]]:
@@ -197,20 +261,30 @@ class SymSpellCorrector:
 
         def repl(match: re.Match[str]) -> str:
             tok = match.group(0)
-            fixed = self.correct_word(tok)
+            start = match.start()
+            # Sentence-initial words (index 0 or preceded by sentence terminator) allow typo repair.
+            prefix = text[:start].rstrip()
+            at_sent_start = not prefix or prefix[-1] in ".!?\n"
+            fixed = self.correct_word(tok, allow_capitalized=at_sent_start)
             if fixed != tok:
                 changes.append((tok, fixed))
             return fixed
 
         corrected = re.sub(r"\b[a-zA-Z]{4,}\b", repl, text)
+        # Context-sensitive real-word typo: "dairy writing" / "dairy entry" -> "diary ..."
+        if re.search(r"\bdairy\s+(?:writing|entry|note|page|log)\b", corrected, re.IGNORECASE):
+            corrected = re.sub(r"\bdairy(?=\s+(?:writing|entry|note|page|log)\b)", "diary", corrected, flags=re.IGNORECASE)
+            changes.append(("dairy", "diary"))
         return corrected, changes
 
 
-_DEFAULT_CORRECTOR: SymSpellCorrector | None = None
+# Keep historical alias used across tests and imports.
+SymSpellCorrector = EnhancedSpellCorrector
+_DEFAULT_CORRECTOR: EnhancedSpellCorrector | None = None
 
 
-def get_spell_corrector() -> SymSpellCorrector:
+def get_spell_corrector() -> EnhancedSpellCorrector:
     global _DEFAULT_CORRECTOR
     if _DEFAULT_CORRECTOR is None:
-        _DEFAULT_CORRECTOR = SymSpellCorrector()
+        _DEFAULT_CORRECTOR = EnhancedSpellCorrector()
     return _DEFAULT_CORRECTOR

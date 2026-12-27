@@ -53,6 +53,7 @@ _ROUTE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "comparison": ("comparison", ("wikipedia", "template")),
     "pragmatic": ("pragmatic", ("pragmatic_layer",)),
     "creative": ("creative", ("grammar", "cmudict")),
+    "composition": ("creative", ("wikipedia", "composition_studio")),
     "procedural": ("procedural", ("wikipedia",)),
     "unknown": ("unknown", ("none",)),
 }

@@ -7,7 +7,9 @@ import re
 from assistant.nlp.coref import resolve_coreference
 from assistant.nlp.intent_classifier import get_intent_classifier
 from assistant.nlp.length_control import compute_length_spec
+from assistant.nlp.numbers import normalize_word_numbers
 from assistant.nlp.slots import extract_comparison_pair, extract_slots
+from assistant.nonfact.compositions import detect_composition_kind
 from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.normalise import NormalisedInput, apply_spell_correction
 from assistant.types import LanguageInfo, SemanticFrame, SessionState
@@ -84,7 +86,7 @@ _EXPLAIN_GREETING_RE = re.compile(
     re.IGNORECASE,
 )
 _HOW_ARE_YOU_RE = re.compile(
-    r"^\s*(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do)(?:\s+today)?\s*[?.!]*$",
+    r"^\s*(?:how\s+are\s+you|how'?s\s+it\s+going|what'?s\s+up|how\s+do\s+you\s+do|(?:aap\s+)?kaise\s+(?:ho|hain)|kya\s+haal(?:\s+hai)?)(?:\s+today)?\s*[?.!]*$",
     re.IGNORECASE,
 )
 _SMALLTALK_ACK_RE = re.compile(
@@ -116,14 +118,20 @@ _SUMMARIZE_INLINE_RE = re.compile(
 )
 
 _COMPUTE_RE = re.compile(
-    r"(?:\d+\s*%\s*of\s*[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|"
+    r"(?:\d+(?:\.\d+)?\s*(?:%|percent|percentage)\s+of\s+[\d,]+|^\s*[\d\s+\-*/().^]+\s*$|"
+    r"[a-z0-9)]\s*[+\-*/^]\s*[a-z0-9(].*=|"
     r"\b(?:what is|what's|whats|how much is|evaluate)\s+[-+]?[\d\s+\-*/().^%]+$|"
-    r"\b(?:calculate|compute|convert|solve|factorial|average of|ratio of|perimeter of|area of|"
-    r"volume of|circumference of|days?\s+(?:between|until|left\s+until)|how old\b|\d+\s+days?\s+(?:from today|from now|after today|ago)|"
-    r"gcd|hcf|greatest common divisor|lcm|is \d+ (?:a )?prime|prime number|round \d|"
-    r"\d+ choose \d+|percentage (?:increase|decrease)|% off|percent off|is what percent of|"
-    r"increase \d+ by|decrease \d+ by|square root of|sqrt of|times|plus|minus|divided by|"
-    r"to the power of|squared|cubed|how many \w+ in \d+|\d+(?:\.\d+)?\s*m$|"
+    r"\b(?:calculate|compute|convert|solve|factorial|average of|mean of|median of|mode of|ratio of|"
+    r"perimeter of|area of|circumference of|volume of|days?\s+(?:between|until|left\s+until)|how old\b|"
+    r"square\s+root|cube\s+root|sqrt|cbrt|log\s+base|log\s+\d|derivative|differentiate|integral|integrate|"
+    r"prime\s+factor|is\s+\d+\s+(?:a\s+)?prime|prime\s+number|gcd|hcf|greatest common divisor|lcm|round\s+\d|"
+    r"\d+\s+choose\s+\d+|percentage\s+(?:increase|decrease)|%\s*off|percent\s+off|is\s+what\s+percent\s+of|"
+    r"increase\s+\d+\s+by|decrease\s+\d+\s+by|simple\s+interest|compound\s+interest|"
+    r"divided\s+by|divide\s+by|divide|multiplied\s+by|multiply|plus|minus|times|"
+    r"to\s+the\s+power\s+of|squared|cubed|how\s+many\s+\w+\s+in\s+\d+|"
+    r"(?:sin|cos|tan)\s*\(?\s*\d+\s*(?:deg|degree|degrees|°)|"
+    r"how\s+\d+\s*(?:/|÷)\s*\d+|explain\s+\d+\s*(?:/|÷)\s*\d+|"
+    r"\d+\s+days?\s+(?:from today|from now|after today|ago)|\d+(?:\.\d+)?\s*m$|"
     r"\d+(?:\.\d+)?\s*(?:km|kilomet(?:er|re)s?|m|cm|mm|miles?|mi|ft|feet|inch(?:es)?|kg|kilograms?|g|grams?|"
     r"lb|lbs|pounds?|oz|ounces?|litres?|liters?|ml|celsius|fahrenheit|knots?)\s+(?:to|in|into)\s+[a-z°]+)\b|"
     r"\d+\s*!\s*$|\d+\s*\^\s*\d+)",
@@ -313,7 +321,12 @@ def understand(
     if _EXPLAIN_GREETING_RE.match(working_raw):
         return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "explain_greeting"}, confidence=0.95)
     if _HOW_ARE_YOU_RE.match(working_raw):
-        return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "how_are_you"}, confidence=0.95)
+        return SemanticFrame(
+            intent="smalltalk",
+            target=working_raw,
+            constraint={**base_constraint, "mode": "how_are_you_hi" if lang.language == "hi" else "how_are_you"},
+            confidence=0.95,
+        )
     if _SMALLTALK_ACK_RE.match(working_raw):
         return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "ack"}, confidence=0.92)
     if _FOLLOWUP_MORE_RE.match(working_raw) and session.last_entities:
@@ -392,22 +405,27 @@ def understand(
         return SemanticFrame(intent="local_date", constraint=base_constraint, confidence=0.96)
 
     # Summarize previous assistant reply / summary / "both" (fixes "Summarize both in 1000 words"!).
-    if _SUMMARIZE_LAST_RE.match(working_raw):
-        ls = compute_length_spec(working_raw, source_words=0)
-        mode = "both" if re.search(r"\b(?:both|all|them)\b", working_raw, re.IGNORECASE) else "last"
+    if _SUMMARIZE_LAST_RE.match(working_raw) or _SUMMARIZE_LAST_RE.match(text_for_match):
+        ls = compute_length_spec(text_for_match, source_words=0)
+        mode = "both" if re.search(r"\b(?:both|all|them)\b", text_for_match, re.IGNORECASE) else "last"
         return SemanticFrame(
             intent="summarize_last",
-            target=working_raw,
+            target=text_for_match if norm.spell_changes else working_raw,
             constraint={**base_constraint, "length_spec": ls.to_dict(), "summary_scope": mode},
             confidence=0.92,
         )
 
-    # Inline summarization of pasted text (e.g. "<text> summarize" or "summarize: <text>").
-    if _SUMMARIZE_INLINE_RE.search(working_raw) and len(working_raw.split()) >= 6 and "@" not in working_raw:
-        ls = compute_length_spec(working_raw, source_words=len(working_raw.split()))
+    # Inline summarization of pasted text (e.g. "<text> summarize" or typo "Sumnarize: <text>").
+    if (
+        (_SUMMARIZE_INLINE_RE.search(working_raw) or _SUMMARIZE_INLINE_RE.search(text_for_match))
+        and len(working_raw.split()) >= 6
+        and "@" not in working_raw
+    ):
+        use_text = text_for_match if norm.spell_changes else working_raw
+        ls = compute_length_spec(use_text, source_words=len(working_raw.split()))
         return SemanticFrame(
             intent="summarize_inline",
-            target=working_raw,
+            target=use_text,
             constraint={**base_constraint, "length_spec": ls.to_dict()},
             confidence=0.88,
         )
@@ -443,14 +461,24 @@ def understand(
             confidence=0.82,
         )
 
-    # Pragmatic cues (disproportion / sarcasm / effort-frustration lexicon) before generic fallback.
+    # Composition Studio (letter, email, essays, diary writing, SMS, speech, notice, article, report, invitation)
+    comp_kind = detect_composition_kind(text_for_match) or detect_composition_kind(working_raw)
+    if comp_kind is not None:
+        return SemanticFrame(
+            intent="composition",
+            target=working_raw,
+            constraint={**base_constraint, "comp_kind": comp_kind},
+            confidence=0.90,
+        )
+
+    # Pragmatic cues (disproportion / sarcasm / hyperbole / disagreement / effort-frustration) before generic fallback.
     prag_reading = analyze_pragmatics(working_raw)
     if (
-        prag_reading.cue in {"disproportion_effort", "sarcasm_hedge", "effort_frustration"}
+        prag_reading.cue in {"disproportion_effort", "sarcasm_hedge", "effort_frustration", "hyperbole", "disagreement"}
         or _PRAGMATIC_SARCASM_RE.search(working_raw)
         or _PRAGMATIC_DISPROPORTION_RE.search(working_raw)
     ):
-        # Don't swallow explicit questions like "What is the weather..." or "Who invented..."
+        # Don't swallow explicit factual questions like "What is the weather..." or "How 8/9 = 0.8889 ?"
         if not re.match(r"^(?:who|what|when|where|which|how|define|calculate|convert|solve)\b", working_raw.casefold()):
             return SemanticFrame(
                 intent="pragmatic",
@@ -493,8 +521,10 @@ def understand(
         return SemanticFrame(
             intent="place", target=target_text, constraint=pslots, entities=slots.places, confidence=0.80
         )
-    if _COMPUTE_RE.search(text_for_match):
-        return SemanticFrame(intent="computation", target=target_text, constraint=base_constraint, confidence=0.82)
+    norm_math_text = normalize_word_numbers(text_for_match)
+    if _COMPUTE_RE.search(text_for_match) or _COMPUTE_RE.search(norm_math_text):
+        math_target = text_for_match if norm.spell_changes else target_text
+        return SemanticFrame(intent="computation", target=math_target, constraint=base_constraint, confidence=0.84)
     if _DEFINE_RE.search(text_for_match):
         dslots = dict(base_constraint)
         dm = _DEFINE_TERM_RE.search(target_text)

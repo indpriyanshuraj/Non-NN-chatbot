@@ -27,6 +27,7 @@ from assistant.config import (
     DEFAULT_RAM_PEAK_TARGET_MB,
     DEFAULT_RAM_STEADY_TARGET_MB,
 )
+from assistant.lm.loader import load_language_layer
 from assistant.pipeline.engine import PipelineEngine
 from assistant.profiles import ProfileStore
 from assistant.sources.base import HttpSourceClient
@@ -524,8 +525,10 @@ class AssistantApp:
             "tiers_loaded": {
                 "core_tables": True,
                 "fts5_index": cache_stats["fts_loaded"],
-                "ppm_model": False,
-                "word_vectors": False,
+                "ppm_model": load_language_layer().ppm_model is not None,
+                "kneser_ney": load_language_layer().kn_model is not None,
+                "word_vectors": load_language_layer().vectors is not None,
+                "models_disk_bytes": load_language_layer().disk_bytes,
             },
             "adapters": self.sources.status(),
             "extractors": extractor_status(),

@@ -7,7 +7,7 @@ An online-first, classical-NLP assistant designed to run on Android (Termux) wit
 
 ## Quick Start
 
-Requires Python 3.11+ with `sqlite3` (FTS5 enabled), `aiohttp`, `numpy`, `sympy`, and `langid` (pretrained byte n-gram language classifier, non-neural).
+Requires Python 3.11+ with `sqlite3` (FTS5 enabled), `aiohttp`, `numpy`, `sympy`, `langid` (pretrained byte n-gram language classifier, non-neural), `pyspellchecker` (160k-word frequency dictionary, MIT), and `cmudict` (126k-entry ARPAbet pronouncing dictionary, GPL-3.0-or-later).
 
 ```bash
 python3 -m assistant --host 127.0.0.1 --port 8080
@@ -26,7 +26,7 @@ Then open `http://127.0.0.1:8080` in your browser.
 | `ASSISTANT_CACHE_MAX_BYTES` | `104857600` | Hard SQLite cache cap (100 MB) |
 | `ASSISTANT_OFFLINE` | `0` | Set to `1` to disable online adapters (Wikipedia, Wikidata, Open-Meteo) |
 
-> **Third-party notes:** Set a compliant `ASSISTANT_USER_AGENT` with contact details before making sustained Wikimedia requests. Open-Meteo's free tier is for non-commercial use — verify its terms before commercial shipping. Language identification uses `langid` 1.1.6 (BSD License, `https://github.com/saffsd/langid.py`), bundled locally with no runtime downloads; falls back to the in-memory `CharNgramNaiveBayes` classifier if unavailable.
+> **Third-party notes:** Set a compliant `ASSISTANT_USER_AGENT` with contact details before making sustained Wikimedia requests. Open-Meteo's free tier is for non-commercial use — verify its terms before commercial shipping. Non-neural local pretrained resources bundled with zero runtime downloads: `langid` 1.1.6 (BSD License, `https://github.com/saffsd/langid.py`), `pyspellchecker` 0.9.1 (MIT License, 160k-word frequency lexicon), and `cmudict` 1.1.3 (GPL-3.0-or-later, 126k-entry CMU Pronouncing Dictionary).
 
 ## HTTP Protocol
 

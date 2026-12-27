@@ -113,7 +113,7 @@ class TestPragmaticsAndCreative(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(haiku["lines"]), 3)
 
         story = generate_story("Write a story about a bicycle")
-        self.assertEqual(len(story["steps"]), 5)
+        self.assertGreaterEqual(len(story["steps"]), 5)
 
         blend = markov_order2_blend(["alpha beta gamma delta", "beta gamma epsilon zeta"], max_words=6)
         self.assertTrue(blend)

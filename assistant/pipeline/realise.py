@@ -201,14 +201,25 @@ def realise(
             "I picked up a possible frustration or effort cue in that message, though I am hedging because "
             "my pragmatic rules are limited. Let me know if you want me to look something up."
         )
+    if kind == "composition":
+        note = data.get("meta_note", "")
+        footer = f"\n\n*({note})*" if note else ""
+        return f"{data.get('text', '')}{footer}"
     if kind == "poem":
         poem_lines = data.get("lines") or []
         scheme = data.get("scheme", "ABAB")
         verified = "rhyme verified" if data.get("rhyme_verified") else "near-rhyme"
-        return "\n".join(poem_lines) + f"\n\n*({scheme} · {verified})*"
+        grounded = f"\n\n*Topic note: {data['grounded_note']}*" if data.get("grounded_note") else ""
+        return "\n".join(poem_lines) + f"\n\n*({scheme} · {verified})*{grounded}"
     if kind == "story":
         steps = data.get("steps") or []
-        return "\n".join(steps)
+        wc = sum(len(s.split()) for s in steps)
+        extras = [f"{wc} words"]
+        if data.get("characters"):
+            extras.append("characters: " + ", ".join(data["characters"]))
+        if data.get("capped_notice"):
+            extras.append(str(data["capped_notice"]))
+        return "\n\n".join(steps) + f"\n\n*({' · '.join(extras)})*"
     if kind == "ask_city":
         return "Which city should I check the weather for? (You can also tell me \"I live in <city>\".)"
     if kind == "greeting":
@@ -259,6 +270,12 @@ def realise(
                 "When I said \"hi\" / \"hello\", I was just greeting you and letting you know I am ready. "
                 "You can ask me a general knowledge question, paste text or attach files with `@filename` to summarize/query/diff them, "
                 "solve maths, check weather, or tell me to \"tell me more\" about the last topic."
+            )
+        if mode == "how_are_you_hi":
+            return (
+                "Running smoothly right here on your device — no cloud LLM needed. "
+                "Ask a question, solve maths, write a letter/essay/story, or attach files with `@filename`. "
+                "(Detected romanized `hi` in Latin script.)"
             )
         if mode == "how_are_you":
             return (

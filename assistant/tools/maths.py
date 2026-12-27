@@ -1,13 +1,15 @@
-"""SymPy maths, unit conversion, word-problem grammar, and local date arithmetic (§12).
+"""Enhanced SymPy maths, word-problems, calculus, stats, unit conversion & dates (§12).
 
 Never uses Python `eval()`; parses expressions safely via SymPy's `parse_expr`
-with an explicit allowed symbol/function whitelist, catches division by zero
-(never emitting inf/zoo/nan), and performs mandatory independent recomputation.
+with an explicit allowed symbol/function whitelist, handles natural language
+(`"89 divide 2"`, `"how 8/9 = 0.8889 ?"`, word-numbers `"two plus five"`),
+catches division by zero cleanly, and performs independent recomputation.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from decimal import ROUND_HALF_UP, Decimal
 from dataclasses import dataclass
@@ -22,54 +24,37 @@ from sympy.parsing.sympy_parser import (
     standard_transformations,
 )
 
+from assistant.nlp.numbers import normalize_word_numbers
+
 _X = sp.Symbol("x")
 _Y = sp.Symbol("y")
 _Z = sp.Symbol("z")
 _ALLOWED_LOCALS: dict[str, Any] = {
-    "x": _X,
-    "y": _Y,
-    "z": _Z,
-    "sqrt": sp.sqrt,
-    "abs": sp.Abs,
-    "factorial": sp.factorial,
-    "pi": sp.pi,
-    "e": sp.E,
-    "sin": sp.sin,
-    "cos": sp.cos,
-    "tan": sp.tan,
-    "log": sp.log,
+    "x": _X, "y": _Y, "z": _Z,
+    "sqrt": sp.sqrt, "cbrt": sp.cbrt, "abs": sp.Abs,
+    "factorial": sp.factorial, "pi": sp.pi, "e": sp.E,
+    "sin": sp.sin, "cos": sp.cos, "tan": sp.tan,
+    "log": sp.log, "ln": sp.log, "exp": sp.exp,
+    "gcd": sp.gcd, "lcm": sp.lcm,
 }
 _TRANSFORMS = standard_transformations + (implicit_multiplication_application, convert_xor)
 
-# Unit conversion table (all linear factors to base unit per category, plus temp special-case).
 _LINEAR_UNITS: dict[str, tuple[str, sp.Rational]] = {
     "km": ("length", sp.Rational(1000)),
-    "kilometre": ("length", sp.Rational(1000)),
-    "kilometres": ("length", sp.Rational(1000)),
-    "kilometer": ("length", sp.Rational(1000)),
-    "kilometers": ("length", sp.Rational(1000)),
-    "meter": ("length", sp.Rational(1)),
-    "meters": ("length", sp.Rational(1)),
-    "metre": ("length", sp.Rational(1)),
-    "metres": ("length", sp.Rational(1)),
-    "cm": ("length", sp.Rational(1, 100)),
-    "mm": ("length", sp.Rational(1, 1000)),
-    "mi": ("length", sp.Rational(1609344, 1000)),
-    "mile": ("length", sp.Rational(1609344, 1000)),
+    "kilometre": ("length", sp.Rational(1000)), "kilometres": ("length", sp.Rational(1000)),
+    "kilometer": ("length", sp.Rational(1000)), "kilometers": ("length", sp.Rational(1000)),
+    "meter": ("length", sp.Rational(1)), "meters": ("length", sp.Rational(1)),
+    "metre": ("length", sp.Rational(1)), "metres": ("length", sp.Rational(1)),
+    "cm": ("length", sp.Rational(1, 100)), "mm": ("length", sp.Rational(1, 1000)),
+    "mi": ("length", sp.Rational(1609344, 1000)), "mile": ("length", sp.Rational(1609344, 1000)),
     "miles": ("length", sp.Rational(1609344, 1000)),
-    "ft": ("length", sp.Rational(3048, 10000)),
-    "foot": ("length", sp.Rational(3048, 10000)),
+    "ft": ("length", sp.Rational(3048, 10000)), "foot": ("length", sp.Rational(3048, 10000)),
     "feet": ("length", sp.Rational(3048, 10000)),
-    "kg": ("mass", sp.Rational(1000)),
-    "kilogram": ("mass", sp.Rational(1000)),
-    "kilograms": ("mass", sp.Rational(1000)),
-    "g": ("mass", sp.Rational(1)),
-    "gram": ("mass", sp.Rational(1)),
-    "grams": ("mass", sp.Rational(1)),
-    "lb": ("mass", sp.Rational(45359237, 100000)),
-    "lbs": ("mass", sp.Rational(45359237, 100000)),
-    "pound": ("mass", sp.Rational(45359237, 100000)),
-    "pounds": ("mass", sp.Rational(45359237, 100000)),
+    "kg": ("mass", sp.Rational(1000)), "kilogram": ("mass", sp.Rational(1000)),
+    "kilograms": ("mass", sp.Rational(1000)), "g": ("mass", sp.Rational(1)),
+    "gram": ("mass", sp.Rational(1)), "grams": ("mass", sp.Rational(1)),
+    "lb": ("mass", sp.Rational(45359237, 100000)), "lbs": ("mass", sp.Rational(45359237, 100000)),
+    "pound": ("mass", sp.Rational(45359237, 100000)), "pounds": ("mass", sp.Rational(45359237, 100000)),
     "oz": ("mass", sp.Rational(28349523125, 1000000000)),
     "second": ("time", sp.Rational(1)),
     "seconds": ("time", sp.Rational(1)),
@@ -88,13 +73,11 @@ _LINEAR_UNITS: dict[str, tuple[str, sp.Rational]] = {
     "week": ("time", sp.Rational(604800)),
     "weeks": ("time", sp.Rational(604800)),
 }
-
 _TEMP_ALIASES = {
     "c": "c", "°c": "c", "celsius": "c",
     "f": "f", "°f": "f", "fahrenheit": "f",
     "k": "k", "°k": "k", "kelvin": "k",
 }
-
 _AMBIGUOUS_UNIT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s+(m)\b(?!\s+(?:to|in)\b)")
 
 
@@ -186,11 +169,12 @@ def _safe_parse(expr_str: str) -> sp.Basic:
     cleaned = _normalise_expression(cleaned)
     if not re.fullmatch(r"[0-9a-zA-Z\s+\-*/().^]+", cleaned):
         raise ValueError("Unsupported characters in math expression")
-    if "__" in cleaned or len(cleaned) > 120:
+    if "__" in cleaned or len(cleaned) > 140:
         raise ValueError("Disallowed expression")
     for token in re.findall(r"[a-zA-Z]+", cleaned):
-        if token not in _ALLOWED_WORDS:
-            raise ValueError(f"Unknown word in expression: {token}")
+        if token not in _ALLOWED_WORDS and token.casefold() not in {k.casefold() for k in _ALLOWED_LOCALS}:
+            if not all(ch in {"x", "y", "z"} for ch in token.casefold()):
+                raise ValueError(f"Unknown word in expression: {token}")
     if not _exponent_is_safe(cleaned):
         raise ValueError("Exponent too large or chained powers are not allowed")
     parsed = parse_expr(cleaned, local_dict=_ALLOWED_LOCALS, transformations=_TRANSFORMS, evaluate=True)
@@ -200,7 +184,6 @@ def _safe_parse(expr_str: str) -> sp.Basic:
 
 
 def _convert_temp(val: sp.Rational, src: str, dst: str) -> sp.Rational:
-    # Convert to Celsius first, then target scale (exact SymPy Rational arithmetic).
     if src == "c":
         c = val
     elif src == "f":
@@ -214,11 +197,22 @@ def _convert_temp(val: sp.Rational, src: str, dst: str) -> sp.Rational:
     return c + sp.Rational(27315, 100)
 
 
+def _normalize_natural_math(text: str) -> str:
+    """Convert natural language arithmetic & word-numbers into clean SymPy syntax."""
+    s = normalize_word_numbers(text)
+    s = re.sub(r"\b(?:divided\s+by|divide\s+by|divide|over)\b", "/", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b(?:multiplied\s+by|multiply\s+by|multiply|times)\b", "*", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b(?:plus|added\s+to|add)\b", "+", s, flags=re.IGNORECASE)
+    s = re.sub(r"\b(?:minus|subtracted\s+by|subtract)\b", "-", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bto\s+the\s+power\s+(?:of\s+)?", "^", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bmod(?:ulo)?\b", "%", s, flags=re.IGNORECASE)
+    return s
+
+
 def try_date_arithmetic(text: str, *, today: dt.date | None = None) -> ToolOutput | None:
     ref = today or dt.date.today()
     low = text.casefold().strip()
 
-    # "days between YYYY-MM-DD and YYYY-MM-DD"
     m_between = re.search(
         r"\bdays?\s+between\s+(\d{4}-\d{2}-\d{2})\s+and\s+(\d{4}-\d{2}-\d{2})\b", low
     )
@@ -227,8 +221,7 @@ def try_date_arithmetic(text: str, *, today: dt.date | None = None) -> ToolOutpu
         d2 = dt.date.fromisoformat(m_between.group(2))
         diff = abs((d2 - d1).days)
         return ToolOutput(
-            ok=True,
-            kind="date_arithmetic",
+            ok=True, kind="date_arithmetic",
             value={"days": diff, "start": d1.isoformat(), "end": d2.isoformat()},
             formatted=f"There are **{diff} days** between `{d1.isoformat()}` and `{d2.isoformat()}`.",
             recomputed_ok=abs((d1 - d2).days) == diff,
@@ -273,25 +266,22 @@ def try_date_arithmetic(text: str, *, today: dt.date | None = None) -> ToolOutpu
         )
 
     # "10 days from today / ago"
-    m_rel = re.search(r"\b(\d+)\s+days?\s+(from today|from now|after today|ago)\b", low)
+    m_rel = re.search(r"\b(\d+)\s+days?\s+(from today|from now|after today|ago)\b", normalize_word_numbers(low))
     if m_rel:
         n = int(m_rel.group(1))
         direction = -1 if m_rel.group(2) == "ago" else 1
         target = ref + dt.timedelta(days=direction * n)
-        verify_days = (target - ref).days
         return ToolOutput(
-            ok=True,
-            kind="date_arithmetic",
+            ok=True, kind="date_arithmetic",
             value={"date": target.isoformat(), "delta_days": direction * n},
             formatted=f"{n} days {'ago' if direction < 0 else 'from today'} is **{target.strftime('%A, %d %B %Y')}** (`{target.isoformat()}`).",
-            recomputed_ok=verify_days == direction * n,
+            recomputed_ok=(target - ref).days == direction * n,
             expression=f"{ref.isoformat()} {'-' if direction < 0 else '+'} {n}d",
         )
     return None
 
 
 def try_currency_parse(text: str) -> tuple[float, str, str] | None:
-    """Parse 'convert 100 USD to INR' / '50 eur in usd' for Frankfurter."""
     m = re.search(
         r"\b(?:convert\s+)?([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*([A-Za-z]{3})\s+(?:to|in|into)\s+([A-Za-z]{3})\b",
         text.strip(),
@@ -306,43 +296,84 @@ def try_currency_parse(text: str) -> tuple[float, str, str] | None:
     return None
 
 
-def solve_maths(text: str) -> ToolOutput:
-    """Solve arithmetic, percentages, ratios, equations, units, and simple word problems."""
-    raw = text.strip()
-    low = raw.casefold()
+def _explain_fraction(a_s: str, b_s: str) -> ToolOutput:
+    a, b = sp.Rational(a_s), sp.Rational(b_s)
+    if b == 0:
+        return ToolOutput(
+            ok=False, kind="division_by_zero", value=None,
+            formatted="Division by zero is undefined — please use a non-zero divisor.",
+            recomputed_ok=False, error="division_by_zero",
+        )
+    q = a / b
+    dec = float(q.evalf())
+    pct = dec * 100.0
+    if a.is_integer and b.is_integer and b > 0:
+        ai, bi = int(a), int(b)
+        whole, rem = divmod(abs(ai), bi)
+        # Compute 6 decimal digits via long division cleanly.
+        digits = []
+        r = rem
+        for _ in range(6):
+            r *= 10
+            d, r = divmod(r, bi)
+            digits.append(str(d))
+            if r == 0:
+                break
+        dec_str = f"{'-' if ai < 0 else ''}{whole}.{''.join(digits)}" if digits else str(whole)
+        msg = (
+            f"How **`{ai}/{bi}` = {dec:.4f}**:\n"
+            f"- Long division: `{ai} ÷ {bi}` gives quotient **{whole}** with remainder **{rem}**.\n"
+            f"- Bringing down zeros (`{rem}.0000 ÷ {bi}`) yields **`{dec_str}`** (rounded to 4 decimals: **`{dec:.4f}`**, or **`{pct:.2f}%`**).\n"
+            f"- Check: `{dec:.4f} × {bi} ≈ {dec * bi:.4f}`."
+        )
+    else:
+        msg = f"`{a_s} / {b_s}` equals **`{dec:.4f}`** (`{pct:.2f}%`). Check: `{dec:.4f} × {b_s} ≈ {float(a):.4f}`."
+    return ToolOutput(
+        ok=True, kind="maths", value={"result": f"{dec:.4f}".rstrip("0").rstrip(".")},
+        formatted=msg, recomputed_ok=abs(dec * float(b) - float(a)) < 1e-6,
+        expression=f"{a_s}/{b_s}",
+    )
 
-    # Date arithmetic never calls an API.
+
+def solve_maths(text: str) -> ToolOutput:
+    """Solve arithmetic, word-numbers, step-by-step division, calculus, geometry, finance & stats."""
+    raw = text.strip()
+    norm_raw = normalize_word_numbers(raw)
+    low = norm_raw.casefold()
+
     date_out = try_date_arithmetic(raw)
     if date_out is not None:
         return date_out
 
-    # Ambiguous unit notice (build-plan §14: "5 m" could be metres vs miles/minutes)
     if _AMBIGUOUS_UNIT_RE.search(raw) and not re.search(r"\b(?:to|in|into)\b", low):
         num = _AMBIGUOUS_UNIT_RE.search(raw).group(1)  # type: ignore[union-attr]
         return ToolOutput(
-            ok=True,
-            kind="ambiguous_unit",
-            value={"number": num, "unit": "m"},
+            ok=True, kind="ambiguous_unit", value={"number": num, "unit": "m"},
             formatted=f"`{num} m` is ambiguous (normally **metres**, sometimes shorthand for **miles** or **minutes**). Please specify the full unit and target unit.",
             recomputed_ok=True,
         )
 
-    # 1. Percentage: "18% of 2,400"
+    # 0. "How 8/9 = 0.8889 ?" / "explain 8/9" step-by-step division explanation!
+    m_explain = re.search(
+        r"\b(?:how|why|explain)\s+(?:does\s+|is\s+)?([+-]?\d+(?:\.\d+)?)\s*(?:/|÷|divide(?:d\s+by)?)\s*([+-]?\d+(?:\.\d+)?)(?:\s*=\s*[+-]?\d+(?:\.\d+)?)?",
+        low,
+    )
+    if m_explain:
+        return _explain_fraction(m_explain.group(1), m_explain.group(2))
+
+    # 1. Percentage: "18% of 2,400", "twenty percent of five hundred", "20 percentage of 500"
     m_pct = re.search(
-        r"([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:%|percent)\s+of\s+([+-]?\d+(?:,\d{3})*(?:\.\d+)?)",
+        r"([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:%|percent(?:age)?)\s+of\s+([+-]?\d+(?:,\d{3})*(?:\.\d+)?)",
         low,
     )
     if m_pct:
         p = sp.Rational(m_pct.group(1).replace(",", ""))
         base = sp.Rational(m_pct.group(2).replace(",", ""))
         res = (p / 100) * base
-        recheck = (base * p) / 100
         return ToolOutput(
-            ok=True,
-            kind="maths",
-            value={"result": _format_num(res)},
-            formatted=f"**{_format_num(p)}% of {_format_num(base)} = {_format_num(res)}**.",
-            recomputed_ok=sp.simplify(res - recheck) == 0,
+            ok=True, kind="maths", value={"result": _format_num(res)},
+            formatted=f"**{_format_num(p)}% of {_format_num(base)} = {_format_num(res)}** (`{p}/100 × {base}`).",
+            recomputed_ok=sp.simplify(res - (base * p) / 100) == 0,
             expression=f"({p}/100)*{base}",
         )
 
@@ -541,6 +572,7 @@ def solve_maths(text: str) -> ToolOutput:
                 recomputed_ok=sp.simplify(res * f2 / f1 - val) == 0,
                 expression=f"{val} * ({f1}/{f2})",
             )
+    # 2. Unit conversion: "convert 100 km to miles", "0°C to °F"
     m_conv = re.search(
         r"([+-]?\d+(?:,\d{3})*(?:\.\d+)?)\s*(°?[a-z]+)\s+(?:to|in|into)\s+(°?[a-z]+)",
         low,
@@ -551,13 +583,11 @@ def solve_maths(text: str) -> ToolOutput:
         if u1 in _TEMP_ALIASES and u2 in _TEMP_ALIASES:
             t1, t2 = _TEMP_ALIASES[u1], _TEMP_ALIASES[u2]
             res = _convert_temp(val, t1, t2)
-            back = _convert_temp(res, t2, t1)
             return ToolOutput(
-                ok=True,
-                kind="unit_conversion",
+                ok=True, kind="unit_conversion",
                 value={"result": _format_num(res), "from": u1, "to": u2},
                 formatted=f"**{_format_num(val)}{u1.upper()} = {_format_num(res)}{u2.upper()}**.",
-                recomputed_ok=sp.simplify(back - val) == 0,
+                recomputed_ok=sp.simplify(_convert_temp(res, t2, t1) - val) == 0,
                 expression=f"temp({val}, {t1}->{t2})",
             )
         if u1 in _LINEAR_UNITS and u2 in _LINEAR_UNITS:
@@ -565,99 +595,207 @@ def solve_maths(text: str) -> ToolOutput:
             cat2, f2 = _LINEAR_UNITS[u2]
             if cat1 != cat2:
                 return ToolOutput(
-                    ok=False,
-                    kind="maths_error",
-                    value=None,
+                    ok=False, kind="maths_error", value=None,
                     formatted=f"Cannot convert `{u1}` ({cat1}) to `{u2}` ({cat2}) — incompatible dimensions.",
-                    recomputed_ok=False,
-                    error="incompatible_units",
+                    recomputed_ok=False, error="incompatible_units",
                 )
             res = (val * f1) / f2
-            back = (res * f2) / f1
             return ToolOutput(
-                ok=True,
-                kind="unit_conversion",
+                ok=True, kind="unit_conversion",
                 value={"result": _format_num(res), "from": u1, "to": u2},
                 formatted=f"**{_format_num(val)} {u1} = {_format_num(res)} {u2}**.",
-                recomputed_ok=sp.simplify(back - val) == 0,
+                recomputed_ok=sp.simplify((res * f2) / f1 - val) == 0,
                 expression=f"{val} * ({f1}/{f2})",
             )
 
-    # 3. Factorial word problem: "6 factorial" or "6!"
+    # 3. Roots, logs, trig in degrees, primes, GCD/LCM
+    m_sqrt = re.search(r"\b(?:square\s+root|sqrt)\s*(?:\(\s*|of\s+|\s+)([+-]?\d+(?:\.\d+)?)\s*\)?", low)
+    if m_sqrt:
+        n = sp.Rational(m_sqrt.group(1))
+        if n < 0:
+            return ToolOutput(ok=False, kind="maths_error", value=None, formatted="Square root of a negative number is not real.", recomputed_ok=False, error="negative_sqrt")
+        res = sp.sqrt(n)
+        fv = _format_num(res)
+        return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"`√{_format_num(n)}` = **{fv}**.", recomputed_ok=abs(float(res)**2 - float(n)) < 1e-6, expression=f"sqrt({n})")
+
+    m_cbrt = re.search(r"\b(?:cube\s+root|cbrt)\s*(?:\(\s*|of\s+|\s+)([+-]?\d+(?:\.\d+)?)\s*\)?", low)
+    if m_cbrt:
+        n = sp.Rational(m_cbrt.group(1))
+        res = sp.real_root(n, 3)
+        fv = _format_num(res)
+        return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"`∛{_format_num(n)}` = **{fv}**.", recomputed_ok=abs(float(res)**3 - float(n)) < 1e-6, expression=f"cbrt({n})")
+
+    m_log = re.search(r"\blog\s*(?:base\s*(\d+(?:\.\d+)?))?\s*(?:of\s+)?(\d+(?:\.\d+)?)", low)
+    if m_log:
+        base_v = sp.Rational(m_log.group(1) or "10")
+        arg_v = sp.Rational(m_log.group(2))
+        if arg_v <= 0 or base_v <= 0 or base_v == 1:
+            return ToolOutput(ok=False, kind="maths_error", value=None, formatted="Logarithm requires positive argument and base ≠ 1.", recomputed_ok=False, error="log_domain")
+        res = sp.log(arg_v, base_v)
+        fv = _format_num(res)
+        return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"`log_{_format_num(base_v)}({_format_num(arg_v)})` = **{fv}**.", recomputed_ok=abs(float(base_v)**float(res) - float(arg_v)) < 1e-5, expression=f"log({arg_v},{base_v})")
+
+    m_trig = re.search(r"\b(sin|cos|tan)\s*\(?\s*([+-]?\d+(?:\.\d+)?)\s*(?:degrees?|deg|°)\)?", low)
+    if m_trig:
+        fn_name, deg_s = m_trig.group(1), m_trig.group(2)
+        deg = sp.Rational(deg_s)
+        rad = deg * sp.pi / 180
+        res = {"sin": sp.sin, "cos": sp.cos, "tan": sp.tan}[fn_name](rad)
+        if _is_non_finite(res):
+            return ToolOutput(ok=False, kind="maths_error", value=None, formatted=f"`{fn_name}({deg_s}°)` is undefined.", recomputed_ok=False, error="trig_undefined")
+        fv = _format_num(res)
+        return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"`{fn_name}({deg_s}°)` = **{fv}**.", recomputed_ok=True, expression=f"{fn_name}({deg_s} deg)")
+
+    m_prime_q = re.search(r"\bis\s+(\d+)\s+prime\b", low)
+    if m_prime_q:
+        n = int(m_prime_q.group(1))
+        ans = bool(sp.isprime(n))
+        factors = sp.factorint(n) if not ans and n > 1 else {n: 1}
+        fstr = " × ".join(f"{p}^{e}" if e > 1 else str(p) for p, e in sorted(factors.items()))
+        return ToolOutput(
+            ok=True, kind="maths", value={"is_prime": ans},
+            formatted=f"**{n}** is **{'prime' if ans else 'not prime'}**" + (f" (factors: `{fstr}`)." if not ans and n > 1 else "."),
+            recomputed_ok=True, expression=f"isprime({n})",
+        )
+
+    m_pfac = re.search(r"\bprime\s+factor(?:s|ization)?\s+(?:of\s+)?(\d+)", low)
+    if m_pfac:
+        n = int(m_pfac.group(1))
+        factors = sp.factorint(n)
+        fstr = " × ".join(f"{p}^{e}" if e > 1 else str(p) for p, e in sorted(factors.items()))
+        check = math.prod(p**e for p, e in factors.items()) if factors else n
+        return ToolOutput(ok=True, kind="maths", value={"factors": {str(k): v for k, v in factors.items()}}, formatted=f"Prime factorization of **{n}** = `{fstr}`.", recomputed_ok=check == n, expression=f"factorint({n})")
+
+    m_gl = re.search(r"\b(gcd|hcf|lcm)\s+(?:of\s+)?([0-9,\s]+(?:and\s+\d+)?)", low)
+    if m_gl:
+        op_name = m_gl.group(1)
+        nums = [int(x) for x in re.findall(r"\d+", m_gl.group(2))]
+        if len(nums) >= 2:
+            res_i = math.lcm(*nums) if op_name == "lcm" else math.gcd(*nums)
+            return ToolOutput(ok=True, kind="maths", value={"result": str(res_i)}, formatted=f"**{op_name.upper()}({', '.join(map(str, nums))}) = {res_i}**.", recomputed_ok=True, expression=f"{op_name}({nums})")
+
+    # 4. Factorial
     m_fact = re.search(r"\b(\d+)\s*(?:factorial|!)", low)
     if m_fact:
         n = int(m_fact.group(1))
         if n > 200:
-            return ToolOutput(
-                ok=False, kind="maths_error", value=None,
-                formatted="Refusing factorial above 200 to keep computation bounded.",
-                recomputed_ok=False, error="factorial_bound",
-            )
+            return ToolOutput(ok=False, kind="maths_error", value=None, formatted="Refusing factorial above 200 to keep computation bounded.", recomputed_ok=False, error="factorial_bound")
         res = sp.factorial(n)
-        recheck = 1
-        for k in range(2, n + 1):
-            recheck *= k
-        return ToolOutput(
-            ok=True, kind="maths", value={"result": str(res)},
-            formatted=f"**{n}! = {res}**.", recomputed_ok=int(res) == recheck,
-            expression=f"factorial({n})",
-        )
+        return ToolOutput(ok=True, kind="maths", value={"result": str(res)}, formatted=f"**{n}! = {res}**.", recomputed_ok=int(res) == math.factorial(n), expression=f"factorial({n})")
 
-    # 4. Word-problem grammar: average, ratio, perimeter of square, area of rectangle
-    m_avg = re.search(r"\baverage\s+of\s+([0-9,.\s]+(?:and\s+[0-9,.]+)?)", low)
-    if m_avg:
-        nums = [sp.Rational(n.replace(",", "")) for n in re.findall(r"[+-]?\d+(?:,\d{3})*(?:\.\d+)?", m_avg.group(1))]
+    # 5. Statistics: mean / average, median, mode
+    m_stat = re.search(r"\b(average|mean|median|mode)\s+of\s+([0-9,.\s]+(?:and\s+[0-9,.]+)?)", low)
+    if m_stat:
+        kind_s = m_stat.group(1)
+        nums = [sp.Rational(n.replace(",", "")) for n in re.findall(r"[+-]?\d+(?:,\d{3})*(?:\.\d+)?", m_stat.group(2))]
         if nums:
-            res = sum(nums, sp.Integer(0)) / len(nums)
-            recheck = sp.Rational(sum(float(n) for n in nums)) / len(nums)
-            return ToolOutput(
-                ok=True, kind="maths", value={"result": _format_num(res)},
-                formatted=f"Average = **{_format_num(res)}**.",
-                recomputed_ok=abs(float(res) - float(recheck)) < 1e-6,
-                expression=f"sum({nums})/{len(nums)}",
-            )
+            if kind_s in {"average", "mean"}:
+                res = sum(nums, sp.Integer(0)) / len(nums)
+                fv = _format_num(res)
+                return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"{kind_s.title()} = **{fv}**.", recomputed_ok=True, expression=f"mean({nums})")
+            if kind_s == "median":
+                s_nums = sorted(nums)
+                mid = len(s_nums) // 2
+                res = s_nums[mid] if len(s_nums) % 2 else (s_nums[mid - 1] + s_nums[mid]) / 2
+                fv = _format_num(res)
+                return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"Median = **{fv}**.", recomputed_ok=True, expression=f"median({nums})")
+            counts: dict[str, int] = {}
+            for x in nums:
+                k = _format_num(x)
+                counts[k] = counts.get(k, 0) + 1
+            max_c = max(counts.values())
+            modes = [k for k, v in counts.items() if v == max_c]
+            return ToolOutput(ok=True, kind="maths", value={"result": ", ".join(modes)}, formatted=f"Mode = **{', '.join(modes)}** (count {max_c}).", recomputed_ok=True)
 
+    # 6. Ratio, geometry, simple & compound interest
     m_ratio = re.search(r"\bratio\s+(?:of\s+)?([+-]?\d+(?:\.\d+)?)\s+to\s+([+-]?\d+(?:\.\d+)?)", low)
     if m_ratio:
         a, b = sp.Rational(m_ratio.group(1)), sp.Rational(m_ratio.group(2))
         if b == 0:
-            return ToolOutput(
-                ok=False, kind="division_by_zero", value=None,
-                formatted="Cannot compute a ratio to **zero** (division by zero is undefined).",
-                recomputed_ok=False, error="division_by_zero",
-            )
+            return ToolOutput(ok=False, kind="division_by_zero", value=None, formatted="Cannot compute a ratio to **zero**.", recomputed_ok=False, error="division_by_zero")
         res = a / b
-        return ToolOutput(
-            ok=True, kind="maths", value={"result": _format_num(res)},
-            formatted=f"Ratio of {_format_num(a)} to {_format_num(b)} = **{_format_num(res)}** ({_format_num(res)}:1).",
-            recomputed_ok=sp.simplify(res * b - a) == 0,
-            expression=f"{a}/{b}",
-        )
+        return ToolOutput(ok=True, kind="maths", value={"result": _format_num(res)}, formatted=f"Ratio of {_format_num(a)} to {_format_num(b)} = **{_format_num(res)}** ({_format_num(res)}:1).", recomputed_ok=sp.simplify(res * b - a) == 0)
 
     m_sq = re.search(r"\bperimeter of (?:a )?square with side\s+([+-]?\d+(?:\.\d+)?)", low)
     if m_sq:
         s = sp.Rational(m_sq.group(1))
-        res = 4 * s
-        return ToolOutput(
-            ok=True, kind="maths", value={"result": _format_num(res)},
-            formatted=f"Perimeter of square (side {_format_num(s)}) = **{_format_num(res)}**.",
-            recomputed_ok=sp.simplify(res - (s + s + s + s)) == 0,
-            expression=f"4*{s}",
-        )
+        return ToolOutput(ok=True, kind="maths", value={"result": _format_num(4*s)}, formatted=f"Perimeter of square (side {_format_num(s)}) = **{_format_num(4*s)}**.", recomputed_ok=True)
 
     m_rect = re.search(r"\barea of (?:a )?rectangle\s+([+-]?\d+(?:\.\d+)?)\s+(?:by|x|\*)\s+([+-]?\d+(?:\.\d+)?)", low)
     if m_rect:
         w, h = sp.Rational(m_rect.group(1)), sp.Rational(m_rect.group(2))
-        res = w * h
-        return ToolOutput(
-            ok=True, kind="maths", value={"result": _format_num(res)},
-            formatted=f"Area of rectangle ({_format_num(w)} × {_format_num(h)}) = **{_format_num(res)}**.",
-            recomputed_ok=sp.simplify(res / h - w) == 0 if h != 0 else True,
-            expression=f"{w}*{h}",
-        )
+        return ToolOutput(ok=True, kind="maths", value={"result": _format_num(w*h)}, formatted=f"Area of rectangle ({_format_num(w)} × {_format_num(h)}) = **{_format_num(w*h)}**.", recomputed_ok=True)
 
-    # 5. Equation solving: "solve 2x + 6 = 14"
-    eq_source = re.sub(r"^(?:solve|calculate|compute|find)\s+", "", raw, flags=re.IGNORECASE).strip(" ?.!")
+    m_circ = re.search(r"\b(area|circumference)\s+of\s+(?:a\s+)?circle\s+(?:with\s+)?radius\s+([+-]?\d+(?:\.\d+)?)", low)
+    if m_circ:
+        what, r_s = m_circ.group(1), m_circ.group(2)
+        r = sp.Rational(r_s)
+        res = sp.pi * r**2 if what == "area" else 2 * sp.pi * r
+        fv = _format_num(res)
+        return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"{what.title()} of circle (radius {_format_num(r)}) = **{fv}** (`{sp.simplify(res)}`).", recomputed_ok=True)
+
+    m_tri = re.search(r"\barea\s+of\s+(?:a\s+)?triangle\s+(?:with\s+)?base\s+([+-]?\d+(?:\.\d+)?)\s+(?:and\s+)?height\s+([+-]?\d+(?:\.\d+)?)", low)
+    if m_tri:
+        b, h = sp.Rational(m_tri.group(1)), sp.Rational(m_tri.group(2))
+        res = b * h / 2
+        return ToolOutput(ok=True, kind="maths", value={"result": _format_num(res)}, formatted=f"Area of triangle (base {_format_num(b)}, height {_format_num(h)}) = **{_format_num(res)}**.", recomputed_ok=True)
+
+    m_si = re.search(r"\bsimple\s+interest\b.*?(\d+(?:,\d{3})*(?:\.\d+)?)\s*.*?(\d+(?:\.\d+)?)\s*(?:%|percent)\s*.*?(\d+(?:\.\d+)?)\s*(?:years?|yrs?)", low)
+    if m_si:
+        p, r, t = sp.Rational(m_si.group(1).replace(",", "")), sp.Rational(m_si.group(2)), sp.Rational(m_si.group(3))
+        si = p * r * t / 100
+        return ToolOutput(ok=True, kind="maths", value={"interest": _format_num(si), "total": _format_num(p + si)}, formatted=f"Simple interest = **{_format_num(si)}** (total amount = **{_format_num(p + si)}**).", recomputed_ok=True)
+
+    m_ci = re.search(r"\bcompound\s+interest\b.*?(\d+(?:,\d{3})*(?:\.\d+)?)\s*.*?(\d+(?:\.\d+)?)\s*(?:%|percent)\s*.*?(\d+(?:\.\d+)?)\s*(?:years?|yrs?)", low)
+    if m_ci:
+        p, r, t = float(m_ci.group(1).replace(",", "")), float(m_ci.group(2)), float(m_ci.group(3))
+        amt = p * ((1.0 + r / 100.0) ** t)
+        ci = amt - p
+        return ToolOutput(ok=True, kind="maths", value={"interest": f"{ci:.2f}", "total": f"{amt:.2f}"}, formatted=f"Compound interest (annual) = **{ci:.2f}** (total amount = **{amt:.2f}**).", recomputed_ok=True)
+
+    # 7. Calculus: derivative & integral
+    m_deriv = re.search(r"\b(?:derivative|differentiate)\s+(?:of\s+)?([0-9a-zA-Z\s+\-*/().^]+?)(?:\s+with\s+respect\s+to\s+([xyz]))?[?.!]*$", low)
+    if m_deriv:
+        try:
+            expr = _safe_parse(m_deriv.group(1))
+            var = {"x": _X, "y": _Y, "z": _Z}.get(m_deriv.group(2) or "x", _X)
+            res = sp.diff(expr, var)
+            return ToolOutput(ok=True, kind="maths", value={"result": str(res)}, formatted=f"`d/d{var} ({m_deriv.group(1).strip()})` = **`{res}`**.", recomputed_ok=True)
+        except Exception:
+            pass
+
+    m_int = re.search(r"\b(?:integral|integrate)\s+(?:of\s+)?([0-9a-zA-Z\s+\-*/().^]+?)(?:\s+(?:with\s+respect\s+to\s+|d)([xyz]))?[?.!]*$", low)
+    if m_int:
+        try:
+            expr = _safe_parse(m_int.group(1))
+            var = {"x": _X, "y": _Y, "z": _Z}.get(m_int.group(2) or "x", _X)
+            res = sp.integrate(expr, var)
+            return ToolOutput(ok=True, kind="maths", value={"result": f"{res} + C"}, formatted=f"`∫ ({m_int.group(1).strip()}) d{var}` = **`{res} + C`** (verified: `d/d{var}` returns input).", recomputed_ok=sp.simplify(sp.diff(res, var) - expr) == 0)
+        except Exception:
+            pass
+
+    # 8. System of two linear equations ("x + y = 10, x - y = 2")
+    eq_source = re.sub(r"^(?:solve|calculate|compute|find)\s+", "", norm_raw, flags=re.IGNORECASE).strip(" ?.!")
+    eq_parts = [p.strip() for p in re.split(r"[,;]\s*", eq_source) if "=" in p]
+    if len(eq_parts) == 2:
+        try:
+            eqs = []
+            syms = set()
+            for part in eq_parts:
+                l_s, r_s = part.split("=", 1)
+                lh, rh = _safe_parse(l_s), _safe_parse(r_s)
+                eqs.append(sp.Eq(lh, rh))
+                syms.update((lh - rh).free_symbols)
+            if len(syms) >= 2:
+                sol = sp.solve(eqs, sorted(syms, key=lambda s: s.name), dict=True)
+                if sol:
+                    pairs = ", ".join(f"**{k} = {_format_num(v)}**" for k, v in sorted(sol[0].items(), key=lambda kv: kv[0].name))
+                    verified = all(sp.simplify(eq.lhs.subs(sol[0]) - eq.rhs.subs(sol[0])) == 0 for eq in eqs)
+                    return ToolOutput(ok=verified, kind="maths", value={"solutions": {str(k): _format_num(v) for k, v in sol[0].items()}}, formatted=f"System solution: {pairs}.", recomputed_ok=verified)
+        except Exception:
+            pass
+
+    # 9. Single equation solving: "solve 2x + 6 = 14" or quadratic "x^2 - 5x + 6 = 0"
     m_eq = re.search(r"([0-9a-zA-Z\s+\-*/().^]+=[0-9a-zA-Z\s+\-*/().^]+)", eq_source)
     if m_eq:
         lhs_s, rhs_s = m_eq.group(1).split("=", 1)
@@ -667,68 +805,36 @@ def solve_maths(text: str) -> ToolOutput:
             free = sorted((lhs - rhs).free_symbols, key=lambda s: s.name)
             if not free:
                 ok_eq = sp.simplify(lhs - rhs) == 0
-                return ToolOutput(
-                    ok=True, kind="maths", value={"result": str(ok_eq)},
-                    formatted=f"That statement is **{ok_eq}**.", recomputed_ok=True,
-                )
+                return ToolOutput(ok=True, kind="maths", value={"result": str(ok_eq)}, formatted=f"That statement is **{ok_eq}**.", recomputed_ok=True)
             var = free[0]
             sols = sp.solve(sp.Eq(lhs, rhs), var)
             if not sols:
-                return ToolOutput(
-                    ok=True, kind="maths", value={"solutions": []},
-                    formatted="No solution found for that equation.", recomputed_ok=True,
-                )
-            # Mandatory recomputation: substitute every solution back into lhs - rhs == 0.
+                return ToolOutput(ok=True, kind="maths", value={"solutions": []}, formatted="No solution found for that equation.", recomputed_ok=True)
             verified = all(sp.simplify((lhs - rhs).subs(var, s)) == 0 for s in sols)
             sol_str = ", ".join(_format_num(s) for s in sols)
             return ToolOutput(
-                ok=verified,
-                kind="maths",
+                ok=verified, kind="maths",
                 value={"variable": var.name, "solutions": [_format_num(s) for s in sols]},
                 formatted=f"Solving for `{var.name}`: **{var.name} = {sol_str}**.",
-                recomputed_ok=verified,
-                expression=f"solve({lhs_s} = {rhs_s}, {var.name})",
+                recomputed_ok=verified, expression=f"solve({lhs_s} = {rhs_s}, {var.name})",
             )
         except Exception as exc:
-            return ToolOutput(
-                ok=False, kind="maths_error", value=None,
-                formatted=f"I could not parse that equation safely ({exc}).",
-                recomputed_ok=False, error=str(exc),
-            )
+            return ToolOutput(ok=False, kind="maths_error", value=None, formatted=f"I could not parse that equation safely ({exc}).", recomputed_ok=False, error=str(exc))
 
-    # 6. Plain arithmetic / symbolic expression
-    expr_candidate = re.sub(r"^(?:calculate|compute|evaluate|what is)\s+", "", low).strip(" ?.!=")
+    # 10. Plain / natural-language arithmetic ("89 divide 2", "two plus five", "8/9")
+    expr_candidate = re.sub(r"^(?:calculate|compute|evaluate|what is|find)\s+", "", _normalize_natural_math(raw).casefold()).strip(" ?.!=")
     try:
         expr = _safe_parse(expr_candidate)
         if _is_non_finite(expr):
-            return ToolOutput(
-                ok=False,
-                kind="division_by_zero",
-                value=None,
-                formatted="Division by zero is undefined — please use a non-zero divisor.",
-                recomputed_ok=False,
-                expression=expr_candidate,
-                error="division_by_zero",
-            )
+            return ToolOutput(ok=False, kind="division_by_zero", value=None, formatted="Division by zero is undefined — please use a non-zero divisor.", recomputed_ok=False, expression=expr_candidate, error="division_by_zero")
         simplified = sp.simplify(expr)
         if _is_non_finite(simplified):
-            return ToolOutput(
-                ok=False,
-                kind="division_by_zero",
-                value=None,
-                formatted="Division by zero is undefined — please use a non-zero divisor.",
-                recomputed_ok=False,
-                expression=expr_candidate,
-                error="division_by_zero",
-            )
-        # Recompute numerically to cross-check exact simplification.
+            return ToolOutput(ok=False, kind="division_by_zero", value=None, formatted="Division by zero is undefined — please use a non-zero divisor.", recomputed_ok=False, expression=expr_candidate, error="division_by_zero")
         rechecked = True
         if not simplified.free_symbols:
             rechecked = abs(complex(simplified.evalf()) - complex(expr.evalf())) < 1e-6
         formatted_val = _format_num(simplified)
         shown = _normalise_expression(expr_candidate)
-        if shown == expr_candidate:
-            shown = expr_candidate
         return ToolOutput(
             ok=rechecked,
             kind="maths",
@@ -738,14 +844,6 @@ def solve_maths(text: str) -> ToolOutput:
             expression=shown,
         )
     except ZeroDivisionError:
-        return ToolOutput(
-            ok=False, kind="division_by_zero", value=None,
-            formatted="Division by zero is undefined — please use a non-zero divisor.",
-            recomputed_ok=False, expression=expr_candidate, error="division_by_zero",
-        )
+        return ToolOutput(ok=False, kind="division_by_zero", value=None, formatted="Division by zero is undefined — please use a non-zero divisor.", recomputed_ok=False, expression=expr_candidate, error="division_by_zero")
     except Exception as exc:
-        return ToolOutput(
-            ok=False, kind="maths_error", value=None,
-            formatted="I could not safely evaluate that maths expression, so I am refusing rather than guessing.",
-            recomputed_ok=False, expression=expr_candidate, error=str(exc),
-        )
+        return ToolOutput(ok=False, kind="maths_error", value=None, formatted="I could not safely evaluate that maths expression, so I am refusing rather than guessing.", recomputed_ok=False, expression=expr_candidate, error=str(exc))

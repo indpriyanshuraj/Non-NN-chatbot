@@ -8,11 +8,13 @@ import re
 import time
 from typing import Any
 
+from assistant.lm.loader import load_language_layer
 from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
 from assistant.nlp.wordnet_lite import lesk_disambiguate, lookup_senses
-from assistant.nonfact.creative import generate_haiku, generate_poem, generate_story
+from assistant.nonfact.compositions import build_composition, fetch_topic_facts
+from assistant.nonfact.creative import _extract_characters, _extract_topic, generate_haiku, generate_poem, generate_story
 from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.claims import detect_source_conflicts, sanitize_external_text
 from assistant.pipeline.files import _MENTION_RE
@@ -203,10 +205,17 @@ async def _rank_wiki_passage(
 ) -> tuple[str, list[dict[str, Any]], bool]:
     """Return multi-sentence claim-verified prose from summary/extract matching length_spec."""
     spec = length_spec or compute_length_spec(raw_query)
-    # Fetch fuller extract (6000 chars) whenever Wikipedia is available so answers are not tiny!
+    # Use eval-gated non-neural language layer (PPM-D, Kneser-Ney, PPMI+SVD) when built on disk.
+    lm_bundle = load_language_layer()
     best_passage = passage
     flagged = False
-    winner, evaluated, f1 = rank_candidates(raw_query, passage)
+    winner, evaluated, f1 = rank_candidates(
+        raw_query,
+        passage,
+        ppm_model=lm_bundle.ppm_model,
+        kn_model=lm_bundle.kn_model,
+        vectors=lm_bundle.vectors,
+    )
     flagged = flagged or f1
 
     q_low = raw_query.casefold()
@@ -233,6 +242,9 @@ async def _rank_wiki_passage(
         best_passage,
         target_sentences=spec.target_sentences,
         max_words=spec.whole_max_words,
+        ppm_model=lm_bundle.ppm_model,
+        kn_model=lm_bundle.kn_model,
+        vectors=lm_bundle.vectors,
     )
     flagged = flagged or f2
     if ranked_text:
@@ -982,19 +994,73 @@ async def _run_single_task(
             "quantities": reading.quantity_hits,
         }
         conf, src = max(0.72, reading.confidence), "pragmatic_lexicon"
+    elif intent == "composition":
+        comp_kind = str(frame.constraint.get("comp_kind") or "essay")
+        comp_val, comp_cites = await build_composition(
+            frame.target,
+            kind=comp_kind,
+            sources=sources,
+            profile=session.profile,
+            options=options,
+        )
+        return TaskResult(
+            task_id=task_id,
+            value=comp_val,
+            confidence=0.88 if comp_val.get("grounded") else 0.82,
+            source="composition_studio+wikipedia" if comp_val.get("grounded") else "composition_studio",
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            citations=comp_cites,
+        )
     elif intent == "creative":
         low_q = frame.target.casefold()
+        ls = compute_length_spec(frame.target, default_max_words=280, options=options)
+        topic_guess = _extract_topic(frame.target)
+        facts: list[str] = []
+        cites: list[Citation] = []
+        if sources is not None and sources.wikipedia is not None and topic_guess not in {"morning", "the topic"}:
+            facts, cites = await fetch_topic_facts(topic_guess, sources, max_sentences=4)
         if "haiku" in low_q:
-            value = generate_haiku(frame.target)
+            value = generate_haiku(frame.target, topic_override=topic_guess)
             src = "creative_haiku"
         elif "story" in low_q:
-            value = generate_story(frame.target, seed=session.turn_count + 7)
-            src = "story_grammar"
+            target_w = (
+                int(sum(ls.approx_band_words) / 2)
+                if ls.approx_band_words
+                else (ls.whole_max_words if ls.mode != "auto" else (480 if ls.detail_requested else 220))
+            )
+            chars = _extract_characters(frame.target)
+            value = generate_story(
+                frame.target,
+                seed=session.turn_count + 7,
+                target_words=target_w,
+                topic_override=topic_guess,
+                facts=facts,
+                characters=chars,
+            )
+            if ls.capped_notice:
+                value["capped_notice"] = ls.capped_notice
+            value["length_spec"] = ls.to_dict()
+            src = "story_grammar+wikipedia" if facts else "story_grammar"
         else:
             scheme = "AABB" if "aabb" in low_q else "ABAB"
-            value = generate_poem(frame.target, scheme=scheme, seed=session.turn_count + 7)
-            src = "poem_cmudict"
-        conf = 0.85
+            stanzas = 1 if ls.mode == "auto" else max(1, min(4, round(ls.whole_max_words / 40)))
+            value = generate_poem(
+                frame.target,
+                scheme=scheme,
+                seed=session.turn_count + 7,
+                topic_override=topic_guess,
+                facts=facts,
+                stanzas=stanzas,
+            )
+            src = "poem_cmudict+wikipedia" if facts else "poem_cmudict"
+        return TaskResult(
+            task_id=task_id,
+            value=value,
+            confidence=0.87 if facts else 0.85,
+            source=src,
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            citations=cites,
+        )
     elif intent in {"greeting", "who_are_you", "thanks", "goodbye"}:
         value = {"kind": intent, "turn_count": session.turn_count, "profile": session.profile}
         conf, src = 0.95, "template"
@@ -1094,6 +1160,12 @@ async def _run_single_task(
             r"(?:^\s*(?:summarize|summarise|give (?:me )?a summary of|summary of|tldr)\s*[:\-]?\s+|[\s,;]+(?:summarize|summarise|tldr)\s*[?.!]*$)",
             "",
             frame.target,
+            flags=re.IGNORECASE,
+        ).strip()
+        stripped_src = re.sub(
+            r"\s*(?:in|to|under|within|about|around|near|compulsory|cunolosry|strictly|exactly|max(?:imum)?|at most)?\s*(?:\d+|one|two|three|four|five|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)(?:\s+(?:hundred|thousand|and|\w+))?\s+(?:words?|wrods?|wrds?|sentences?|paragraphs?)\s*[?.!]*$",
+            "",
+            stripped_src,
             flags=re.IGNORECASE,
         ).strip()
         clean_src = _clean_text_for_summary(stripped_src)

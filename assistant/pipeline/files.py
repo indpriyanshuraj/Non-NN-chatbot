@@ -600,7 +600,8 @@ def try_execute_file_task(
     for h in hits[:4]:
         if ls.mode == "compulsory" and remaining <= 0:
             break
-        scan = sanitize_external_text(h["body"])
+        cleaned_chunk = clean_text_for_summary(h["body"], h["file_name"])
+        scan = sanitize_external_text(cleaned_chunk)
         any_flagged = any_flagged or scan.flagged
         best_lines = _extract_matching_sentences(q_terms, scan.sanitized)
         snippet_raw = " ".join(best_lines) if best_lines else re.sub(r"\s+", " ", scan.sanitized).strip()

@@ -362,6 +362,9 @@ class PipelineEngine:
             "file_diff",
             "file_compare",
             "file_list",
+            "composition",
+            "story",
+            "poem",
         }:
             final_answer = draft.strip()
         else:

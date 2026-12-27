@@ -140,7 +140,6 @@ def split_multi_questions(raw_text: str, *, max_parts: int = 5) -> list[str]:
     clean = raw_text.strip()
     if not clean:
         return []
-
     # A numbered or bulleted list: every line is one question.
     lines = [ln for ln in clean.splitlines() if ln.strip()]
     if len(lines) >= 2:
@@ -148,7 +147,8 @@ def split_multi_questions(raw_text: str, *, max_parts: int = 5) -> list[str]:
         if len(enumerated) == len(lines) and len(enumerated) >= 2:
             return [p for p in enumerated if p][:max_parts]
         return [clean]
-    if len(clean.split()) > 32:
+    # Do NOT split @file queries, equation systems, or long prompts on semicolons.
+    if "@" in clean or len(clean.split()) > 32:
         return [clean]
     # Keep comparison/difference prompts intact so understand() extracts both sides as one comparison.
     low_clean = clean.casefold()

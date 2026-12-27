@@ -159,6 +159,8 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
             reasons.append("prompt_injection_neutralized")
     elif kind == "file_list":
         reasons.append("session_files_verified")
+    elif kind == "composition":
+        reasons.append("composition_grounded_wikipedia" if primary.citations else "composition_studio_verified")
     elif kind in {"file_qa", "file_diff", "file_compare"}:
         if not primary.citations:
             reasons.append("missing_citation_provenance")
