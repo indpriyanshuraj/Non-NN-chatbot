@@ -216,6 +216,7 @@ settingsDialog.addEventListener("close", () => {
 });
 settingsOpenBtn.addEventListener("click", () => {
   void refreshSessionInfo();
+  void loadSkillsPanel();
   void checkHealth();
 });
 
@@ -802,6 +803,15 @@ function createAssistantMessageShell(traceId) {
   const bubble = document.createElement("div");
   bubble.className = "msg-bubble";
 
+  const thinkingEl = document.createElement("details");
+  thinkingEl.className = "thinking";
+  thinkingEl.hidden = true;
+  const thinkingSummary = document.createElement("summary");
+  thinkingSummary.textContent = "Thinking";
+  const thinkingList = document.createElement("ol");
+  thinkingList.className = "thinking-list";
+  thinkingEl.append(thinkingSummary, thinkingList);
+
   const body = document.createElement("div");
   body.className = "msg-body";
   body.textContent = "Running pipeline…";
@@ -810,14 +820,14 @@ function createAssistantMessageShell(traceId) {
   citationsEl.className = "citations";
   citationsEl.hidden = true;
 
-  bubble.append(body, citationsEl);
+  bubble.append(thinkingEl, body, citationsEl);
 
   const meta = document.createElement("div");
   meta.className = "msg-meta";
   const inspectBtn = document.createElement("button");
   inspectBtn.type = "button";
   inspectBtn.className = "meta-btn";
-  inspectBtn.textContent = "Inspect trace";
+  inspectBtn.textContent = "Trace";
   inspectBtn.addEventListener("click", () => {
     renderTrace(state.turnsByTrace.get(traceId));
     if (!desktopQuery.matches || !state.desktopTraceOpen) void openTraceDrawer();
@@ -827,14 +837,27 @@ function createAssistantMessageShell(traceId) {
   article.append(bubble, meta);
   messagesEl.appendChild(article);
   scrollToBottom();
-  return { body, meta, citationsEl };
+  return { body, meta, citationsEl, thinkingEl, thinkingList };
+}
+
+function renderThinking(shell, statements) {
+  if (!shell.thinkingEl || !Array.isArray(statements) || statements.length === 0) return;
+  const frag = document.createDocumentFragment();
+  for (const line of statements) {
+    const li = document.createElement("li");
+    li.textContent = String(line);
+    frag.appendChild(li);
+  }
+  shell.thinkingList.replaceChildren(frag);
+  shell.thinkingEl.hidden = false;
+  shell.thinkingEl.open = false;
 }
 
 function finalizeAssistantMeta(shell, payload, traceId) {
   const inspectBtn = document.createElement("button");
   inspectBtn.type = "button";
   inspectBtn.className = "meta-btn";
-  inspectBtn.textContent = "Inspect trace";
+  inspectBtn.textContent = "Trace";
   inspectBtn.addEventListener("click", () => {
     renderTrace(state.turnsByTrace.get(traceId));
     if (!desktopQuery.matches || !state.desktopTraceOpen) void openTraceDrawer();
@@ -975,6 +998,8 @@ async function sendMessage(rawText, sentAttachments, badgeRefs) {
     liveRecord.route_class = payload.route_class || liveRecord.route_class;
     liveRecord.confidence = payload.confidence;
     liveRecord.elapsed_ms = payload.elapsed_ms;
+    liveRecord.thinking = payload.thinking || [];
+    renderThinking(shell, payload.thinking);
     renderMarkdown(shell.body, payload.answer || streamedAnswer);
     finalizeAssistantMeta(shell, payload, traceId);
     if (state.latestTraceId === traceId) renderTrace(liveRecord);
@@ -1159,6 +1184,84 @@ function startNewSession() {
   announce("Started a new session.");
 }
 
+async function loadSkillsPanel() {
+  const list = document.getElementById("skills-list");
+  if (!list) return;
+  try {
+    const resp = await fetch(apiUrl("/api/skills"), { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const frag = document.createDocumentFragment();
+    for (const skill of data.skills || []) {
+      const li = document.createElement("li");
+      li.className = "skill-row";
+      const title = document.createElement("strong");
+      title.textContent = skill.title || skill.name;
+      const desc = document.createElement("span");
+      desc.className = "skill-desc";
+      desc.textContent = ` — ${skill.description}`;
+      const example = document.createElement("code");
+      example.className = "skill-example";
+      example.textContent = skill.example || "";
+      example.title = "Try this";
+      example.addEventListener("click", () => {
+        chatInput.value = String(skill.example || "");
+        chatInput.focus();
+      });
+      li.append(title, desc, document.createElement("br"), example);
+      frag.appendChild(li);
+    }
+    list.replaceChildren(frag);
+  } catch {
+    list.textContent = "Skills unavailable.";
+  }
+}
+
+async function refreshMemoryPanel() {
+  const list = document.getElementById("memory-list");
+  if (!list) return;
+  try {
+    const resp = await fetch(apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}/memory`), {
+      cache: "no-store",
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const entries = Object.entries(data.profile || {});
+    if (entries.length === 0) {
+      list.textContent = "No explicit profile facts yet.";
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const [key, value] of entries) {
+      const li = document.createElement("li");
+      li.className = "memory-row";
+      const label = document.createElement("span");
+      label.textContent = `${key}: ${value}`;
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn btn-subtle";
+      del.textContent = "Forget";
+      del.addEventListener("click", async () => {
+        try {
+          await fetch(
+            apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}/memory/${encodeURIComponent(key)}`),
+            { method: "DELETE" },
+          );
+          void refreshMemoryPanel();
+          void refreshSessionInfo();
+        } catch {
+          /* ignore */
+        }
+      });
+      li.append(label, del);
+      frag.appendChild(li);
+    }
+    list.replaceChildren(frag);
+  } catch {
+    list.textContent = "Memory unavailable.";
+  }
+}
+
 async function refreshSessionInfo() {
   settingsSessionId.textContent = state.sessionId;
   try {
@@ -1172,6 +1275,7 @@ async function refreshSessionInfo() {
     settingsProfile.textContent = entries.length
       ? entries.map(([k, v]) => `${k}=${v}`).join(", ")
       : "none";
+    void refreshMemoryPanel();
   } catch {
     settingsTurnCount.textContent = "unavailable";
     settingsProfile.textContent = "unavailable";

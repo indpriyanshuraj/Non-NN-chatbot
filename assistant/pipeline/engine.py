@@ -14,6 +14,7 @@ from assistant.pipeline.language import identify_language_and_script
 from assistant.pipeline.normalise import normalise
 from assistant.pipeline.plan import plan as build_plan
 from assistant.pipeline.realise import realise
+from assistant.pipeline.thinking import build_thinking
 from assistant.pipeline.route import route
 from assistant.pipeline.understand import understand
 from assistant.pipeline.verify import verify
@@ -116,6 +117,7 @@ class PipelineEngine:
             session_id=request.session_id,
             elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
             route_class="multi",
+            thinking=build_thinking(combined_trace),
         )
 
     async def _run_single(
@@ -424,4 +426,5 @@ class PipelineEngine:
             session_id=request.session_id,
             elapsed_ms=total_ms,
             route_class=routing.question_class,
+            thinking=build_thinking(trace),
         )

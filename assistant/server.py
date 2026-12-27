@@ -40,6 +40,7 @@ from assistant.sources.wikipedia import WikipediaClient
 from assistant.sources.wiktionary import WiktionaryClient
 from assistant.storage.cache import CacheStore
 from assistant.storage.extractors import extract_upload_bytes, extractor_status
+from assistant.skills import SKILLS
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, Attachment, TraceEvent
 
@@ -155,6 +156,10 @@ class AssistantApp:
         app.router.add_post("/api/session/{session_id}/files", self.handle_upload_session_files)
         app.router.add_delete("/api/session/{session_id}/files/{filename}", self.handle_delete_session_file)
         app.router.add_get("/api/cache/stats", self.handle_cache_stats)
+        app.router.add_get("/api/skills", self.handle_skills)
+        app.router.add_get("/api/session/{session_id}/memory", self.handle_get_memory)
+        app.router.add_post("/api/session/{session_id}/memory", self.handle_set_memory)
+        app.router.add_delete("/api/session/{session_id}/memory/{key}", self.handle_delete_memory)
 
         if self.config.web_dir.is_dir():
             app.router.add_get("/static/{filename:.+}", self.handle_static)
@@ -601,6 +606,53 @@ class AssistantApp:
                 content_type="application/json",
             )
         return web.json_response({"deleted": True, "name": filename, "session_id": session_id})
+
+    async def handle_skills(self, _request: web.Request) -> web.Response:
+        return web.json_response({"skills": SKILLS})
+
+    async def handle_get_memory(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        state = self.sessions.load(session_id)
+        return web.json_response({"session_id": session_id, "profile": dict(state.profile)})
+
+    async def handle_set_memory(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid JSON body"}), content_type="application/json"
+            )
+        key = str(body.get("key") or "").strip()
+        value = str(body.get("value") or "").strip()
+        if not key or not value:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Both key and value are required"}),
+                content_type="application/json",
+            )
+        state = self.sessions.set_profile_fact(session_id, key[:60], value[:200])
+        return web.json_response({"session_id": session_id, "profile": dict(state.profile)})
+
+    async def handle_delete_memory(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        key = request.match_info["key"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        state = self.sessions.delete_profile_fact(session_id, key)
+        return web.json_response({"session_id": session_id, "profile": dict(state.profile)})
 
     async def handle_cache_stats(self, _request: web.Request) -> web.Response:
         return web.json_response(self.cache.stats())

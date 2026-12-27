@@ -1152,3 +1152,58 @@ code {
   gap: 0.45rem;
   margin-top: 0.25rem;
 }
+
+
+/* ---------- Thinking statements + skills/memory panels ---------- */
+.thinking {
+  margin: 0 0 8px;
+  border-left: 2px solid var(--border, #3a3a3a);
+  padding-left: 10px;
+  font-size: 0.86rem;
+  opacity: 0.92;
+}
+.thinking > summary {
+  cursor: pointer;
+  list-style: none;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  opacity: 0.8;
+}
+.thinking > summary::before { content: "▸ "; }
+.thinking[open] > summary::before { content: "▾ "; }
+.thinking-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 3px;
+}
+.thinking-list li { line-height: 1.35; }
+
+.skills-list, .memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.skill-row, .memory-row {
+  border: 1px solid var(--border, #3a3a3a);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.88rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+}
+.skill-row { display: block; }
+.skill-desc { opacity: 0.8; }
+.skill-example {
+  display: inline-block;
+  margin-top: 4px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface-2, rgba(255,255,255,0.06));
+}

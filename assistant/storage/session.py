@@ -469,6 +469,13 @@ class SessionStore:
         self.save_state(state)
         return state
 
+    def delete_profile_fact(self, session_id: str, key: str) -> SessionState:
+        """Remove one explicitly stated profile fact."""
+        state = self.load(session_id)
+        state.profile.pop(key, None)
+        self.save_state(state)
+        return state
+
     def clear(self, session_id: str) -> None:
         conn = self._require_conn()
         conn.execute("DELETE FROM turns WHERE session_id = ?", (session_id,))
