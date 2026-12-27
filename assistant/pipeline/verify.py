@@ -1,0 +1,74 @@
+"""Stage 7: Verification gate baseline (build-plan §8.8).
+
+Base infrastructure verifies structural support, numeric provenance for local
+tool outputs, and honest abstention propagation. Milestone 3 replaces this with
+atomic claim splitting, relation-direction checks, and WordNet contradiction
+detection.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from assistant.types import TaskResult
+
+_NUM_RE = re.compile(r"\d+")
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    passed: bool
+    confidence: float
+    reasons: list[str]
+    primary: TaskResult | None
+
+
+def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> VerificationResult:
+    if not results:
+        return VerificationResult(
+            passed=False,
+            confidence=0.0,
+            reasons=["no_task_results"],
+            primary=None,
+        )
+
+    primary = results[0]
+    reasons: list[str] = []
+
+    if primary.confidence < min_confidence:
+        reasons.append(f"below_confidence_threshold:{primary.confidence:.2f}<{min_confidence:.2f}")
+        kind = primary.value.get("kind") if isinstance(primary.value, dict) else ""
+        if kind == "not_wired":
+            reasons.append("adapter_not_wired_honest_abstain")
+        else:
+            reasons.append("honest_abstain")
+        return VerificationResult(
+            passed=False,
+            confidence=primary.confidence,
+            reasons=reasons,
+            primary=primary,
+        )
+
+    # Number provenance sanity check on local clock/date outputs.
+    if isinstance(primary.value, dict) and primary.value.get("kind") in {"local_time", "local_date"}:
+        fmt_nums = set(_NUM_RE.findall(str(primary.value.get("formatted", ""))))
+        iso_nums = set(_NUM_RE.findall(str(primary.value.get("iso", ""))))
+        if fmt_nums - iso_nums:
+            reasons.append("number_mismatch_local_clock")
+            return VerificationResult(
+                passed=False,
+                confidence=0.0,
+                reasons=reasons,
+                primary=primary,
+            )
+        reasons.append("local_clock_verified")
+    else:
+        reasons.append("local_handler_verified")
+
+    return VerificationResult(
+        passed=True,
+        confidence=primary.confidence,
+        reasons=reasons,
+        primary=primary,
+    )

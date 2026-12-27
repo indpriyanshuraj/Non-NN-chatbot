@@ -1,0 +1,396 @@
+"""Single-process aiohttp daemon exposing the protocol from build-plan §2."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+import time
+import uuid
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from aiohttp import web
+
+from assistant import __version__
+from assistant.config import (
+    Config,
+    DEFAULT_RAM_PEAK_TARGET_MB,
+    DEFAULT_RAM_STEADY_TARGET_MB,
+)
+from assistant.pipeline.engine import PipelineEngine
+from assistant.sources.base import HttpSourceClient
+from assistant.storage.cache import CacheStore
+from assistant.storage.session import SessionStore
+from assistant.types import AnswerRequest, TraceEvent
+
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,80}$")
+_SAFE_WEB_ORIGINS = frozenset({"localhost", "127.0.0.1", "[::1]"})
+_THEME_INIT_SCRIPT = (
+    'try{var t=localStorage.getItem("color-scheme");'
+    'if(t==="light"||t==="dark")document.querySelector(\'meta[name="color-scheme"]\').content=t;}catch(e){}'
+)
+THEME_SCRIPT_CSP_HASH = (
+    "sha256-"
+    + __import__("base64").b64encode(hashlib.sha256(_THEME_INIT_SCRIPT.encode("utf-8")).digest()).decode("ascii")
+)
+
+
+def read_rss_mb() -> float | None:
+    """Read resident set size from /proc/self/status on Linux/Android Termux."""
+    status_path = Path("/proc/self/status")
+    try:
+        for line in status_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith("VmRSS:"):
+                kb = int(line.split()[1])
+                return round(kb / 1024.0, 2)
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _sse_frame(event_name: str, data: Any) -> bytes:
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"event: {event_name}\ndata: {payload}\n\n".encode("utf-8")
+
+
+def _chunk_tokens(text: str, words_per_chunk: int = 4) -> list[str]:
+    parts = re.findall(r"\S+\s*", text)
+    if not parts:
+        return [text] if text else []
+    chunks: list[str] = []
+    for i in range(0, len(parts), words_per_chunk):
+        chunks.append("".join(parts[i : i + words_per_chunk]))
+    return chunks
+
+
+@dataclass
+class _TaskStream:
+    task_id: str
+    created_at: float
+    events: list[tuple[str, Any]] = field(default_factory=list)
+    done: bool = False
+    condition: asyncio.Condition = field(default_factory=asyncio.Condition)
+    bg_task: asyncio.Task[None] | None = None
+
+    async def publish(self, event_name: str, data: Any) -> None:
+        async with self.condition:
+            self.events.append((event_name, data))
+            self.condition.notify_all()
+
+    async def finish(self) -> None:
+        async with self.condition:
+            self.done = True
+            self.condition.notify_all()
+
+
+class AssistantApp:
+    """Container owning daemon lifetime, tiered resources, and HTTP routes."""
+
+    def __init__(self, config: Config) -> None:
+        self.config = config
+        self.started_at = time.monotonic()
+        self.cache = CacheStore(config.cache_db_path, max_bytes=config.cache_max_bytes)
+        self.sessions = SessionStore(config.session_db_path, max_turns=config.max_turns_kept)
+        self.http_client = HttpSourceClient(
+            self.cache, config.source_policies, user_agent=config.user_agent
+        )
+        self.engine = PipelineEngine(config, self.sessions)
+        self._tasks: OrderedDict[str, _TaskStream] = OrderedDict()
+        self.web_app = self._build_web_app()
+
+    def _build_web_app(self) -> web.Application:
+        app = web.Application(middlewares=[self._security_and_cors_middleware])
+        app.on_startup.append(self._on_startup)
+        app.on_cleanup.append(self._on_cleanup)
+
+        app.router.add_get("/", self.handle_index)
+        app.router.add_get("/health", self.handle_health)
+        app.router.add_post("/answer", self.handle_answer)
+        app.router.add_post("/stream", self.handle_stream)
+        app.router.add_post("/tasks", self.handle_create_task)
+        app.router.add_get("/events/{task_id}", self.handle_events)
+        app.router.add_get("/api/session/{session_id}", self.handle_get_session)
+        app.router.add_delete("/api/session/{session_id}", self.handle_delete_session)
+        app.router.add_get("/api/cache/stats", self.handle_cache_stats)
+
+        if self.config.web_dir.is_dir():
+            app.router.add_get("/static/{filename:.+}", self.handle_static)
+        return app
+
+    @web.middleware
+    async def _security_and_cors_middleware(
+        self, request: web.Request, handler: Any
+    ) -> web.StreamResponse:
+        origin = request.headers.get("Origin")
+        allow_origin: str | None = None
+        if origin:
+            parsed = urlparse(origin)
+            if parsed.scheme in {"http", "https"} and parsed.hostname in _SAFE_WEB_ORIGINS:
+                allow_origin = origin
+
+        if request.method == "OPTIONS":
+            resp = web.Response(status=204)
+        else:
+            resp = await handler(request)
+
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "no-referrer")
+        if allow_origin:
+            resp.headers["Access-Control-Allow-Origin"] = allow_origin
+            resp.headers["Vary"] = "Origin"
+            resp.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+            resp.headers["Access-Control-Allow-Headers"] = "Content-Type"
+        return resp
+
+    async def _on_startup(self, _app: web.Application) -> None:
+        # Tiered loading (build-plan §2): open core cache & session stores immediately;
+        # FTS5 initializes lazily on first retrieval; PPM/vectors defer until Milestone 5.
+        self.cache.open()
+        self.sessions.open()
+        await self.http_client.start()
+
+    async def _on_cleanup(self, _app: web.Application) -> None:
+        for stream in list(self._tasks.values()):
+            if stream.bg_task is not None and not stream.bg_task.done():
+                stream.bg_task.cancel()
+        await self.http_client.close()
+        self.sessions.close()
+        self.cache.close()
+
+    def _prune_tasks(self) -> None:
+        now = time.monotonic()
+        expired = [
+            tid
+            for tid, stream in self._tasks.items()
+            if stream.done and now - stream.created_at > self.config.sse_task_ttl_seconds
+        ]
+        for tid in expired:
+            self._tasks.pop(tid, None)
+        while len(self._tasks) > self.config.max_sse_tasks:
+            oldest_id, oldest = self._tasks.popitem(last=False)
+            if oldest.bg_task is not None and not oldest.bg_task.done():
+                oldest.bg_task.cancel()
+
+    async def _parse_request(self, request: web.Request) -> AnswerRequest:
+        try:
+            body = await request.json()
+        except json.JSONDecodeError as exc:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": f"Invalid JSON: {exc}"}),
+                content_type="application/json",
+            ) from exc
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "JSON body must be an object"}),
+                content_type="application/json",
+            )
+        session_id = str(body.get("session_id") or "default").strip()
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        raw_text = body.get("text", "")
+        if not isinstance(raw_text, str):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Field 'text' must be a string"}),
+                content_type="application/json",
+            )
+        if len(raw_text) > self.config.max_input_chars:
+            raise web.HTTPRequestEntityTooLarge(
+                max_size=self.config.max_input_chars,
+                actual_size=len(raw_text),
+                text=json.dumps(
+                    {
+                        "error": f"Input exceeds max_input_chars ({self.config.max_input_chars})"
+                    }
+                ),
+                content_type="application/json",
+            )
+        options = body.get("options") if isinstance(body.get("options"), dict) else {}
+        return AnswerRequest(session_id=session_id, text=raw_text, options=options)
+
+    async def handle_index(self, _request: web.Request) -> web.Response:
+        index_path = self.config.web_dir / "index.html"
+        if not index_path.is_file():
+            return web.Response(
+                text="Frontend not found. Build web/index.html.", status=404
+            )
+        resp = web.Response(
+            text=index_path.read_text(encoding="utf-8"),
+            content_type="text/html",
+            charset="utf-8",
+        )
+        resp.headers["Content-Security-Policy"] = (
+            f"default-src 'self'; script-src 'self' '{THEME_SCRIPT_CSP_HASH}'; "
+            "style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+            "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        )
+        return resp
+
+    async def handle_static(self, request: web.Request) -> web.StreamResponse:
+        web_root = self.config.web_dir.resolve()
+        rel = request.match_info["filename"]
+        candidate = (web_root / rel).resolve()
+        try:
+            candidate.relative_to(web_root)
+        except ValueError:
+            raise web.HTTPForbidden(text="Forbidden")
+        if not candidate.is_file():
+            raise web.HTTPNotFound(text="Not found")
+        return web.FileResponse(candidate)
+
+    async def handle_health(self, _request: web.Request) -> web.Response:
+        cache_stats = self.cache.stats()
+        payload = {
+            "status": "ok",
+            "version": __version__,
+            "uptime_seconds": round(time.monotonic() - self.started_at, 2),
+            "rss_mb": read_rss_mb(),
+            "budgets": {
+                "ram_steady_target_mb": DEFAULT_RAM_STEADY_TARGET_MB,
+                "ram_peak_target_mb": DEFAULT_RAM_PEAK_TARGET_MB,
+                "cache_max_bytes": self.config.cache_max_bytes,
+            },
+            "tiers_loaded": {
+                "core_tables": True,
+                "fts5_index": cache_stats["fts_loaded"],
+                "ppm_model": False,
+                "word_vectors": False,
+            },
+            "cache": cache_stats,
+            "streaming": {
+                "fetch_post_stream": "/stream",
+                "eventsource_get_stream": "/events/{task_id}",
+            },
+        }
+        return web.json_response(payload)
+
+    async def handle_answer(self, request: web.Request) -> web.Response:
+        req = await self._parse_request(request)
+        resp = await self.engine.run(req)
+        return web.json_response(resp.to_dict())
+
+    async def handle_stream(self, request: web.Request) -> web.StreamResponse:
+        """POST SSE stream consumed via fetch() ReadableStream (build-plan §2)."""
+        req = await self._parse_request(request)
+        stream_resp = web.StreamResponse(
+            status=200,
+            headers={
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        await stream_resp.prepare(request)
+
+        async def on_trace(ev: TraceEvent) -> None:
+            await stream_resp.write(_sse_frame("trace", ev.to_dict()))
+
+        try:
+            result = await self.engine.run(req, on_trace=on_trace)
+            for chunk in _chunk_tokens(result.answer):
+                await stream_resp.write(_sse_frame("token", {"text": chunk}))
+                await asyncio.sleep(0)
+            await stream_resp.write(_sse_frame("done", result.to_dict()))
+            await stream_resp.write_eof()
+        except ConnectionResetError:
+            pass
+        return stream_resp
+
+    async def handle_create_task(self, request: web.Request) -> web.Response:
+        """Create a background pipeline run for GET /events/{task_id} EventSource."""
+        req = await self._parse_request(request)
+        self._prune_tasks()
+        task_id = uuid.uuid4().hex
+        stream = _TaskStream(task_id=task_id, created_at=time.monotonic())
+        self._tasks[task_id] = stream
+
+        async def runner() -> None:
+            try:
+                async def on_trace(ev: TraceEvent) -> None:
+                    await stream.publish("trace", ev.to_dict())
+
+                result = await self.engine.run(req, on_trace=on_trace)
+                for chunk in _chunk_tokens(result.answer):
+                    await stream.publish("token", {"text": chunk})
+                    await asyncio.sleep(0)
+                await stream.publish("done", result.to_dict())
+            except Exception as exc:  # pragma: no cover - defensive SSE error path
+                await stream.publish("error", {"error": str(exc)})
+            finally:
+                await stream.finish()
+
+        stream.bg_task = asyncio.create_task(runner())
+        return web.json_response(
+            {"task_id": task_id, "events_url": f"/events/{task_id}"}, status=202
+        )
+
+    async def handle_events(self, request: web.Request) -> web.StreamResponse:
+        """GET SSE stream compatible with browser-native EventSource (build-plan §2)."""
+        task_id = request.match_info["task_id"]
+        stream = self._tasks.get(task_id)
+        if stream is None:
+            raise web.HTTPNotFound(
+                text=json.dumps({"error": "Unknown or expired task_id"}),
+                content_type="application/json",
+            )
+
+        resp = web.StreamResponse(
+            status=200,
+            headers={
+                "Content-Type": "text/event-stream; charset=utf-8",
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+        await resp.prepare(request)
+        cursor = 0
+        try:
+            while True:
+                async with stream.condition:
+                    while cursor >= len(stream.events) and not stream.done:
+                        await stream.condition.wait()
+                    batch = stream.events[cursor:]
+                    cursor = len(stream.events)
+                    finished = stream.done
+                for ev_name, data in batch:
+                    await resp.write(_sse_frame(ev_name, data))
+                if finished and cursor >= len(stream.events):
+                    break
+            await resp.write_eof()
+        except ConnectionResetError:
+            pass
+        return resp
+
+    async def handle_get_session(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        state = self.sessions.load(session_id)
+        return web.json_response(state.to_dict())
+
+    async def handle_delete_session(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        self.sessions.clear(session_id)
+        return web.json_response({"cleared": True, "session_id": session_id})
+
+    async def handle_cache_stats(self, _request: web.Request) -> web.Response:
+        return web.json_response(self.cache.stats())
+
+
+def create_app(config: Config | None = None) -> web.Application:
+    return AssistantApp(config or Config.from_env()).web_app

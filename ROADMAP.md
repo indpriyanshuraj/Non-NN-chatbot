@@ -1,0 +1,121 @@
+# Non-NN Assistant — Roadmap
+
+Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to `[x]` when each item is completed and verified. Checkpoints are recorded as signed git commits (`git commit -s -S`).
+
+> **Scope invariants:** No hosted/local neural networks or LLMs. Translation is deferred (language & script identification only). Keep RAM steady-state ~150 MB / peak < 300 MB, language layer ~40–60 MB, SQLite cache capped at 100 MB. Every component after Phase 0 must justify itself on the evaluation set.
+
+---
+
+## Base Infrastructure (Repo, Storage, Daemon, Website)
+
+- [ ] Repository structure, `.gitignore`, `pyproject.toml`, `README.md`, and `ROADMAP.md`
+- [ ] Git repository initialized with signed checkpoint commits (`-s -S`)
+- [ ] Core configuration (`assistant/config.py`): high port (`>= 8080`), `127.0.0.1` bind, compliant Wikimedia `User-Agent`, per-source TTL/`stale_ttl`/rate limits, 100 MB cache cap, budget targets
+- [ ] Typed schemas (`assistant/types.py`): `TraceEvent`, `LanguageInfo`, `SemanticFrame`, `TaskNode`, `TaskResult`, `Citation`, `AnswerRequest`, `AnswerResponse`, `SessionState`
+- [ ] SQLite cache store (`assistant/storage/cache.py`): `cache` table (`last_access`, `stale_ttl`), lazy `articles_fts` (FTS5 `porter unicode61`), canonical cache key (keeps negation, numbers, dates, units, locale), LRU eviction (expired first, 100 MB hard cap), single-flight coalescing
+- [ ] Session & profile SQLite store (`assistant/storage/session.py`): last 20 turns, `last_entities`, `last_intent`, `topic`, explicit-only `profile`
+- [ ] Async HTTP source base client (`assistant/sources/base.py`): per-host token bucket, concurrency cap (Wikimedia `<= 3`), retry/backoff (`1s, 2s, 4s` + `Retry-After`), per-source stale cache fallback, compliant `User-Agent`
+- [ ] 9-stage pipeline skeleton (`assistant/pipeline/`): `normalise → identify_language_and_script → understand → route → plan → execute → verify → realise → format` emitting real `{stage, decision, score, evidence}` trace events, with empty-input, >500-word, local clock/date, Unicode script detection, and basic social-turn handlers
+- [ ] Single-process daemon (`assistant/server.py`, `assistant/cli.py`): `GET /health`, `POST /answer`, `POST /stream` (`fetch` SSE), `POST /tasks` + `GET /events/{task_id}` (`EventSource` SSE), session inspect/clear endpoints, static serving for `web/`, tiered startup loading, RSS reporting
+- [ ] Thin browser frontend (`web/`): mobile-first responsive chat UI, live `/health` status banner, `fetch` POST streaming + optional GET `EventSource` transport + abort, safe DOM markdown rendering (XSS-safe), collapsible real-time thinking/trace panel, language/script pill, citations, confidence bar, session & connection settings dialog, light/dark mode
+- [ ] Evaluation runner scaffold (`eval/run_eval.py`, `eval/schema.md`) ready for Phase 0 dataset
+- [ ] Automated unit & integration tests (`tests/`): cache, rate limiter, pipeline skeleton, HTTP/SSE endpoints, validation & edge cases
+- [ ] End-to-end smoke test and baseline startup/RSS measurement on Termux (Android aarch64)
+
+---
+
+## Phase 0 — Evaluation First
+
+- [ ] Build evaluation set of 150–300 questions (`eval/questions.jsonl`: `question`, `expected_article`, `expected_answer`, `category`) covering `factoid`, `live_data`, `maths`, `pragmatic`, `memory`, `creative`
+- [ ] Add language, script, romanized, and mixed-language evaluation subset (English, Devanagari Hindi, romanized Hindi, romanized Gujarati, code-switched)
+- [ ] Implement and compute metrics: retrieval hit@1, fact exact-match, abstain rate, latency p50/p95, language/script/romanized/mixed accuracy, incorrect-English classification rate
+- [ ] Generate 30-answer human fluency rating template (1–5 scale)
+- [ ] Record Phase 0 baseline scores (router + templates + API only)
+
+---
+
+## Milestone 1 — The Usable Bot
+
+- [ ] Wikipedia adapter: REST summary (`/api/rest_v1/page/summary/{title}`), Action API search (`list=search`), Action API extract (`prop=extracts`) with 2026 rate limits (200 req/min, `<= 3` concurrent, `Retry-After`)
+- [ ] Wikidata adapter (`wbgetentities` / SPARQL exact facts: dates, capitals, populations)
+- [ ] Open-Meteo adapter (`/v1/forecast`, 10–30 min TTL, non-commercial terms note)
+- [ ] Wire router to Wikipedia, Wikidata, and Open-Meteo with single-flight, TTL, and per-source stale serving
+- [ ] Template answer realisation with opener/closer rotation pool by turn count
+- [ ] Social turns: greetings (varied by turn count), "who are you" persona, thanks, goodbye, repair reset
+- [ ] Memory turns: "who am I", "what do you know about me", "you said earlier…", explicit-only profile writes
+- [ ] Verify `/answer` and `/health` end-to-end and compare against Phase 0 baseline
+
+---
+
+## Milestone 2 — Understanding
+
+- [ ] Enhanced normalisation: contraction expansion, sentence splitting, SymSpell / edit-distance spelling correction (original text preserved; never translate/transliterate)
+- [ ] Full Unicode Script detection (Devanagari, Gujarati, Bengali, Tamil, Telugu, Latin, etc.)
+- [ ] Character n-gram (1–4) language classifier (Naive Bayes / MaxEnt) with abstention on short/ambiguous inputs
+- [ ] Romanized language detection combining character n-grams with function-word/frequency evidence (English vs romanized Hindi vs romanized Gujarati)
+- [ ] Basic mixed-language (code-switching) token/segment span classification and unsupported-language honest handling
+- [ ] Language-specific tokenisation and stemming (do not run English Porter stemmer on non-English text)
+- [ ] Intent classifier (MaxEnt / logistic regression over TF-IDF + hand features)
+- [ ] Slot extraction (CRF or regex for place, date, quantity, unit, name) and semantic frame filling (`{intent, target, constraint, outcome}`)
+- [ ] Coreference resolution (pronouns against `last_entities`, Centering theory focus tracking)
+- [ ] TextRank extractive summarisation for "what did we talk about" (last 20 turns) and >500-word input confirmation
+- [ ] Full 12-class routing table wired to handlers (`factoid`, `definition`, `live_data`, `place`, `computation`, `comparison`, `memory`, `pragmatic`, `creative`, `procedural`, `ambiguous`, `unknown`)
+- [ ] Edge cases: multi-question splitting, comparison dual retrieval, ambiguous reference clarification, contradictory constraint prompts, user correction repair
+
+---
+
+## Milestone 3 — Retrieval and Verification
+
+- [ ] SQLite FTS5 BM25 retrieval indexing and sentence ranking with passage provenance
+- [ ] Remaining keyless adapters: Wiktionary, Nominatim, Overpass, OSRM, Frankfurter, RSS feeds, Crossref / Open Library
+- [ ] Local WordNet subset (synonyms, antonyms, hypernyms) and Lesk WSD with PPMI overlap (uncertainty path)
+- [ ] Atomic claim splitter (clause boundaries / dependency cues) extracting entities, dates, quantities, units, and `(subject, predicate, object)`
+- [ ] Claim-level provenance binding and verification checks (claim support, relation direction, number consistency, constraint satisfaction, negation/antonym contradiction, confidence threshold)
+- [ ] Two hard rejection gates before candidate scoring (claim support & constraint satisfaction)
+- [ ] Multi-scorer candidate ranker (3–5 candidates): `S(c) = w1*R + w2*N + w3*P + w4*V + w5*G`, normalised 0–1 and calibrated on eval set
+- [ ] Prompt-injection isolation checks (fetched text treated as data only) and conflicting-source handling
+
+---
+
+## Milestone 4 — Tools, Planning, and Streaming
+
+- [ ] SymPy maths module (arithmetic, algebra, equations, percentages, ratios, mandatory recomputation, division-by-zero handling)
+- [ ] Unit conversion table + SymPy (`km/miles`, `°C/°F`, `kg/lb`, ambiguous unit handling) and word-problem grammar
+- [ ] Local `datetime` date arithmetic and Frankfurter currency conversion (12h cache)
+- [ ] Task DAG planner (`retrieve`, `api`, `compute`, `rule`, `ask_user`, `realise`) with budgets (`max_tasks`, `max_retries`, `deadline_ms`)
+- [ ] Topological concurrent `asyncio` executor (`confidence < 0.4` failure trigger) with fallback chains (factoid, definition, live_data, place, computation, retrieval miss)
+- [ ] Bounded symbolic inference layer: typed IR tuples, entity/relationship graph, production rules, forward chaining (depth 3–5), backward chaining (yes/no), constraint propagation, contradiction detection
+- [ ] Full incremental streaming of DAG progress, verification gates, and answer tokens over `POST /stream` and `GET /events/{task_id}`
+
+---
+
+## Milestone 5 — The Language Layer (Eval-Gated)
+
+- [ ] Offline dataset build scripts (designed to run on laptop/build host) keeping total language layer within ~40–60 MB
+- [ ] PPM-D character fluency model (order 5–8, escape + exclusion, 15–25 MB) — keep only if eval improves
+- [ ] Modified Kneser-Ney word-level fluency model (orders 3–5) — keep only if eval improves
+- [ ] PPMI+SVD word vectors (20k words × 100 dims int8, ~2 MB) for query expansion, synonym matching, and Lesk WSD
+- [ ] Optional experiment: CTW / prediction suffix tree benchmarked against PPM-D and Kneser-Ney
+- [ ] Pragmatic layer: NRC-style / WordNet-Affect subset (1–2 MB), labelled pragmatic examples (5–10 MB), sarcasm cue hedging, disproportion rules
+- [ ] CMUdict integration (4 MB: rhymes, syllables, stress) + Tracery-style poem generator (ABAB/AABB) + story plot grammar (optional Markov order 2–3 blend)
+- [ ] Rich thinking-trace UI inspection (claim-to-source provenance, candidate score breakdown, rule firings, fallback branches)
+- [ ] Measure RAM & disk on 4 GB RAM Android device (confirm ~150 MB steady, < 300 MB peak; profile before considering Cython)
+
+---
+
+## Milestone 6 — Adaptation
+
+- [ ] Query log & case-based answer reuse from past `(query, good answer)` pairs
+- [ ] Non-blocking background refresh job for popular expiring cache entries
+- [ ] Periodic cache hard-limit eviction verification and maintenance CLI subcommands
+- [ ] Evaluate optional expansions (LSA topic space, pruned Kneser-Ney) only if eval set justifies them
+
+---
+
+## Deferred — Translation (Not Scheduled)
+
+- [ ] Transliteration subsystem (kept separate from translation)
+- [ ] Bilingual dictionaries and glossaries / phrase tables
+- [ ] Rule-based morphology and grammatical transfer
+- [ ] Statistical machine translation (experimental)
+- [ ] Optional external translation API

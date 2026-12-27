@@ -1,0 +1,217 @@
+"""Pipeline orchestrator executing all 9 stages and emitting live trace events."""
+
+from __future__ import annotations
+
+import time
+from typing import Awaitable, Callable
+
+from assistant.config import Config
+from assistant.pipeline.execute import execute_plan
+from assistant.pipeline.format import format_reply
+from assistant.pipeline.language import identify_language_and_script
+from assistant.pipeline.normalise import normalise
+from assistant.pipeline.plan import plan as build_plan
+from assistant.pipeline.realise import realise
+from assistant.pipeline.route import route
+from assistant.pipeline.understand import understand
+from assistant.pipeline.verify import verify
+from assistant.storage.session import SessionStore
+from assistant.types import AnswerRequest, AnswerResponse, Citation, TraceEvent
+
+TraceCallback = Callable[[TraceEvent], Awaitable[None]]
+
+
+class PipelineEngine:
+    """Runs the 9-stage pipeline with real intermediate trace events."""
+
+    def __init__(self, config: Config, session_store: SessionStore) -> None:
+        self.config = config
+        self.session_store = session_store
+
+    async def run(
+        self,
+        request: AnswerRequest,
+        *,
+        on_trace: TraceCallback | None = None,
+    ) -> AnswerResponse:
+        total_start = time.perf_counter()
+        trace: list[TraceEvent] = []
+        session = self.session_store.load(request.session_id)
+
+        async def emit(event: TraceEvent) -> None:
+            trace.append(event)
+            if on_trace is not None:
+                await on_trace(event)
+
+        # 1. normalise
+        t0 = time.perf_counter()
+        norm = normalise(request.text, long_word_threshold=self.config.long_input_word_threshold)
+        await emit(
+            TraceEvent(
+                stage="normalise",
+                decision="empty" if norm.is_empty else ("too_long" if norm.is_too_long else "normalised"),
+                score=0.0 if norm.is_empty else 1.0,
+                evidence={
+                    "word_count": norm.word_count,
+                    "sentence_count": len(norm.sentences),
+                    "tokens_preview": norm.tokens[:12],
+                },
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 2. identify_language_and_script
+        t0 = time.perf_counter()
+        lang = identify_language_and_script(norm.raw)
+        await emit(
+            TraceEvent(
+                stage="identify_language_and_script",
+                decision="abstain" if lang.abstained else (
+                    "mixed" if lang.mixed else f"{lang.language}:{lang.script}"
+                ),
+                score=lang.confidence,
+                evidence={
+                    "language": lang.language,
+                    "script": lang.script,
+                    "romanized": lang.romanized,
+                    "mixed": lang.mixed,
+                    "supported": lang.supported,
+                    "abstained": lang.abstained,
+                    "span_count": len(lang.spans),
+                },
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 3. understand
+        t0 = time.perf_counter()
+        frame = understand(norm, lang, session)
+        await emit(
+            TraceEvent(
+                stage="understand",
+                decision=frame.intent,
+                score=frame.confidence,
+                evidence=frame.to_dict(),
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 4. route
+        t0 = time.perf_counter()
+        routing = route(frame)
+        await emit(
+            TraceEvent(
+                stage="route",
+                decision=routing.question_class,
+                score=routing.confidence,
+                evidence={"default_sources": list(routing.default_sources)},
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 5. plan
+        t0 = time.perf_counter()
+        task_plan = build_plan(
+            frame,
+            routing,
+            max_tasks=self.config.max_tasks_per_plan,
+            max_retries=self.config.max_retries_per_task,
+            deadline_ms=self.config.request_deadline_ms,
+        )
+        await emit(
+            TraceEvent(
+                stage="plan",
+                decision=f"{len(task_plan.tasks)}_tasks",
+                score=1.0,
+                evidence=task_plan.to_dict(),
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 6. execute
+        t0 = time.perf_counter()
+        results = await execute_plan(task_plan, frame, lang, session, self.session_store)
+        citations: list[Citation] = []
+        for res in results:
+            citations.extend(res.citations)
+        exec_score = max((r.confidence for r in results), default=0.0)
+        await emit(
+            TraceEvent(
+                stage="execute",
+                decision=results[0].source if results else "none",
+                score=exec_score,
+                evidence={
+                    "results": [
+                        {
+                            "task_id": r.task_id,
+                            "source": r.source,
+                            "confidence": round(r.confidence, 4),
+                            "elapsed_ms": round(r.elapsed_ms, 3),
+                        }
+                        for r in results
+                    ]
+                },
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 7. verify
+        t0 = time.perf_counter()
+        verification = verify(results)
+        await emit(
+            TraceEvent(
+                stage="verify",
+                decision="pass" if verification.passed else "fail",
+                score=verification.confidence,
+                evidence={"reasons": verification.reasons},
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 8. realise
+        t0 = time.perf_counter()
+        draft = realise(verification, lang, session)
+        await emit(
+            TraceEvent(
+                stage="realise",
+                decision="template_realised",
+                score=verification.confidence,
+                evidence={"char_count": len(draft), "turn_count": session.turn_count},
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # 9. format
+        t0 = time.perf_counter()
+        final_answer = format_reply(draft, max_words=self.config.max_reply_words)
+        await emit(
+            TraceEvent(
+                stage="format",
+                decision="markdown_ready",
+                score=1.0,
+                evidence={"word_count": len(final_answer.split())},
+                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            )
+        )
+
+        # Persist non-empty conversation turns to the session log.
+        if not norm.is_empty:
+            session.last_intent = frame.intent
+            self.session_store.append_turn(
+                session, "user", norm.raw.strip(), frame.intent, lang.language
+            )
+            self.session_store.append_turn(
+                session, "assistant", final_answer, routing.question_class, "en"
+            )
+
+        total_ms = (time.perf_counter() - total_start) * 1000.0
+        return AnswerResponse(
+            answer=final_answer,
+            trace=trace,
+            citations=citations,
+            confidence=verification.confidence,
+            language=lang,
+            session_id=request.session_id,
+            elapsed_ms=total_ms,
+            route_class=routing.question_class,
+        )

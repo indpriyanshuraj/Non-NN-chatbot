@@ -1,0 +1,64 @@
+# Non-NN Assistant
+
+An online-first, classical-NLP assistant designed to run on Android (Termux) with a thin browser frontend — zero hosted or local neural networks/LLMs.
+
+- Specification: [build-plan.md](build-plan.md)
+- Progress tracker: [ROADMAP.md](ROADMAP.md)
+
+## Quick Start
+
+Requires Python 3.11+ with `sqlite3` (FTS5 enabled) and `aiohttp` (`numpy` and `sympy` for later milestones).
+
+```bash
+python3 -m assistant --host 127.0.0.1 --port 8080
+```
+
+Then open `http://127.0.0.1:8080` in your browser.
+
+### Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ASSISTANT_HOST` | `127.0.0.1` | Bind host |
+| `ASSISTANT_PORT` | `8080` | Bind port (must be `>= 8080`) |
+| `ASSISTANT_DATA_DIR` | `./data/runtime` | SQLite cache & session database directory |
+| `ASSISTANT_USER_AGENT` | `NonNNAssistant/0.1 (local-dev; contact@example.invalid) aiohttp` | Compliant User-Agent for Wikimedia & Nominatim (set your own contact info before hitting live APIs) |
+| `ASSISTANT_CACHE_MAX_BYTES` | `104857600` | Hard SQLite cache cap (100 MB) |
+
+## HTTP Protocol
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/` | GET | Thin browser frontend (`web/`) |
+| `/health` | GET | Backend liveness, RSS, cache stats, loaded tiers |
+| `/answer` | POST JSON | Full response `{answer, trace, citations, confidence, ...}` |
+| `/stream` | POST SSE | Streaming trace events & answer tokens (consumed via `fetch()`) |
+| `/tasks` | POST JSON | Create an async task and return `task_id` |
+| `/events/{task_id}` | GET SSE | Streaming events for `EventSource` clients |
+| `/api/session/{session_id}` | GET / DELETE | Inspect or clear session state & turns |
+| `/api/cache/stats` | GET | Cache size, entry count, and FTS status |
+
+## Project Layout
+
+```text
+assistant/
+  config.py          # Ports, budgets, source policies (TTL, stale_ttl, rate limits)
+  types.py           # Typed dataclasses for pipeline & HTTP protocol
+  cli.py             # Entrypoint (`python3 -m assistant`)
+  server.py          # Single-process aiohttp daemon & SSE endpoints
+  storage/
+    cache.py         # SQLite cache + lazy FTS5 + canonical key + LRU + single-flight
+    session.py       # Session & explicit-only profile store
+  sources/
+    base.py          # Token bucket, concurrency semaphore, backoff, Retry-After
+  pipeline/          # 9-stage pipeline skeleton emitting real trace events
+web/                 # Vanilla HTML/CSS/ES-module thin browser frontend
+eval/                # Evaluation harness scaffold (Phase 0)
+tests/               # unittest suite for storage, rate limits, pipeline, server
+```
+
+## Running Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
