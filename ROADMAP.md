@@ -8,19 +8,19 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ## Base Infrastructure (Repo, Storage, Daemon, Website)
 
-- [ ] Repository structure, `.gitignore`, `pyproject.toml`, `README.md`, and `ROADMAP.md`
-- [ ] Git repository initialized with signed checkpoint commits (`-s -S`)
-- [ ] Core configuration (`assistant/config.py`): high port (`>= 8080`), `127.0.0.1` bind, compliant Wikimedia `User-Agent`, per-source TTL/`stale_ttl`/rate limits, 100 MB cache cap, budget targets
-- [ ] Typed schemas (`assistant/types.py`): `TraceEvent`, `LanguageInfo`, `SemanticFrame`, `TaskNode`, `TaskResult`, `Citation`, `AnswerRequest`, `AnswerResponse`, `SessionState`
-- [ ] SQLite cache store (`assistant/storage/cache.py`): `cache` table (`last_access`, `stale_ttl`), lazy `articles_fts` (FTS5 `porter unicode61`), canonical cache key (keeps negation, numbers, dates, units, locale), LRU eviction (expired first, 100 MB hard cap), single-flight coalescing
-- [ ] Session & profile SQLite store (`assistant/storage/session.py`): last 20 turns, `last_entities`, `last_intent`, `topic`, explicit-only `profile`
-- [ ] Async HTTP source base client (`assistant/sources/base.py`): per-host token bucket, concurrency cap (Wikimedia `<= 3`), retry/backoff (`1s, 2s, 4s` + `Retry-After`), per-source stale cache fallback, compliant `User-Agent`
-- [ ] 9-stage pipeline skeleton (`assistant/pipeline/`): `normalise → identify_language_and_script → understand → route → plan → execute → verify → realise → format` emitting real `{stage, decision, score, evidence}` trace events, with empty-input, >500-word, local clock/date, Unicode script detection, and basic social-turn handlers
-- [ ] Single-process daemon (`assistant/server.py`, `assistant/cli.py`): `GET /health`, `POST /answer`, `POST /stream` (`fetch` SSE), `POST /tasks` + `GET /events/{task_id}` (`EventSource` SSE), session inspect/clear endpoints, static serving for `web/`, tiered startup loading, RSS reporting
-- [ ] Thin browser frontend (`web/`): mobile-first responsive chat UI, live `/health` status banner, `fetch` POST streaming + optional GET `EventSource` transport + abort, safe DOM markdown rendering (XSS-safe), collapsible real-time thinking/trace panel, language/script pill, citations, confidence bar, session & connection settings dialog, light/dark mode
-- [ ] Evaluation runner scaffold (`eval/run_eval.py`, `eval/schema.md`) ready for Phase 0 dataset
-- [ ] Automated unit & integration tests (`tests/`): cache, rate limiter, pipeline skeleton, HTTP/SSE endpoints, validation & edge cases
-- [ ] End-to-end smoke test and baseline startup/RSS measurement on Termux (Android aarch64)
+- [x] Repository structure, `.gitignore`, `pyproject.toml`, `README.md`, and `ROADMAP.md`
+- [x] Git repository initialized with signed checkpoint commits (`-s -S`)
+- [x] Core configuration (`assistant/config.py`): high port (`>= 8080`), `127.0.0.1` bind, compliant Wikimedia `User-Agent`, per-source TTL/`stale_ttl`/rate limits, 100 MB cache cap, budget targets
+- [x] Typed schemas (`assistant/types.py`): `TraceEvent`, `LanguageInfo`, `SemanticFrame`, `TaskNode`, `TaskResult`, `Citation`, `AnswerRequest`, `AnswerResponse`, `SessionState`
+- [x] SQLite cache store (`assistant/storage/cache.py`): `cache` table (`last_access`, `stale_ttl`), lazy `articles_fts` (FTS5 `porter unicode61`), canonical cache key (keeps negation, numbers, dates, units, locale), LRU eviction (expired first, 100 MB hard cap), single-flight coalescing
+- [x] Session & profile SQLite store (`assistant/storage/session.py`): last 20 turns, `last_entities`, `last_intent`, `topic`, explicit-only `profile`
+- [x] Async HTTP source base client (`assistant/sources/base.py`): per-host token bucket, concurrency cap (Wikimedia `<= 3`), retry/backoff (`1s, 2s, 4s` + `Retry-After`), per-source stale cache fallback, compliant `User-Agent`
+- [x] 9-stage pipeline skeleton (`assistant/pipeline/`): `normalise → identify_language_and_script → understand → route → plan → execute → verify → realise → format` emitting real `{stage, decision, score, evidence}` trace events, with empty-input, >500-word, local clock/date, Unicode script detection, and basic social-turn handlers
+- [x] Single-process daemon (`assistant/server.py`, `assistant/cli.py`): `GET /health`, `POST /answer`, `POST /stream` (`fetch` SSE), `POST /tasks` + `GET /events/{task_id}` (`EventSource` SSE), session inspect/clear endpoints, static serving for `web/`, tiered startup loading, RSS reporting
+- [x] Thin browser frontend (`web/`): mobile-first responsive chat UI, live `/health` status banner, `fetch` POST streaming + optional GET `EventSource` transport + abort, safe DOM markdown rendering (XSS-safe), collapsible real-time thinking/trace panel, language/script pill, citations, confidence badge, session & connection settings dialog, light/dark mode
+- [x] Evaluation runner scaffold (`eval/run_eval.py`, `eval/schema.md`) ready for Phase 0 dataset
+- [x] Automated unit & integration tests (`tests/`): cache, rate limiter, pipeline skeleton, HTTP/SSE endpoints, validation & edge cases
+- [x] End-to-end smoke test and baseline startup/RSS measurement on Termux (Android aarch64)
 
 ---
 

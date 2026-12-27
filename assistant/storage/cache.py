@@ -57,24 +57,27 @@ class SingleFlight:
     """Coalesce concurrent in-flight lookups for the same key."""
 
     def __init__(self) -> None:
-        self._inflight: dict[str, asyncio.Future[Any]] = {}
+        self._inflight: dict[str, tuple[asyncio.Future[Any], list[int]]] = {}
 
     async def run(self, key: str, factory: Callable[[], Awaitable[T]]) -> T:
         existing = self._inflight.get(key)
         if existing is not None:
-            return await asyncio.shield(existing)
+            future, waiters = existing
+            waiters[0] += 1
+            return await asyncio.shield(future)
 
         loop = asyncio.get_running_loop()
         future: asyncio.Future[T] = loop.create_future()
-        self._inflight[key] = future
+        waiters = [0]
+        self._inflight[key] = (future, waiters)
         try:
             result = await factory()
         except BaseException as exc:
-            if not future.done():
+            if waiters[0] > 0 and not future.done():
                 future.set_exception(exc)
             raise
         else:
-            if not future.done():
+            if waiters[0] > 0 and not future.done():
                 future.set_result(result)
             return result
         finally:

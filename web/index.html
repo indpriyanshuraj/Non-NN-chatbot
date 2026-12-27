@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <script>try{var t=localStorage.getItem("color-scheme");if(t==="light"||t==="dark")document.querySelector('meta[name="color-scheme"]').content=t;}catch(e){}</script>
+  <title>Non-NN Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <div class="main-column">
+      <header class="top-bar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div class="brand-text">
+            <h1>Non-NN Assistant</h1>
+            <span class="brand-sub">classical NLP · local daemon</span>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button type="button" class="status-pill" id="health-pill" aria-live="polite" title="Check backend health">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="health-label">Checking…</span>
+          </button>
+
+          <button type="button" class="btn btn-subtle hide-sm" id="new-session-btn" title="Start a new session">
+            New
+          </button>
+
+          <button type="button" class="btn btn-subtle" id="settings-open" command="show-modal" commandfor="settings-dialog" aria-label="Settings">
+            Settings
+          </button>
+
+          <button type="button" class="btn btn-accent" id="trace-toggle" aria-controls="trace-drawer" aria-expanded="false">
+            Trace
+          </button>
+        </div>
+      </header>
+
+      <div class="offline-banner" id="offline-banner" role="status" aria-live="polite" hidden>
+        <div class="offline-copy">
+          <strong>Backend not running.</strong>
+          <span>Start the daemon with <code>python3 -m assistant --port 8080</code> and retry.</span>
+        </div>
+        <button type="button" class="btn btn-subtle" id="retry-health-btn">Retry</button>
+      </div>
+
+      <main class="chat-viewport" id="chat-viewport" aria-label="Conversation">
+        <div class="messages" id="messages">
+          <section class="empty-state" id="empty-state" aria-labelledby="welcome-heading">
+            <p class="eyebrow">Base Infrastructure Ready</p>
+            <h2 id="welcome-heading">Ask, inspect every pipeline stage, verify nothing is guessed.</h2>
+            <p class="empty-copy">
+              Nine deterministic stages run locally in one Python process with SQLite caching and no neural networks.
+              Live web lookups arrive in Milestone 1 — right now local clock, memory, social turns, language/script detection, and real-time trace streaming are active.
+            </p>
+            <div class="prompt-grid" id="starter-prompts">
+              <button type="button" class="prompt-chip" data-prompt="What time is it?">What time is it?</button>
+              <button type="button" class="prompt-chip" data-prompt="What is today's date?">What is today's date?</button>
+              <button type="button" class="prompt-chip" data-prompt="My name is Alex">My name is Alex</button>
+              <button type="button" class="prompt-chip" data-prompt="Who am I?">Who am I?</button>
+              <button type="button" class="prompt-chip" data-prompt="Aap kaise ho?">Aap kaise ho?</button>
+              <button type="button" class="prompt-chip" data-prompt="Kem cho?">Kem cho?</button>
+              <button type="button" class="prompt-chip" data-prompt="Who invented the telephone?">Who invented the telephone?</button>
+              <button type="button" class="prompt-chip" data-prompt="Who are you?">Who are you?</button>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      <footer class="composer-wrap">
+        <form id="chat-form" class="composer" novalidate>
+          <label for="chat-input" class="visually-hidden">Message</label>
+          <textarea
+            id="chat-input"
+            rows="1"
+            placeholder="Message Non-NN Assistant… (Enter to send, Shift+Enter for newline)"
+            autocomplete="off"
+            enterkeyhint="send"
+          ></textarea>
+          <div class="composer-actions">
+            <button type="button" class="btn btn-subtle" id="stop-btn" hidden>Stop</button>
+            <button type="submit" class="btn btn-accent" id="send-btn">Send</button>
+          </div>
+        </form>
+        <div class="composer-meta">
+          <span id="transport-badge" class="meta-text">POST /stream (fetch)</span>
+          <span id="session-badge" class="meta-text">session: default</span>
+          <span id="sr-status" class="visually-hidden" role="status" aria-live="polite"></span>
+        </div>
+      </footer>
+    </div>
+
+    <aside class="TraceDrawer" id="trace-drawer" aria-label="Pipeline trace">
+      <div class="TraceDrawer-scroller" id="trace-scroller">
+        <div class="TraceDrawer-sheet" id="trace-sheet">
+          <div class="trace-header">
+            <div>
+              <h2>Thinking trace</h2>
+              <p class="trace-subtitle">Real intermediate pipeline decisions</p>
+            </div>
+            <button type="button" class="btn btn-subtle" id="trace-close" aria-label="Close trace panel" autofocus>
+              Close
+            </button>
+          </div>
+
+          <div class="trace-body" id="trace-body">
+            <div class="trace-summary" id="trace-summary">
+              <div class="summary-cell">
+                <span class="summary-label">Language</span>
+                <span class="summary-value" id="trace-lang">—</span>
+              </div>
+              <div class="summary-cell">
+                <span class="summary-label">Route</span>
+                <span class="summary-value" id="trace-route">—</span>
+              </div>
+              <div class="summary-cell">
+                <span class="summary-label">Confidence</span>
+                <span class="summary-value" id="trace-confidence">—</span>
+              </div>
+              <div class="summary-cell">
+                <span class="summary-label">Elapsed</span>
+                <span class="summary-value" id="trace-elapsed">—</span>
+              </div>
+            </div>
+
+            <ol class="trace-list" id="trace-list">
+              <li class="trace-empty">Send a message to watch all 9 stages emit live decisions.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title" closedby="any">
+    <div class="dialog-header">
+      <h1 id="settings-title">Settings</h1>
+      <form method="dialog">
+        <button type="submit" value="close" class="btn btn-subtle" aria-label="Close settings">Close</button>
+      </form>
+    </div>
+
+    <div class="dialog-body">
+      <fieldset class="setting-group">
+        <legend>Appearance</legend>
+        <div class="radio-row" id="theme-radios">
+          <label><input type="radio" name="theme" value="system"> <span id="theme-system-label">System</span></label>
+          <label><input type="radio" name="theme" value="light"> Light</label>
+          <label><input type="radio" name="theme" value="dark"> Dark</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="setting-group">
+        <legend>Streaming Transport</legend>
+        <label class="field-label" for="transport-select">Protocol endpoint</label>
+        <select id="transport-select">
+          <option value="fetch-stream">POST /stream via fetch() (recommended)</option>
+          <option value="eventsource">GET /events/{task_id} via EventSource</option>
+          <option value="json">POST /answer (single JSON response)</option>
+        </select>
+        <p class="field-hint">Browser-native <code>EventSource</code> only issues GET requests, so POST streaming uses <code>fetch()</code>.</p>
+      </fieldset>
+
+      <fieldset class="setting-group">
+        <legend>Backend Connection</legend>
+        <label class="field-label" for="backend-url">Backend base URL (blank = same origin)</label>
+        <input id="backend-url" type="url" placeholder="http://127.0.0.1:8080" autocomplete="off">
+        <p class="field-hint" id="backend-url-error" hidden></p>
+      </fieldset>
+
+      <fieldset class="setting-group">
+        <legend>Session &amp; Memory</legend>
+        <div class="kv-list" id="session-info">
+          <div><span>Session ID</span><code id="settings-session-id">—</code></div>
+          <div><span>Stored turns</span><code id="settings-turn-count">—</code></div>
+          <div><span>Explicit profile</span><code id="settings-profile">none</code></div>
+        </div>
+        <div class="dialog-inline-actions">
+          <button type="button" class="btn btn-subtle" id="refresh-session-btn">Inspect session</button>
+          <button type="button" class="btn btn-subtle" id="new-session-modal-btn">New session ID</button>
+          <button type="button" class="btn btn-danger" id="clear-session-btn">Clear memory</button>
+        </div>
+      </fieldset>
+
+      <fieldset class="setting-group">
+        <legend>Daemon Health &amp; Budget</legend>
+        <div class="kv-list" id="daemon-stats">
+          <div><span>Version</span><code id="stat-version">—</code></div>
+          <div><span>Uptime</span><code id="stat-uptime">—</code></div>
+          <div><span>RSS memory</span><code id="stat-rss">—</code></div>
+          <div><span>SQLite cache</span><code id="stat-cache">—</code></div>
+          <div><span>FTS5 index</span><code id="stat-fts">—</code></div>
+          <div><span>PPM / vectors</span><code id="stat-models">deferred (Milestone 5)</code></div>
+        </div>
+      </fieldset>
+    </div>
+
+    <div class="dialog-footer">
+      <button type="button" class="btn btn-accent" id="save-settings-btn">Save</button>
+    </div>
+  </dialog>
+</body>
+</html>
