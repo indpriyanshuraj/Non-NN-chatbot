@@ -30,18 +30,26 @@ def _extract_english_glosses(plain_extract: str, *, limit: int = 5) -> list[str]
             body = plain_extract[start:end]
             break
 
+    skip_sections = {
+        "etymology", "pronunciation", "synonyms", "antonyms", "derived terms",
+        "related terms", "translations", "references", "further reading",
+        "anagrams", "see also", "usage notes", "alternative forms", "hypernyms",
+        "hyponyms", "coordinate terms", "descendants", "statistics",
+    }
+    in_skipped = False
     glosses: list[str] = []
     for raw_line in body.splitlines():
         line = raw_line.strip()
-        if not line or line.startswith("="):
+        if not line:
             continue
-        # Skip short POS labels ("Noun", "Adjective", "Verb") and pronunciation/etymology noise.
-        low = line.casefold()
-        if low in {
-            "noun", "verb", "adjective", "adverb", "pronoun", "preposition",
-            "conjunction", "interjection", "etymology", "pronunciation", "synonyms",
-            "antonyms", "derived terms", "related terms", "translations", "references",
-        }:
+        heading = _SECTION_RE.fullmatch(line)
+        if heading:
+            sec_name = re.sub(r"\s+\d+$", "", heading.group(2).strip().casefold())
+            in_skipped = sec_name in skip_sections
+            continue
+        if in_skipped or line.startswith("="):
+            continue
+        if line.casefold().startswith(("from middle english", "from old ", "borrowed from ", "ipa(")):
             continue
         if len(line) < 10:
             continue

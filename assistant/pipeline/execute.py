@@ -114,7 +114,23 @@ async def execute_plan(
             _run_single_task(node.id, node.args, frame, lang, session, session_store, sources)
             for node in ready
         ]
-        batch = await asyncio.wait_for(asyncio.gather(*coros), timeout=remaining)
+        try:
+            batch = await asyncio.wait_for(asyncio.gather(*coros), timeout=remaining)
+        except asyncio.TimeoutError:
+            for node in ready:
+                results[node.id] = TaskResult(
+                    task_id=node.id,
+                    value={
+                        "kind": "source_unavailable",
+                        "source": str(node.args.get("source") or "upstream"),
+                        "reason": f"exceeded deadline ({task_plan.deadline_ms} ms)",
+                    },
+                    confidence=0.0,
+                    source="timeout",
+                    elapsed_ms=(time.perf_counter() - started_all) * 1000.0,
+                )
+                pending.pop(node.id, None)
+            break
         for node, res in zip(ready, batch):
             results[node.id] = res
             pending.pop(node.id, None)
