@@ -51,8 +51,8 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 - [x] Enhanced normalisation: contraction expansion, sentence splitting, SymSpell / edit-distance spelling correction (original text preserved; never translate/transliterate)
 - [x] Full Unicode Script detection (Devanagari, Gujarati, Bengali, Tamil, Telugu, Latin, Arabic, Cyrillic, etc.)
-- [x] Character n-gram (1–4) language classifier (Multinomial Naive Bayes) with abstention on short/ambiguous inputs
-- [x] Romanized language detection combining character n-grams with function-word/frequency evidence (English vs romanized Hindi vs romanized Gujarati)
+- [x] Character/byte n-gram language classifier using pretrained `langid` 1.1.6 (BSD, cached at import, restricted to `en`/`hi`/`gu`) with in-memory `CharNgramNaiveBayes` fallback and abstention on short/ambiguous inputs
+- [x] Romanized language detection using function-word/frequency cues as deciding evidence for romanized Hindi/Gujarati (never overridden by `langid`) plus `langid`/n-gram confirmation for English
 - [x] Basic mixed-language (code-switching) token/segment span classification and unsupported-language honest handling
 - [x] Language-specific tokenisation and stemming (do not run English Porter stemmer on non-English text)
 - [x] Intent classifier (MaxEnt / multinomial logistic regression via numpy over TF-IDF + hand features)

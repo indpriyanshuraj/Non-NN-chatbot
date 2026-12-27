@@ -8,6 +8,7 @@ dependencies = [
   "aiohttp>=3.9",
   "numpy>=1.26",
   "sympy>=1.12",
+  "langid>=1.1.6",
 ]
 
 [project.scripts]

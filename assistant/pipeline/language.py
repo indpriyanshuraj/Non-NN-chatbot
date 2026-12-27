@@ -4,9 +4,13 @@ Combines:
 1. Exact Unicode Script property ranges (Latin, Devanagari, Gujarati, Bengali,
    Gurmukhi, Oriya, Tamil, Telugu, Kannada, Malayalam, Arabic, Hebrew,
    Cyrillic, Greek, CJK, Hiragana, Katakana, Hangul, Thai, Georgian, Armenian).
-2. Character n-gram (1–4) Multinomial Naive Bayes classifier trained once in
-   memory on small per-language Latin samples (en, romanized hi, romanized gu).
-3. Function-word / lexical cue evidence per token for code-switching spans.
+2. Pretrained `langid` (byte n-gram 1–4 Multinomial Naive Bayes, non-neural,
+   cached once at import time, restricted to en/hi/gu) for Latin-script text,
+   falling back cleanly to the in-memory `CharNgramNaiveBayes` if `import langid`
+   fails or confidence is low.
+3. Function-word / lexical cue evidence per token for romanized Hindi/Gujarati
+   and code-switching spans (cues decide romanized hi/gu and are never
+   overridden by `langid`).
 4. Abstention on very short or ambiguous inputs.
 """
 
@@ -199,6 +203,32 @@ class CharNgramNaiveBayes:
 
 
 _LATIN_NB: CharNgramNaiveBayes | None = None
+_LANGID_SUPPORTED: tuple[str, ...] = ("en", "hi", "gu")
+_LANGID_MIN_CONFIDENCE = 0.60
+
+
+def _load_langid_identifier():
+    """Load and cache the bundled langid model once (no runtime downloads)."""
+    try:
+        from langid.langid import LanguageIdentifier, model  # type: ignore[import-untyped]
+    except ImportError:
+        return None
+    identifier = LanguageIdentifier.from_modelstring(model, norm_probs=True)
+    identifier.set_languages(list(_LANGID_SUPPORTED))
+    return identifier
+
+
+_LANGID_IDENTIFIER = _load_langid_identifier()
+
+
+def _classify_with_langid(text: str) -> tuple[str, float] | None:
+    """Return (lang, prob) from cached langid, or None to trigger NB fallback."""
+    if _LANGID_IDENTIFIER is None:
+        return None
+    lang, prob = _LANGID_IDENTIFIER.classify(text)
+    if lang not in _LANGID_SUPPORTED or prob < _LANGID_MIN_CONFIDENCE:
+        return None
+    return str(lang), float(prob)
 
 
 def _get_latin_nb() -> CharNgramNaiveBayes:
@@ -325,16 +355,28 @@ def identify_language_and_script(raw_text: str) -> LanguageInfo:
             supported=True,
         )
 
-    # Combine lexical cues with char n-gram NB probabilities for Latin segments.
+    # Combine lexical cues with pretrained langid (preferred) or in-memory NB fallback
+    # for Latin segments. Cues stay deciding evidence for romanized hi/gu so langid
+    # (which labels romanized Indic text as "en") never overrides them.
     nb_probs: dict[str, float] = {}
+    langid_pred: tuple[str, float] | None = None
+    has_roman_cue = any(sp.language in {"hi", "gu"} and sp.script == "Latin" for sp in raw_spans)
+
     if latin_tokens:
-        nb_probs = _get_latin_nb().score_probs(" ".join(latin_tokens))
+        latin_text = " ".join(latin_tokens)
         if len(non_common_scripts) == 1 and primary_script == "Latin":
-            # Add gentle NB prior (weight 1.35) so pure English/romanized text lacking
-            # strong cue words still resolves accurately without overpowering mixed cues.
-            for lang, prob in nb_probs.items():
-                if prob >= 0.55:
-                    lang_scores[lang] = lang_scores.get(lang, 0.0) + 1.35 * prob
+            langid_pred = _classify_with_langid(latin_text)
+        if langid_pred is not None:
+            l_lang, l_prob = langid_pred
+            nb_probs = {l_lang: l_prob}
+            if not has_roman_cue:
+                lang_scores[l_lang] = lang_scores.get(l_lang, 0.0) + 1.35 * l_prob
+        else:
+            nb_probs = _get_latin_nb().score_probs(latin_text)
+            if len(non_common_scripts) == 1 and primary_script == "Latin":
+                for lang, prob in nb_probs.items():
+                    if prob >= 0.55:
+                        lang_scores[lang] = lang_scores.get(lang, 0.0) + 1.35 * prob
 
     if not lang_scores:
         return LanguageInfo(

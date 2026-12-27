@@ -71,6 +71,45 @@ class TestLanguageNgramAndScripts(unittest.TestCase):
         gibberish = identify_language_and_script("florb zing quux wibble")
         self.assertTrue(gibberish.abstained)
 
+    def test_langid_mixed_short_and_import_fallback(self) -> None:
+        import builtins
+        import unittest.mock as mock
+        import assistant.pipeline.language as lang_mod
+
+        # English, mixed spans, and short abstention with active langid model
+        en = lang_mod.identify_language_and_script("Could you explain how atmospheric pressure works?")
+        self.assertEqual(en.language, "en")
+        self.assertEqual(en.script, "Latin")
+        self.assertFalse(en.abstained)
+
+        mixed = lang_mod.identify_language_and_script("Namaste, how are you today?")
+        self.assertTrue(mixed.mixed)
+        self.assertGreaterEqual(len(mixed.spans), 2)
+
+        short = lang_mod.identify_language_and_script("hi")
+        self.assertTrue(short.abstained)
+        self.assertLess(short.confidence, 0.45)
+
+        # Simulate `import langid` raising ImportError and verify in-memory NB fallback works.
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "langid" or name.startswith("langid."):
+                raise ImportError("mocked missing langid")
+            return real_import(name, *args, **kwargs)
+
+        with mock.patch("builtins.__import__", side_effect=fake_import):
+            self.assertIsNone(lang_mod._load_langid_identifier())
+        with mock.patch.object(lang_mod, "_LANGID_IDENTIFIER", None):
+            fb_en = lang_mod.identify_language_and_script("Could you explain how rainbows form?")
+            self.assertEqual(fb_en.language, "en")
+            fb_hi = lang_mod.identify_language_and_script("kal office jaldi jaana padega yaar")
+            self.assertEqual(fb_hi.language, "hi")
+            self.assertTrue(fb_hi.romanized)
+            fb_gu = lang_mod.identify_language_and_script("tamaru ghar kyan aavyu chhe mitra")
+            self.assertEqual(fb_gu.language, "gu")
+            self.assertTrue(fb_gu.romanized)
+
 
 class TestSlotsCorefTextRankMaxEnt(unittest.TestCase):
     def test_slots_contradictions_and_multi_questions(self) -> None:
