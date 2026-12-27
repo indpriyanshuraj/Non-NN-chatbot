@@ -35,6 +35,12 @@ if str(REPO_ROOT) not in sys.path:
 
 from assistant.config import Config
 from assistant.pipeline.engine import PipelineEngine
+from assistant.sources.base import HttpSourceClient
+from assistant.sources.open_meteo import OpenMeteoClient
+from assistant.sources.registry import SourceRegistry
+from assistant.sources.wikidata import WikidataClient
+from assistant.sources.wikipedia import WikipediaClient
+from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest
 
@@ -140,13 +146,32 @@ def _rate(num: int, den: int) -> float | None:
     return round(num / den, 4) if den else None
 
 
-async def evaluate(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+async def evaluate(
+    rows: list[dict[str, Any]],
+    *,
+    online: bool = False,
+    cache_dir: Path | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
-        cfg = Config(data_dir=tmp_path, web_dir=REPO_ROOT / "web")
-        sessions = SessionStore(cfg.session_db_path)
+        data_dir = cache_dir if cache_dir is not None else tmp_path
+        cfg = Config.from_env(data_dir=data_dir, web_dir=REPO_ROOT / "web")
+        sessions = SessionStore(tmp_path / "eval_sessions.sqlite3")
         sessions.open()
-        engine = PipelineEngine(cfg, sessions)
+        cache: CacheStore | None = None
+        http: HttpSourceClient | None = None
+        sources: SourceRegistry | None = None
+        if online:
+            cache = CacheStore(cfg.cache_db_path, max_bytes=cfg.cache_max_bytes)
+            cache.open()
+            http = HttpSourceClient(cache, cfg.source_policies, user_agent=cfg.user_agent)
+            await http.start()
+            sources = SourceRegistry(
+                wikipedia=WikipediaClient(http, cache),
+                wikidata=WikidataClient(http),
+                open_meteo=OpenMeteoClient(http),
+            )
+        engine = PipelineEngine(cfg, sessions, sources=sources)
 
         latencies: list[float] = []
         abstain_count = 0
@@ -244,6 +269,10 @@ async def evaluate(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dic
                     }
                 )
         finally:
+            if http is not None:
+                await http.close()
+            if cache is not None:
+                cache.close()
             sessions.close()
 
     by_category = {
@@ -315,13 +344,34 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="Write stratified 30-answer human fluency review sheet (Markdown)",
     )
+    parser.add_argument(
+        "--online",
+        action="store_true",
+        help="Enable live Wikipedia, Wikidata, and Open-Meteo adapters (rate-limited)",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Optional persistent cache directory when running with --online",
+    )
+    parser.add_argument(
+        "--categories",
+        default=None,
+        help="Comma-separated category filter (e.g. factoid,live_data)",
+    )
     args = parser.parse_args(argv)
     if not args.dataset.is_file():
         print(f"Dataset not found: {args.dataset}", file=sys.stderr)
         sys.exit(2)
 
     rows = load_dataset(args.dataset)
-    report, records = asyncio.run(evaluate(rows))
+    if args.categories:
+        allowed = {c.strip() for c in args.categories.split(",") if c.strip()}
+        rows = [r for r in rows if r.get("category") in allowed]
+    report, records = asyncio.run(
+        evaluate(rows, online=args.online, cache_dir=args.cache_dir)
+    )
 
     if args.compare:
         baseline = json.loads(args.compare.read_text(encoding="utf-8"))

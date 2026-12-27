@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import time
 import uuid
@@ -24,6 +25,10 @@ from assistant.config import (
 )
 from assistant.pipeline.engine import PipelineEngine
 from assistant.sources.base import HttpSourceClient
+from assistant.sources.open_meteo import OpenMeteoClient
+from assistant.sources.registry import SourceRegistry
+from assistant.sources.wikidata import WikidataClient
+from assistant.sources.wikipedia import WikipediaClient
 from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, TraceEvent
@@ -99,7 +104,16 @@ class AssistantApp:
         self.http_client = HttpSourceClient(
             self.cache, config.source_policies, user_agent=config.user_agent
         )
-        self.engine = PipelineEngine(config, self.sessions)
+        offline = os.environ.get("ASSISTANT_OFFLINE", "").strip() == "1"
+        if offline:
+            self.sources = SourceRegistry()
+        else:
+            self.sources = SourceRegistry(
+                wikipedia=WikipediaClient(self.http_client, self.cache),
+                wikidata=WikidataClient(self.http_client),
+                open_meteo=OpenMeteoClient(self.http_client),
+            )
+        self.engine = PipelineEngine(config, self.sessions, sources=self.sources)
         self._tasks: OrderedDict[str, _TaskStream] = OrderedDict()
         self.web_app = self._build_web_app()
 
@@ -263,6 +277,7 @@ class AssistantApp:
                 "ppm_model": False,
                 "word_vectors": False,
             },
+            "adapters": self.sources.status(),
             "cache": cache_stats,
             "streaming": {
                 "fetch_post_stream": "/stream",

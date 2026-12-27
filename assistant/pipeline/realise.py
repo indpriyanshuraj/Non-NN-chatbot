@@ -1,4 +1,4 @@
-"""Stage 8: Realisation baseline with opener/closer rotation (build-plan §8.9, §11.1)."""
+"""Stage 8: Template realisation with opener/closer rotation (build-plan §8.9, §11.1)."""
 
 from __future__ import annotations
 
@@ -6,19 +6,72 @@ from assistant.pipeline.verify import VerificationResult
 from assistant.types import LanguageInfo, SessionState
 
 _GREETINGS = (
-    "Hello. The base assistant daemon is running — ask me the time or date, share your name, or inspect the live pipeline trace.",
-    "Hi again. Base infrastructure is up and tracking this session; external API adapters arrive in Milestone 1.",
-    "Hey there. Everything local is ready — try a memory turn (e.g. \"my name is ...\") or test language/script detection.",
+    "Hello. Ask me a factoid question, check weather for a city, ask the local time or date, or share a profile fact.",
+    "Hi again. Wikipedia, Wikidata, and Open-Meteo adapters are ready alongside session memory and the live trace.",
+    "Hey there. Everything local and online-lookup is ready — try a question or inspect the pipeline trace.",
 )
 _THANKS = (
     "You are welcome.",
     "Glad to help.",
-    "Happy to help with what is wired so far.",
+    "Happy to help — ask anytime.",
 )
 _GOODBYES = (
     "Goodbye. Your session stays in the local SQLite store until cleared.",
     "See you later.",
+    "Bye for now.",
 )
+_FACT_OPENERS = (
+    "",
+    "According to the source: ",
+    "Here is what I found: ",
+)
+_FACT_CLOSERS = (
+    "",
+    " Let me know if you want another fact.",
+    "",
+)
+_NOT_FOUND = (
+    "I could not find a reliable match for `{query}`.",
+    "No grounded entry came back for `{query}` — try rephrasing or giving a more specific title.",
+)
+
+
+def _format_weather(data: dict, turn_count: int) -> str:
+    place = data.get("place", "that location")
+    day_offset = int(data.get("day_offset") or 0)
+    stale_note = " *(served from stale cache)*" if data.get("stale") else ""
+    cur = data.get("current") or {}
+    daily = data.get("daily") or {}
+
+    if day_offset == 0 and cur.get("temp_c") is not None:
+        parts = [
+            f"Weather in **{place}**: **{cur['temp_c']}°C**, {cur.get('condition', 'unknown')}"
+        ]
+        extras = []
+        if cur.get("humidity_pct") is not None:
+            extras.append(f"humidity {cur['humidity_pct']}%")
+        if cur.get("wind_kmh") is not None:
+            extras.append(f"wind {cur['wind_kmh']} km/h")
+        if daily.get("temp_min_c") is not None and daily.get("temp_max_c") is not None:
+            extras.append(f"today {daily['temp_min_c']}–{daily['temp_max_c']}°C")
+        if daily.get("precip_prob_max") is not None:
+            extras.append(f"rain chance {daily['precip_prob_max']}%")
+        detail = f" ({', '.join(extras)})" if extras else ""
+        return f"{parts[0]}{detail}.{stale_note}"
+
+    if daily:
+        label = "tomorrow" if day_offset == 1 else f"on {daily.get('date', 'that day')}"
+        parts = [f"Forecast for **{place}** ({label}): **{daily.get('condition', 'unknown')}**"]
+        range_parts = []
+        if daily.get("temp_min_c") is not None and daily.get("temp_max_c") is not None:
+            range_parts.append(f"{daily['temp_min_c']}–{daily['temp_max_c']}°C")
+        if daily.get("precip_prob_max") is not None:
+            range_parts.append(f"rain chance {daily['precip_prob_max']}%")
+        detail = f", {', '.join(range_parts)}" if range_parts else ""
+        opener = _FACT_OPENERS[turn_count % len(_FACT_OPENERS)]
+        return f"{opener}{parts[0]}{detail}.{stale_note}"
+
+    return f"I could not read a weather forecast for **{place}**."
 
 
 def realise(
@@ -32,6 +85,7 @@ def realise(
 
     data = primary.value
     kind = data.get("kind", "unknown")
+    idx = session.turn_count
 
     if kind == "empty":
         return "Please type a question or message — I cannot answer an empty input."
@@ -52,24 +106,25 @@ def realise(
             "That reference is ambiguous because there is no recent entity in this session. "
             "Which item or topic did you mean?"
         )
+    if kind == "ask_city":
+        return "Which city should I check the weather for? (You can also tell me \"I live in <city>\".)"
     if kind == "greeting":
-        idx = session.turn_count % len(_GREETINGS)
         note = ""
         if lang.romanized:
             note = f" (Detected romanized `{lang.language}` in Latin script.)"
         elif lang.mixed:
             note = " (Detected mixed-language input.)"
-        return _GREETINGS[idx] + note
+        return _GREETINGS[idx % len(_GREETINGS)] + note
     if kind == "who_are_you":
         return (
             "I am a classical-NLP assistant running locally in Termux with no neural networks or LLMs. "
-            "Right now the base infrastructure (9-stage trace, SQLite cache/session store, streaming HTTP daemon, and web UI) is active. "
-            "Online lookup, verification, maths, and language layers are queued in `ROADMAP.md`."
+            "I retrieve facts from Wikipedia and Wikidata, check weather via Open-Meteo, keep explicit session memory in SQLite, "
+            "and show a real 9-stage trace for every turn."
         )
     if kind == "thanks":
-        return _THANKS[session.turn_count % len(_THANKS)]
+        return _THANKS[idx % len(_THANKS)]
     if kind == "goodbye":
-        return _GOODBYES[session.turn_count % len(_GOODBYES)]
+        return _GOODBYES[idx % len(_GOODBYES)]
     if kind == "repair":
         return "Understood — I cleared the previous intent. Please restate what you want to check."
     if kind == "profile_set":
@@ -87,14 +142,46 @@ def realise(
         return "Here is what you explicitly told me this session:\n" + "\n".join(f"- {p}" for p in parts)
     if kind == "memory_history":
         turns = data.get("turns") or []
+        mode = data.get("mode", "summary")
         if not turns:
-            return "There are no earlier turns in this session yet."
-        lines = [f"- **{t['role']}**: {t['text'][:120]}" for t in turns]
-        return "Recent turns from this session (TextRank summary arrives in Milestone 2):\n" + "\n".join(lines)
+            return "There are no earlier turns matching that in this session yet."
+        heading = {
+            "you_said": "My recent replies in this session:",
+            "i_said": "What you said earlier in this session:",
+            "summary": "Recent turns from this session (TextRank summary arrives in Milestone 2):",
+        }.get(mode, "Recent turns from this session:")
+        lines = [f"- **{t['role']}**: {t['text'][:140]}" for t in turns]
+        return heading + "\n" + "\n".join(lines)
     if kind == "local_time":
         return f"The local device time is **{data['formatted']}**."
     if kind == "local_date":
         return f"Today's local date is **{data['formatted']}** (`{data['iso']}`)."
+    if kind == "factoid_wikidata":
+        opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
+        closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
+        stale_note = " *(served from stale cache)*" if data.get("stale") else ""
+        return (
+            f"{opener}The {data['property']} of **{data['entity']}** is **{data['value']}**."
+            f"{stale_note}{closer}"
+        )
+    if kind == "factoid_wiki":
+        opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
+        closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
+        stale_note = " *(served from stale cache)*" if data.get("stale") else ""
+        return (
+            f"{opener}**{data['title']}**: {data['summary']}"
+            f"{stale_note}{closer}"
+        )
+    if kind == "weather":
+        return _format_weather(data, idx)
+    if kind == "not_found":
+        tmpl = _NOT_FOUND[idx % len(_NOT_FOUND)]
+        return tmpl.format(query=data.get("query", "that query"))
+    if kind == "source_unavailable":
+        return (
+            f"I cannot check `{data.get('source', 'that source')}` right now "
+            f"({data.get('reason', 'upstream unavailable')}), and no usable stale cache entry is available."
+        )
     if kind == "not_wired":
         milestone = data.get("milestone", "a later milestone")
         src = data.get("source", "adapter")
@@ -106,5 +193,5 @@ def realise(
 
     return (
         "I am not sure how to handle that yet. "
-        "Try asking for the local time/date, telling me your name, saying hello, or checking the pipeline trace for how your input was classified."
+        "Try asking a factoid question, checking weather in a city, asking the local time/date, or telling me your name."
     )

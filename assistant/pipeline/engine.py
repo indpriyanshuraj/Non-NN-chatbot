@@ -15,6 +15,7 @@ from assistant.pipeline.realise import realise
 from assistant.pipeline.route import route
 from assistant.pipeline.understand import understand
 from assistant.pipeline.verify import verify
+from assistant.sources.registry import SourceRegistry
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, AnswerResponse, Citation, TraceEvent
 
@@ -24,9 +25,15 @@ TraceCallback = Callable[[TraceEvent], Awaitable[None]]
 class PipelineEngine:
     """Runs the 9-stage pipeline with real intermediate trace events."""
 
-    def __init__(self, config: Config, session_store: SessionStore) -> None:
+    def __init__(
+        self,
+        config: Config,
+        session_store: SessionStore,
+        sources: SourceRegistry | None = None,
+    ) -> None:
         self.config = config
         self.session_store = session_store
+        self.sources = sources
 
     async def run(
         self,
@@ -130,7 +137,9 @@ class PipelineEngine:
 
         # 6. execute
         t0 = time.perf_counter()
-        results = await execute_plan(task_plan, frame, lang, session, self.session_store)
+        results = await execute_plan(
+            task_plan, frame, lang, session, self.session_store, sources=self.sources
+        )
         citations: list[Citation] = []
         for res in results:
             citations.extend(res.citations)

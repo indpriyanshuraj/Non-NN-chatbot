@@ -91,6 +91,14 @@ def default_source_policies() -> dict[str, SourcePolicy]:
             ttl_seconds=20 * minute,
             stale_ttl_seconds=30 * minute,
         ),
+        "open_meteo_geocoding": SourcePolicy(
+            name="open_meteo_geocoding",
+            rate_per_sec=1.0,
+            burst=2,
+            max_concurrent=2,
+            ttl_seconds=30 * day,
+            stale_ttl_seconds=30 * day,
+        ),
         "nominatim": SourcePolicy(
             name="nominatim",
             rate_per_sec=1.0,

@@ -36,14 +36,14 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ## Milestone 1 — The Usable Bot
 
-- [ ] Wikipedia adapter: REST summary (`/api/rest_v1/page/summary/{title}`), Action API search (`list=search`), Action API extract (`prop=extracts`) with 2026 rate limits (200 req/min, `<= 3` concurrent, `Retry-After`)
-- [ ] Wikidata adapter (`wbgetentities` / SPARQL exact facts: dates, capitals, populations)
-- [ ] Open-Meteo adapter (`/v1/forecast`, 10–30 min TTL, non-commercial terms note)
-- [ ] Wire router to Wikipedia, Wikidata, and Open-Meteo with single-flight, TTL, and per-source stale serving
-- [ ] Template answer realisation with opener/closer rotation pool by turn count
-- [ ] Social turns: greetings (varied by turn count), "who are you" persona, thanks, goodbye, repair reset
-- [ ] Memory turns: "who am I", "what do you know about me", "you said earlier…", explicit-only profile writes
-- [ ] Verify `/answer` and `/health` end-to-end and compare against Phase 0 baseline
+- [x] Wikipedia adapter: REST summary (`/api/rest_v1/page/summary/{title}`), Action API search (`list=search`), Action API extract (`prop=extracts`) with 2026 rate limits (200 req/min, `<= 3` concurrent, `Retry-After`)
+- [x] Wikidata adapter (`wbgetentities` / `wbsearchentities` exact facts: dates, capitals, populations)
+- [x] Open-Meteo adapter (`/v1/forecast`, 10–30 min TTL, non-commercial terms note)
+- [x] Wire router to Wikipedia, Wikidata, and Open-Meteo with single-flight, TTL, and per-source stale serving
+- [x] Template answer realisation with opener/closer rotation pool by turn count
+- [x] Social turns: greetings (varied by turn count), "who are you" persona, thanks, goodbye, repair reset
+- [x] Memory turns: "who am I", "what do you know about me", "you said earlier…", explicit-only profile writes
+- [x] Verify `/answer` and `/health` end-to-end and compare against Phase 0 baseline
 
 ---
 

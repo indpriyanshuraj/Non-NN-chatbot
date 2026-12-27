@@ -24,6 +24,9 @@ Then open `http://127.0.0.1:8080` in your browser.
 | `ASSISTANT_DATA_DIR` | `./data/runtime` | SQLite cache & session database directory |
 | `ASSISTANT_USER_AGENT` | `NonNNAssistant/0.1 (local-dev; contact@example.invalid) aiohttp` | Compliant User-Agent for Wikimedia & Nominatim (set your own contact info before hitting live APIs) |
 | `ASSISTANT_CACHE_MAX_BYTES` | `104857600` | Hard SQLite cache cap (100 MB) |
+| `ASSISTANT_OFFLINE` | `0` | Set to `1` to disable online adapters (Wikipedia, Wikidata, Open-Meteo) |
+
+> **Third-party API notes:** Set a compliant `ASSISTANT_USER_AGENT` with contact details before making sustained Wikimedia requests. Open-Meteo's free tier is for non-commercial use — verify its terms before commercial shipping.
 
 ## HTTP Protocol
 
