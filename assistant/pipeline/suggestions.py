@@ -37,7 +37,7 @@ _NON_PERSON_TERMS = frozenset(
         "mass", "clock", "object", "energy", "atom", "atomic", "protocol", "algorithm",
         "database", "software", "hardware", "system", "model", "file", "json", "csv",
         "rain", "solar", "wind", "water", "acid", "cell", "heat", "light", "sound",
-        "code", "data", "access", "layer", "network", "server", "memory", "git", "acid",
+        "code", "data", "access", "layer", "network", "server", "memory", "git",
     }
 )
 

@@ -27,6 +27,7 @@ from assistant.nonfact.story_library import (
     measure_creative_quality,
 )
 
+_cmudict_pkg: Any | None
 try:
     import cmudict as _cmudict_pkg
 except Exception:  # pragma: no cover
@@ -381,7 +382,7 @@ def _weave_fact_paragraph(fact: str, topic: str, tp: str, duo: str, rng: random.
         f"Something {duo} had read earlier lingered in mind: ",
         f"One margin note about {tp} suddenly seemed relevant: ",
         f"Remembering an old field book helped place {topic} in context — ",
-        f"A clipped line tucked inside the notebook stayed accurate: ",
+        "A clipped line tucked inside the notebook stayed accurate: ",
     )
     return rng.choice(openers) + clean
 

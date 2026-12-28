@@ -232,8 +232,11 @@ class WikipediaClient:
         for s in raw_secs:
             if not isinstance(s, dict):
                 continue
+            raw_idx = s.get("index")
+            if raw_idx is None:
+                continue
             try:
-                idx = int(s.get("index"))
+                idx = int(raw_idx)
             except (TypeError, ValueError):
                 continue
             line = _strip_html(str(s.get("line") or ""))

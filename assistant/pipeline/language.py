@@ -64,7 +64,7 @@ _GU_ROMAN_CUES = frozenset(
         "aaje", "kale", "varsad", "padse", "khabar", "madad", "kari", "karo",
         "kaam", "ghar", "ghare", "pachhi", "haji", "badhu", "havaman", "kevu", "kevi",
         "tara", "tari", "apne", "amne", "sacho", "saav", "jovo", "aavo", "chalo",
-        "mitra", "dost", "aavyu", "khabar",
+        "mitra", "dost", "aavyu",
     }
 )
 

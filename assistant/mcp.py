@@ -14,7 +14,6 @@ from typing import Any
 from assistant import __version__
 from assistant.sources.keyless import category_names, categories
 from assistant.sources.reference import NEWS_FEEDS
-from assistant.tools.texttools import parse_text_tool
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
 SERVER_INFO = {"name": "non-nn-assistant", "version": __version__}

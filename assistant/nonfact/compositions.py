@@ -455,7 +455,7 @@ async def build_composition(
 
     elif spec.kind == "formal_letter":
         if "address" not in exc:
-            parts.append(f"[Sender's Address]\n[City, PIN]")
+            parts.append("[Sender's Address]\n[City, PIN]")
         if "date" not in exc:
             parts.append(f"**Date:** {spec.date}")
         parts.append(f"**To:**\n{to_name}\n[Organization / Institution]")
@@ -499,7 +499,7 @@ async def build_composition(
         if "signature" not in exc:
             parts.append(f"Warmly,\n{spec.sender}")
         if "ps" in inc:
-            parts.append(f"P.S. Give my regards to everyone at home!")
+            parts.append("P.S. Give my regards to everyone at home!")
 
     elif spec.kind == "diary_entry":
         if "date" not in exc:

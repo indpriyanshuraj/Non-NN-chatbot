@@ -402,7 +402,7 @@ class PendingExpectation:
             target_question=str(data.get("target_question") or ""),
             instruction_summary=str(data.get("instruction_summary") or ""),
             created_turn=int(data.get("created_turn") or 0),
-            ttl_turns=int(data.get("ttl_turns") if data.get("ttl_turns") is not None else 3),
+            ttl_turns=int(data["ttl_turns"]) if data.get("ttl_turns") is not None else 3,
             waiting_mode=bool(data.get("waiting_mode", True)),
             bound_refs=[str(x) for x in (data.get("bound_refs") or [])],
         )

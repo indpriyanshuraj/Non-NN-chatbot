@@ -5,7 +5,6 @@ Never applies English Porter stemming to non-English or Indic scripts.
 
 from __future__ import annotations
 
-import re
 import unicodedata
 
 # Preserve Indic combining marks (matras, nukta, virama) attached to base letters.

@@ -7,7 +7,6 @@ and dictionary sense glosses with Lesk disambiguation weighted by IDF-like overl
 from __future__ import annotations
 
 import math
-import re
 from collections import Counter
 from dataclasses import dataclass
 

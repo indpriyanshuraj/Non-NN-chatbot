@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from assistant.nlp.frames import CompositionalFrame, extract_compositional_frame
-from assistant.nlp.wordnet_lite import lookup_senses
+from assistant.nlp.wordnet_lite import antonyms_for, lookup_senses
 from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
 from assistant.tools.inference import FactTuple, SymbolicEngine
@@ -467,15 +467,16 @@ def _collect_local_evidence(
         senses = lookup_senses(c.casefold())
         if senses:
             s0 = senses[0]
-            parts = [f"**{c}**: {s0.definition}"]
+            ants = sorted(antonyms_for(c.casefold()))
+            parts = [f"**{c}**: {s0.gloss}"]
             if s0.hypernyms:
                 parts.append(f"broader category: {', '.join(s0.hypernyms[:3])}")
             if s0.synonyms:
                 parts.append(f"related: {', '.join(s0.synonyms[:3])}")
-            if s0.antonyms:
-                parts.append(f"opposite: {', '.join(s0.antonyms[:2])}")
+            if ants:
+                parts.append(f"opposite: {', '.join(ants[:2])}")
             wn_notes.append("; ".join(parts))
-            snippets.append(("wordnet_lite", f"{c} is a {s0.hypernyms[0]}." if s0.hypernyms else s0.definition))
+            snippets.append(("wordnet_lite", f"{c} is a {s0.hypernyms[0]}." if s0.hypernyms else s0.gloss))
     if wn_notes:
         sources_used.append("wordnet_lite")
 
