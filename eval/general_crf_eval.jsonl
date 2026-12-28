@@ -1,0 +1,14 @@
+{"tokens": ["forecast", "for", "Chennai", "tomorrow"], "tags": ["O", "O", "B-CITY", "B-DATE"]}
+{"tokens": ["weather", "in", "Ahmedabad", "today"], "tags": ["O", "O", "B-CITY", "B-DATE"]}
+{"tokens": ["temperature", "in", "Los", "Angeles", "tonight"], "tags": ["O", "O", "B-CITY", "I-CITY", "B-DATE"]}
+{"tokens": ["wheater", "in", "my", "city", "Delhi"], "tags": ["O", "O", "O", "O", "B-CITY"]}
+{"tokens": ["return", "7", "jokes", "please"], "tags": ["O", "B-COUNT", "O", "O"]}
+{"tokens": ["show", "me", "3", "headlines", "today"], "tags": ["O", "O", "B-COUNT", "O", "B-DATE"]}
+{"tokens": ["define", "ubiquitous", "briefly"], "tags": ["O", "B-ENTITY", "B-STYLE"]}
+{"tokens": ["meaning", "of", "altruism", "simple"], "tags": ["O", "O", "B-ENTITY", "B-STYLE"]}
+{"tokens": ["compare", "Python", "and", "Julia"], "tags": ["O", "B-ENTITY", "O", "B-ENTITY"]}
+{"tokens": ["capital", "of", "Italy"], "tags": ["O", "O", "B-ENTITY"]}
+{"tokens": ["who", "discovered", "radium"], "tags": ["O", "O", "B-ENTITY"]}
+{"tokens": ["tell", "me", "about", "Ada", "Lovelace", "detailed"], "tags": ["O", "O", "O", "B-ENTITY", "I-ENTITY", "B-STYLE"]}
+{"tokens": ["never", "use", "jargon", "define", "entropy"], "tags": ["B-NEG", "O", "O", "O", "B-ENTITY"]}
+{"tokens": ["without", "bullets", "explain", "gravity", "concise"], "tags": ["B-NEG", "B-STYLE", "O", "B-ENTITY", "B-STYLE"]}

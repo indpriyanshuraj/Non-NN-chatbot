@@ -910,23 +910,71 @@ def understand(
             confidence=0.72,
         )
 
-    # MaxEnt classifier fallback over TF-IDF + hand features for implicit intents
-    # (especially pragmatic frustration/effort turns without exact rule phrases).
+    # Tier 2 generalizing fallback: char+word TF-IDF calibrated MaxEnt classifier
+    # paired with POS-based SVO triple parser and general BIO Linear-Chain CRF slot tagger!
+    if re.search(r"__\w+__|\)\.\w+\(", working_raw):
+        return SemanticFrame(intent="unknown", target=target_text, constraint=base_constraint, confidence=0.15)
+
+    from assistant.nlp.general_crf import get_general_crf
+    from assistant.nlp.svo_parser import parse_svo_triple
+
+    svo = parse_svo_triple(target_text)
+    crf_slots = get_general_crf().extract(target_text)
+    if svo.canonical_rel != "unknown" or svo.subject:
+        base_constraint["svo_triple"] = svo.to_dict()
+    if any((crf_slots.cities, crf_slots.dates, crf_slots.counts, crf_slots.styles, crf_slots.entities)):
+        base_constraint["crf_slots"] = crf_slots.to_dict()
+
     clf = get_intent_classifier()
     pred_label, pred_prob, top_scores = clf.predict(text_for_match)
     base_constraint["maxent_top3"] = top_scores
-    if pred_prob >= 0.34 and pred_label != "unknown":
+
+    # Structural rescue from SVO parser when exact regex missed paraphrased attribute/definition/creator queries.
+    if (pred_prob < 0.44 or pred_label == "unknown") and svo.canonical_rel in {"definition", "inventor", "discoverer", "capital", "population", "attribute", "weather"} and svo.subject:
+        pred_label = {
+            "definition": "definition",
+            "weather": "live_data",
+        }.get(svo.canonical_rel, "factoid")
+        pred_prob = 0.62
+
+    if pred_prob >= 0.44 and pred_label != "unknown":
         mapped_intent = pred_label
         if pred_label == "pragmatic":
             base_constraint["pragmatic_cue"] = "classifier_effort_or_tone"
+        elif pred_label == "definition":
+            dm_t = _DEFINE_TERM_RE.search(target_text)
+            if dm_t:
+                base_constraint["term"] = next((g for g in dm_t.groups() if g), "").strip(" ?!.,")
+            elif crf_slots.entities:
+                base_constraint["term"] = crf_slots.entities[0]
+            elif svo.subject:
+                base_constraint["term"] = svo.subject
+        elif pred_label == "live_data":
+            wslots = _extract_weather_slots(target_text)
+            if not wslots.get("place") and crf_slots.cities:
+                wslots["place"] = crf_slots.cities[0]
+            if wslots.get("day_offset") == 0 and any(d.casefold() == "tomorrow" for d in crf_slots.dates):
+                wslots["day_offset"] = 1
+            base_constraint.update(wslots)
         elif pred_label == "factoid":
-            base_constraint.update(_extract_factoid_slots(target_text))
+            fslots = _extract_factoid_slots(target_text)
+            # Prefer SVO subject or CRF entity if raw regex left full sentence intact.
+            if (not fslots.get("subject") or fslots["subject"] == target_text.strip(" ?!.")) and (svo.subject or crf_slots.entities):
+                fslots["subject"] = crf_slots.entities[0] if crf_slots.entities else svo.subject
+            base_constraint.update(fslots)
+        elif pred_label == "comparison":
+            pair = extract_comparison_pair(target_text)
+            if pair:
+                base_constraint["comparison_pair"] = list(pair)
+            elif len(crf_slots.entities) >= 2:
+                base_constraint["comparison_pair"] = crf_slots.entities[:2]
         elif pred_label == "social":
             mapped_intent = "greeting"
         return SemanticFrame(
             intent=mapped_intent,
             target=target_text,
             constraint=base_constraint,
+            entities=list(crf_slots.entities) or ([svo.subject] if svo.subject else []),
             confidence=round(pred_prob, 4),
         )
 

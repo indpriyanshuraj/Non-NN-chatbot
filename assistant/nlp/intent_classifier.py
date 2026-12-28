@@ -250,6 +250,38 @@ _TRAINING_DATA: tuple[tuple[str, str], ...] = (
     ("maru naam yaad rakhjo", "memory"),
     ("namaste bhai", "social"),
     ("aabhar mitra", "social"),
+    # General paraphrase prototypes for Tier 2 generalization (disjoint from eval sets).
+    ("give me the definition of gravity", "definition"),
+    ("what is the meaning of entropy", "definition"),
+    ("explain what osmosis means", "definition"),
+    ("tell me the meaning of velocity", "definition"),
+    ("define democracy in simple words", "definition"),
+    ("can you forecast rain in Boston tomorrow", "live_data"),
+    ("check temperature outside in Seattle", "live_data"),
+    ("is it cloudy in Denver tonight", "live_data"),
+    ("fotecast for Rome this weekend", "live_data"),
+    ("wheater update for Madrid", "live_data"),
+    ("share the latest world headlines", "live_data"),
+    ("what are today's breaking news stories", "live_data"),
+    ("fetch recent tech news updates", "live_data"),
+    ("whos the creater of chess", "factoid"),
+    ("who built the compass", "factoid"),
+    ("where is Mount Kilimanjaro situated", "factoid"),
+    ("tell me iron's melting point", "factoid"),
+    ("what is the boiling temperature of ethanol", "factoid"),
+    ("give me facts about Saturn", "factoid"),
+    ("contrast MySQL and MariaDB", "comparison"),
+    ("stack up bicycles against scooters", "comparison"),
+    ("how do two tools differ", "comparison"),
+    ("which option is preferable to the other", "comparison"),
+    ("recommend a few hobbies to try", "procedural"),
+    ("brainstorm weekend activities for kids", "procedural"),
+    ("write a short haiku about autumn", "creative"),
+    ("compose a brief fable on patience", "creative"),
+    ("how do i configure ssh keys", "procedural"),
+    ("walk me through baking sourdough bread", "procedural"),
+    ("what is the route from Austin to Dallas", "place"),
+    ("directions to the nearest pharmacy", "place"),
 )
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+|%|°[cfk]?|[+\-*/=^]")
@@ -294,6 +326,18 @@ def _extract_tokens_and_hand(text: str) -> dict[str, float]:
     for i in range(len(words) - 1):
         key = f"b:{words[i]}_{words[i + 1]}"
         feats[key] = feats.get(key, 0.0) + 1.0
+
+    # Tier 2: word-bounded character 3-5 grams (built-in typo & morphology resilience!).
+    for w in words:
+        if len(w) < 3 or w.isdigit():
+            continue
+        padded = f"<{w}>"
+        for n in (3, 4, 5):
+            if len(padded) < n:
+                continue
+            for j in range(len(padded) - n + 1):
+                ck = f"c:{padded[j : j + n]}"
+                feats[ck] = feats.get(ck, 0.0) + 0.15
 
     # P7: Add native-script Indic tokens, morphological stems, and romanized normalized cues.
     if any("\u0900" <= ch <= "\u097F" or "\u0A80" <= ch <= "\u0AFF" for ch in text):
@@ -353,6 +397,7 @@ class MaxEntIntentClassifier:
         self.idf: np.ndarray = np.empty(0)
         self.weights: np.ndarray = np.empty((0, 0))
         self.bias: np.ndarray = np.empty(0)
+        self.temperature: float = 1.0
         self._fit(_TRAINING_DATA)
 
     def _fit(self, data: tuple[tuple[str, str], ...]) -> None:
@@ -362,8 +407,8 @@ class MaxEntIntentClassifier:
             for k in feats:
                 df[k] += 1
 
-        # Keep hand features + features appearing at least once.
-        kept = sorted(k for k, c in df.items() if c >= 1)
+        # Keep word/bigram/hand features with df >= 1, and char_wb n-grams with df >= 2 (compact & fast!).
+        kept = sorted(k for k, c in df.items() if (c >= 2 if k.startswith("c:") else c >= 1))
         self.vocab = {k: i for i, k in enumerate(kept)}
         n_docs = len(data)
         n_feats = len(kept)
@@ -407,6 +452,20 @@ class MaxEntIntentClassifier:
 
         self.weights = w
         self.bias = b
+        # Mild temperature calibration via NLL grid search (keeps confidence honest on OOD inputs).
+        raw_logits = x @ w + b
+        best_t = 1.0
+        best_nll = 1e18
+        for t_cand in (0.7, 0.85, 1.0, 1.15, 1.35, 1.6):
+            sl = raw_logits / t_cand
+            sl -= np.max(sl, axis=1, keepdims=True)
+            ex = np.exp(sl)
+            pr = ex / np.sum(ex, axis=1, keepdims=True)
+            nll = -float(np.mean(np.log(np.clip(pr[np.arange(n_docs), y], 1e-12, 1.0))))
+            if nll < best_nll:
+                best_nll = nll
+                best_t = t_cand
+        self.temperature = best_t
 
     def vectorize(self, text: str) -> np.ndarray:
         vec = np.zeros(len(self.vocab), dtype=np.float64)
@@ -421,10 +480,13 @@ class MaxEntIntentClassifier:
         return vec
 
     def predict(self, text: str) -> tuple[str, float, dict[str, float]]:
+        # Refuse to hallucinate intents for raw code-like snippets.
+        if re.search(r"__\w+__|\)\.\w+\(", text):
+            return "unknown", 0.0, {}
         vec = self.vectorize(text)
         if not np.any(vec):
             return "unknown", 0.0, {}
-        logits = vec @ self.weights + self.bias
+        logits = (vec @ self.weights + self.bias) / max(0.5, self.temperature)
         logits -= np.max(logits)
         exp_l = np.exp(logits)
         probs = exp_l / np.sum(exp_l)
