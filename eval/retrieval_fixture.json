@@ -1,0 +1,50 @@
+{
+  "Telephone": {
+    "url": "https://en.wikipedia.org/wiki/Telephone",
+    "extract": "Alexander Graham Bell was awarded the first US patent for the electric telephone in 1876.\n\n== History ==\nAlexander Graham Bell demonstrated voice transmission across wires in 1876, rapidly transforming long-distance communication."
+  },
+  "Printing press": {
+    "url": "https://en.wikipedia.org/wiki/Printing_press",
+    "extract": "The movable-type printing press was introduced to Europe by Johannes Gutenberg around 1440.\n\n== Impact ==\nGutenberg's press lowered book costs dramatically and accelerated literacy and scientific publishing."
+  },
+  "Penicillin": {
+    "url": "https://en.wikipedia.org/wiki/Penicillin",
+    "extract": "Penicillin was discovered in 1928 by Scottish physician Alexander Fleming in London.\n\n== Uses ==\nPenicillin treats many bacterial infections and revolutionized modern medicine."
+  },
+  "World Wide Web": {
+    "url": "https://en.wikipedia.org/wiki/World_Wide_Web",
+    "extract": "The World Wide Web was invented by English computer scientist Tim Berners-Lee at CERN in 1989."
+  },
+  "Isaac Newton": {
+    "url": "https://en.wikipedia.org/wiki/Isaac_Newton",
+    "extract": "Sir Isaac Newton formulated the three laws of motion and universal gravitation in Principia Mathematica (1687)."
+  },
+  "Theory of relativity": {
+    "url": "https://en.wikipedia.org/wiki/Theory_of_relativity",
+    "extract": "The theory of relativity, encompassing special and general relativity, was developed by Albert Einstein in 1905 and 1915."
+  },
+  "Ada Lovelace": {
+    "url": "https://en.wikipedia.org/wiki/Ada_Lovelace",
+    "extract": "Ada Lovelace wrote the first published computer algorithm for Charles Babbage's Analytical Engine in 1843."
+  },
+  "Marie Curie": {
+    "url": "https://en.wikipedia.org/wiki/Marie_Curie",
+    "extract": "Marie Curie discovered the radioactive elements polonium and radium alongside Pierre Curie in 1898."
+  },
+  "Charles Darwin": {
+    "url": "https://en.wikipedia.org/wiki/Charles_Darwin",
+    "extract": "Charles Darwin proposed the scientific theory of evolution by natural selection in On the Origin of Species (1859)."
+  },
+  "Mona Lisa": {
+    "url": "https://en.wikipedia.org/wiki/Mona_Lisa",
+    "extract": "The Mona Lisa is a half-length portrait painting painted by Italian Renaissance artist Leonardo da Vinci."
+  },
+  "Hamlet": {
+    "url": "https://en.wikipedia.org/wiki/Hamlet",
+    "extract": "Hamlet is a tragedy written by William Shakespeare sometime between 1599 and 1601."
+  },
+  "Nikola Tesla": {
+    "url": "https://en.wikipedia.org/wiki/Nikola_Tesla",
+    "extract": "Nikola Tesla invented the alternating current induction motor and pioneered AC electrical power distribution."
+  }
+}

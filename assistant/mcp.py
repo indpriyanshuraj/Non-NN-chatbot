@@ -14,7 +14,6 @@ from typing import Any
 from assistant import __version__
 from assistant.sources.keyless import category_names, categories
 from assistant.sources.reference import NEWS_FEEDS
-from assistant.tools.maths import solve_maths
 from assistant.tools.texttools import parse_text_tool
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -178,6 +177,8 @@ async def call_tool(name: str, arguments: dict[str, Any], *, sources: Any) -> di
         expression = str(arguments.get("expression") or "").strip()
         if not expression:
             return _text("expression is required", is_error=True)
+        from assistant.tools.maths import solve_maths
+
         out = solve_maths(expression)
         return _text(out.formatted, is_error=not out.ok)
 

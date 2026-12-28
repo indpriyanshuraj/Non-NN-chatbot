@@ -91,22 +91,84 @@ def _features(answer: str) -> dict[str, bool]:
     }
 
 
+_NOISE_HEADINGS = frozenset(
+    {"overview", "references", "external links", "see also", "further reading", "notes", "bibliography"}
+)
+
+
+def _heading_to_question(heading: str, topic: str) -> str:
+    h = heading.strip()
+    low = h.casefold()
+    if low in {"advantages", "benefits", "pros", "ecological benefits", "importance"}:
+        return f"What are the advantages of {topic}?" if topic else f"What are the {low}?"
+    if low in {"disadvantages", "drawbacks", "risks", "limitations", "hazards", "criticism"}:
+        return f"What are the disadvantages of {topic}?" if topic else f"What are the {low}?"
+    if "advantage" in low and "disadvantage" in low:
+        return f"What are the pros and cons of {topic}?" if topic else "What are the pros and cons?"
+    if low in {"history", "origin", "etymology", "background"}:
+        return f"What is the history of {topic}?" if topic else "What is the history?"
+    if low in {"mechanism", "operation", "formation", "how it works", "formation mechanism"}:
+        return f"How does {topic} work?" if topic else "How does it work?"
+    if low in {"examples", "types", "applications", "uses"}:
+        return f"What are examples of {topic}?" if topic else f"What are the {low}?"
+    return f"Tell me about {h} of {topic}" if topic else f"Tell me about {h}"
+
+
+def _mmr_select(candidates: list[str], *, limit: int = 3, lam: float = 0.65) -> list[str]:
+    """Pick up to `limit` lexically diverse suggestion chips via greedy MMR."""
+    if len(candidates) <= limit:
+        return candidates
+    selected: list[str] = []
+    pool = list(candidates)
+    while pool and len(selected) < limit:
+        best_i = 0
+        best_score = -1e9
+        for i, cand in enumerate(pool):
+            c_toks = {w for w in re.findall(r"[a-z0-9]{3,}", cand.casefold()) if w not in _STOPWORDS}
+            max_sim = 0.0
+            for prev in selected:
+                p_toks = {w for w in re.findall(r"[a-z0-9]{3,}", prev.casefold()) if w not in _STOPWORDS}
+                if c_toks and p_toks:
+                    sim = len(c_toks & p_toks) / len(c_toks | p_toks)
+                    if sim > max_sim:
+                        max_sim = sim
+            # Prefer earlier (higher-priority) candidates slightly while penalizing overlap.
+            score = lam * (1.0 - 0.05 * i) - (1.0 - lam) * max_sim
+            if score > best_score:
+                best_score = score
+                best_i = i
+        selected.append(pool.pop(best_i))
+    return selected
+
+
 def build_suggestions(
     *,
     question: str,
     answer: str,
     route_class: str,
     citations: list[Any] | None = None,
+    available_headings: list[str] | None = None,
+    covered_sections: list[str] | None = None,
+    topic: str = "",
 ) -> list[str]:
-    """Up to three follow-ups that this specific answer supports."""
+    """Up to three diverse follow-ups grounded in the answer and unread article headings."""
     out: list[str] = []
     cites = citations or []
-    subject = _subject(question, cites)
+    subject = topic.strip() or _subject(question, cites)
     feats = _features(answer)
+    covered = {c.strip().casefold() for c in (covered_sections or []) if c.strip()}
 
     def add(line: str) -> None:
-        if line and line not in out and len(out) < 3:
+        if line and line not in out:
             out.append(line)
+
+    # Heading-driven unread follow-ups (P4 question planner).
+    if available_headings and route_class in {"factoid", "definition", "procedural", "comparison", "reasoning"}:
+        for h in available_headings:
+            hl = h.strip().casefold()
+            if not hl or hl in _NOISE_HEADINGS or hl in covered:
+                continue
+            add(_heading_to_question(h, subject))
 
     if route_class == "computation":
         add("Show the steps")
@@ -127,8 +189,6 @@ def build_suggestions(
             add(f"Use {subject} in a sentence")
             add(f"What is the opposite of {subject}?")
     elif subject:
-        # A person, a technology, a dated subject or a plain factoid each get the
-        # follow-ups that fit what the answer actually said.
         if feats["person"]:
             add(f"What else did {subject} do?")
         if feats["tech"]:
@@ -151,7 +211,9 @@ def build_suggestions(
         add("Walk me through the steps")
 
     for generic in ("Explain that more simply", "Give me an example", "What should I ask next?"):
-        if len(out) >= 3:
+        if len(out) >= 6:
             break
         add(generic)
-    return out[:3]
+    if not available_headings:
+        return out[:3]
+    return _mmr_select(out, limit=3)

@@ -254,11 +254,13 @@ flowchart LR
   - Added `article_sections` + lazy `article_sections_fts` inside the 100 MB LRU cap in [assistant/storage/cache.py](assistant/storage/cache.py) (evicts section bodies before lead summaries)
   - Implemented [assistant/pipeline/rag.py](assistant/pipeline/rag.py) with `RAGChunk`, aspect alias map (`pros`/`cons`/`pros_and_cons`/`mechanism`/`examples`/`history`/`cost_scale`/`expand`), lexical MMR, unread-sentence cursor, and multi-stage fallback chain wired into [assistant/pipeline/engine.py](assistant/pipeline/engine.py) & [assistant/pipeline/continuity.py](assistant/pipeline/continuity.py)
   - Added [tests/test_aspect_rag_p3.py](tests/test_aspect_rag_p3.py) (5/5 passing; `"pros of rain"` / `"and its disadvantages?"` / `"how does it work?"` verified offline without weather hijacking)
-- [ ] **P4 — Heading-Driven Question Planner, Feedback Log & Optimizations**
-  - Upgrade [suggestions.py](assistant/pipeline/suggestions.py) to MMR-diverse heading-driven follow-ups skipping covered sections
-  - Add local `feedback_log` table + eval-gated bandit/ranker weight tuning
-  - Add offline fixture corpus for `eval/run_eval.py` (`retrieval_hit_at_1 > 0` offline)
-  - Lazy-import `sympy` in [maths.py](assistant/tools/maths.py) and begin splitting `execute.py` / `session.py`
+- [x] **P4 — Heading-Driven Question Planner, Feedback Log & Optimizations**
+  - Upgraded [assistant/pipeline/suggestions.py](assistant/pipeline/suggestions.py) to MMR-diverse heading-driven follow-ups skipping covered and noise sections
+  - Added bounded `feedback_log` table (last 2,000 rows) + `feedback_summary()` in [assistant/storage/cache.py](assistant/storage/cache.py) and eval-gated bounded `suggest_tuned_weights()` in [assistant/pipeline/ranker.py](assistant/pipeline/ranker.py); wired emoji feedback & chip-click logging in [assistant/pipeline/engine.py](assistant/pipeline/engine.py)
+  - Added [eval/retrieval_fixture.json](eval/retrieval_fixture.json) + `--fixture` flag in [eval/run_eval.py](eval/run_eval.py) (`retrieval_hit_at_1=0.1846` on 12/12 seeded factoids, `fact_exact_match=0.2154`, `route_accuracy=1.0`, `p50=1.992 ms`)
+  - Lazy-imported `sympy` in [assistant/pipeline/execute.py](assistant/pipeline/execute.py) and [assistant/mcp.py](assistant/mcp.py) (`idle_rss_mb`: **`108.03 MB → 73.39 MB`**, `-32%`)
+  - Added [tests/test_p4_planner_feedback.py](tests/test_p4_planner_feedback.py) (3/3 passing)
+  - *Follow-up backlog:* gradually decompose oversized modules (`execute.py`, `session.py`, `maths.py`) and retrain language models on a larger clean corpus
 
 ### Acceptance Targets
 - **No regressions:** `route_accuracy >= 0.98`, `language_accuracy >= 0.94`, `incorrect_english_rate == 0.0`, `icse_class3_maths == 79/79`, existing creative quality invariants (`repeated_sentences == 0`).

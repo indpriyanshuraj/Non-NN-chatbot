@@ -182,6 +182,19 @@ class CacheStore:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_article_sections_access ON article_sections(last_access)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS feedback_log (
+              id            INTEGER PRIMARY KEY AUTOINCREMENT,
+              session_id    TEXT NOT NULL,
+              signal        TEXT NOT NULL,
+              source        TEXT NOT NULL DEFAULT '',
+              route_class   TEXT NOT NULL DEFAULT '',
+              query_preview TEXT NOT NULL DEFAULT '',
+              created_at    INTEGER NOT NULL
+            )
+            """
+        )
         conn.commit()
         self._conn = conn
         self._sections_fts_initialized = False
@@ -572,6 +585,50 @@ class CacheStore:
             {"title": r["title"], "body": r["body"], "bm25": float(r["rank"])}
             for r in rows
         ]
+
+    def log_feedback(
+        self,
+        session_id: str,
+        signal: str,
+        *,
+        source: str = "",
+        route_class: str = "",
+        query_preview: str = "",
+    ) -> None:
+        """Record passive local feedback (positive, negative, chip_click); bounded to 2,000 rows."""
+        conn = self._require_conn()
+        now = int(self._clock())
+        conn.execute(
+            """
+            INSERT INTO feedback_log (session_id, signal, source, route_class, query_preview, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (session_id[:64], signal[:32], source[:64], route_class[:32], query_preview[:140], now),
+        )
+        conn.execute(
+            """
+            DELETE FROM feedback_log
+            WHERE id NOT IN (SELECT id FROM feedback_log ORDER BY id DESC LIMIT 2000)
+            """
+        )
+        conn.commit()
+
+    def feedback_summary(self) -> dict[str, dict[str, int]]:
+        """Aggregate local positive/negative/chip_click counts grouped by route_class."""
+        conn = self._require_conn()
+        rows = conn.execute(
+            """
+            SELECT route_class, signal, COUNT(*) AS c
+            FROM feedback_log
+            GROUP BY route_class, signal
+            """
+        ).fetchall()
+        out: dict[str, dict[str, int]] = {}
+        for r in rows:
+            rc = str(r["route_class"] or "unknown")
+            sig = str(r["signal"])
+            out.setdefault(rc, {})[sig] = int(r["c"])
+        return out
 
     def hit_rate(self) -> float:
         total = self.hits + self.misses

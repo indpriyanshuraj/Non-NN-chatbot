@@ -295,3 +295,30 @@ def rank_multi_sentences(
             used_words += wc
 
     return " ".join(chosen).strip(), evaluated, flagged
+
+
+def suggest_tuned_weights(
+    feedback_summary: dict[str, dict[str, int]],
+    *,
+    base_weights: dict[str, float] | None = None,
+    max_drift: float = 0.05,
+) -> dict[str, float]:
+    """Bounded, eval-gated weight proposal from local feedback counts (never mutates defaults)."""
+    base = dict(base_weights or DEFAULT_WEIGHTS)
+    pos = sum(int(v.get("positive", 0)) for v in feedback_summary.values())
+    neg = sum(int(v.get("negative", 0)) for v in feedback_summary.values())
+    total = pos + neg
+    if total < 5:
+        return base
+    # Negative bias slightly raises retrieval grounding (R) and semantic overlap (V).
+    pressure = max(-1.0, min(1.0, (neg - pos) / max(1, total)))
+    drift = round(pressure * max_drift, 4)
+    proposed = {
+        "R": max(0.05, base.get("R", 0.50) + drift),
+        "N": max(0.02, base.get("N", 0.10) - drift * 0.25),
+        "P": max(0.02, base.get("P", 0.10) - drift * 0.25),
+        "V": max(0.05, base.get("V", 0.20) + drift * 0.25),
+        "G": max(0.02, base.get("G", 0.10) - drift * 0.25),
+    }
+    norm = sum(proposed.values()) or 1.0
+    return {k: round(v / norm, 4) for k, v in proposed.items()}

@@ -39,7 +39,6 @@ from assistant.tools.texttools import (
 )
 from assistant.storage.session import SessionStore
 from assistant.tools.inference import FactTuple, SymbolicEngine
-from assistant.tools.maths import solve_maths, try_currency_parse
 from assistant.types import (
     Attachment,
     Citation,
@@ -1427,6 +1426,8 @@ async def _run_single_task(
         }
         conf, src = 0.0, "pending:wikipedia"
     elif intent == "computation":
+        from assistant.tools.maths import try_currency_parse
+
         fx_parsed = try_currency_parse(frame.target)
         if fx_parsed is not None and sources is not None and sources.frankfurter is not None:
             amt, src_ccy, dst_ccy = fx_parsed
@@ -1449,6 +1450,8 @@ async def _run_single_task(
                     elapsed_ms=(time.perf_counter() - started) * 1000.0,
                     citations=[fx["citation"]],
                 )
+        from assistant.tools.maths import solve_maths
+
         out = solve_maths(frame.target, variables=session.vars, options=options)
         if out.assign_var is not None:
             vk, vv = out.assign_var

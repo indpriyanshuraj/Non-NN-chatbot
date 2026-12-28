@@ -146,11 +146,86 @@ def _rate(num: int, den: int) -> float | None:
     return round(num / den, 4) if den else None
 
 
+class _FixtureWikipedia:
+    """Offline deterministic Wikipedia stub backed by eval/retrieval_fixture.json."""
+
+    def __init__(self, data: dict[str, dict[str, str]]) -> None:
+        self._data = data
+
+    async def summary(self, title: str) -> dict[str, Any] | None:
+        from assistant.types import Citation
+
+        clean = title.strip().casefold()
+        for k, v in self._data.items():
+            if k.casefold() == clean:
+                extract = str(v.get("extract") or "")
+                lead = extract.split("\n\n==", 1)[0].strip()
+                url = str(v.get("url") or "")
+                return {
+                    "title": k,
+                    "extract": lead,
+                    "description": "",
+                    "type": "standard",
+                    "url": url,
+                    "stale": False,
+                    "from_cache": True,
+                    "citation": Citation(source="wikipedia_summary", title=k, url=url, snippet=lead[:220]),
+                }
+        return None
+
+    async def search(self, query: str, *, limit: int = 5) -> list[dict[str, Any]]:
+        import re as _re
+        from assistant.types import Citation
+
+        toks = {t.casefold() for t in _re.findall(r"[a-z0-9]{3,}", query)}
+        scored: list[tuple[int, str, dict[str, str]]] = []
+        for title, item in self._data.items():
+            hay = f"{title} {item.get('extract', '')}".casefold()
+            overlap = sum(1 for t in toks if t in hay)
+            if overlap > 0:
+                scored.append((overlap, title, item))
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        out: list[dict[str, Any]] = []
+        for _, title, item in scored[:limit]:
+            extract = str(item.get("extract") or "")
+            url = str(item.get("url") or "")
+            out.append(
+                {
+                    "title": title,
+                    "snippet": extract[:220],
+                    "url": url,
+                    "stale": False,
+                    "from_cache": True,
+                    "citation": Citation(source="wikipedia_search", title=title, url=url, snippet=extract[:220]),
+                }
+            )
+        return out
+
+    async def extract(self, title: str, *, chars: int = 2000) -> dict[str, Any] | None:
+        from assistant.types import Citation
+
+        clean = title.strip().casefold()
+        for k, v in self._data.items():
+            if k.casefold() == clean:
+                body = str(v.get("extract") or "")[:chars]
+                url = str(v.get("url") or "")
+                return {
+                    "title": k,
+                    "extract": body,
+                    "url": url,
+                    "stale": False,
+                    "from_cache": True,
+                    "citation": Citation(source="wikipedia_extract", title=k, url=url, snippet=body[:220]),
+                }
+        return None
+
+
 async def evaluate(
     rows: list[dict[str, Any]],
     *,
     online: bool = False,
     cache_dir: Path | None = None,
+    fixture_path: Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -171,7 +246,21 @@ async def evaluate(
                 wikidata=WikidataClient(http),
                 open_meteo=OpenMeteoClient(http),
             )
-        engine = PipelineEngine(cfg, sessions, sources=sources)
+        elif fixture_path is not None and fixture_path.is_file():
+            cache = CacheStore(tmp_path / "fixture_cache.sqlite3", max_bytes=cfg.cache_max_bytes)
+            cache.open()
+            fixture_data = json.loads(fixture_path.read_text(encoding="utf-8"))
+            from assistant.pipeline.rag import split_wikipedia_sections
+
+            for f_title, f_item in fixture_data.items():
+                body = str(f_item.get("extract") or "")
+                if body:
+                    cache.index_article(f_title, body)
+                    cache.index_article_sections(
+                        f_title, split_wikipedia_sections(body), url=str(f_item.get("url") or "")
+                    )
+            sources = SourceRegistry(wikipedia=_FixtureWikipedia(fixture_data))  # type: ignore[arg-type]
+        engine = PipelineEngine(cfg, sessions, sources=sources, cache=cache)
 
         latencies: list[float] = []
         abstain_count = 0
@@ -356,6 +445,12 @@ def main(argv: list[str] | None = None) -> None:
         help="Optional persistent cache directory when running with --online",
     )
     parser.add_argument(
+        "--fixture",
+        type=Path,
+        default=None,
+        help="Optional offline JSON retrieval fixture snapshot for deterministic hit@1",
+    )
+    parser.add_argument(
         "--categories",
         default=None,
         help="Comma-separated category filter (e.g. factoid,live_data)",
@@ -370,7 +465,7 @@ def main(argv: list[str] | None = None) -> None:
         allowed = {c.strip() for c in args.categories.split(",") if c.strip()}
         rows = [r for r in rows if r.get("category") in allowed]
     report, records = asyncio.run(
-        evaluate(rows, online=args.online, cache_dir=args.cache_dir)
+        evaluate(rows, online=args.online, cache_dir=args.cache_dir, fixture_path=args.fixture)
     )
 
     if args.compare:

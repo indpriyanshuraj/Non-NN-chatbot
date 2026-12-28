@@ -393,6 +393,14 @@ class PipelineEngine:
         if not request.attachments and sym_signals.is_symbol_only:
             sym_res = handle_symbol_reaction(sym_signals, discourse)
             if sym_res is not None:
+                if self.cache is not None and discourse.last_user_feedback in {"positive", "negative"}:
+                    self.cache.log_feedback(
+                        request.session_id,
+                        discourse.last_user_feedback,
+                        source="emoji_reaction",
+                        route_class=discourse.active_topic.last_answer_type if discourse.active_topic else "unknown",
+                        query_preview=request.text,
+                    )
                 self.session_store.save_discourse(request.session_id, discourse)
                 return await finish_shortcut(
                     sym_res[0],
@@ -426,6 +434,14 @@ class PipelineEngine:
 
         # P0 Shortcut 2: 4 previously unwired suggestions.py chip handlers.
         if sd.chip_action:
+            if self.cache is not None:
+                self.cache.log_feedback(
+                    request.session_id,
+                    "chip_click",
+                    source=sd.chip_action,
+                    route_class=discourse.active_topic.last_answer_type if discourse.active_topic else "unknown",
+                    query_preview=request.text,
+                )
             reply_txt, chip_cites, rc, conf = handle_chip_followup(sd.chip_action, discourse, session)
             return await finish_shortcut(
                 reply_txt,
@@ -951,6 +967,9 @@ class PipelineEngine:
                 answer=final_answer,
                 route_class=effective_route,
                 citations=citations,
+                available_headings=discourse.active_topic.available_headings if discourse.active_topic else None,
+                covered_sections=discourse.active_topic.covered_sections if discourse.active_topic else None,
+                topic=discourse.active_topic.topic if discourse.active_topic else "",
             )
             if not norm.is_empty:
                 session.last_intent = f"reasoning:{reason_res.mode}"
@@ -1097,14 +1116,17 @@ class PipelineEngine:
         if consume_turn_scope:
             self.session_store.decay_turn_memories(request.session_id)
 
+        latest_disc = self.session_store.get_discourse(request.session_id)
         sugs = build_suggestions(
             question=norm.raw,
             answer=final_answer,
             route_class=effective_route,
             citations=citations,
+            available_headings=latest_disc.active_topic.available_headings if latest_disc.active_topic else None,
+            covered_sections=latest_disc.active_topic.covered_sections if latest_disc.active_topic else None,
+            topic=latest_disc.active_topic.topic if latest_disc.active_topic else "",
         )
         # Re-read discourse so creative keys persisted during execute_plan are never clobbered.
-        latest_disc = self.session_store.get_discourse(request.session_id)
         turn_id = session.turns[-1].turn_id if session.turns else ""
         updated_disc = update_discourse_after_turn(
             latest_disc,
