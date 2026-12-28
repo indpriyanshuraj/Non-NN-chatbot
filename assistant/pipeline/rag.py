@@ -174,12 +174,12 @@ def _extract_topic_hint(raw_question: str, active_topic: str) -> str:
     if re.search(r"^(?:and\s+|what\s+about\s+)?(?:its|their)\b", q, re.IGNORECASE):
         return active_topic.strip()
     cleaned = re.sub(
-        r"^(?:(?:what\s+are\s+(?:the\s+)?|give\s+(?:me\s+)?(?:the\s+)?|list\s+(?:the\s+)?|tell\s+me\s+(?:about\s+)?|"
+        r"^(?:(?:what\s+are\s+(?:the\s+)?|give\s+(?:me\s+)?(?:the\s+)?|list\s+(?:the\s+)?|tell\s+(?:me\s+)?(?:more\s+)?(?:about\s+)?|"
         r"explain\s+(?:the\s+)?|how\s+(?:does|do)\s+))?"
-        r"(?:pros\s+and\s+cons|advantages\s+and\s+disadvantages|benefits\s+and\s+drawbacks|"
+        r"(?:(?:pros\s+and\s+cons|advantages\s+and\s+disadvantages|benefits\s+and\s+drawbacks|"
         r"pros|cons|advantages?|disadvantages?|benefits?|drawbacks?|risks?|limitations?|"
         r"examples?|types?|history|origin|mechanism|working|effects?|uses?)\s+"
-        r"(?:of|for|behind|in|about)?\s*",
+        r"(?:of|for|behind|in|about)?\s*)?",
         "",
         q,
         flags=re.IGNORECASE,
@@ -218,7 +218,11 @@ def _render_aspect_answer(
         "expand": f"### More About {topic}",
     }
     header = label_map.get(aspect.primary, f"### About {topic}")
-    body = " ".join(sents) if len(sents) <= 2 else "\n".join(f"- {s}" for s in sents)
+    if aspect.primary in {"mechanism", "history", "cost_scale", "expand"} and sents:
+        # Natural conversational paragraphs (2 sentences each) instead of forcing every reply into bullets.
+        body = "\n\n".join(" ".join(sents[i : i + 2]) for i in range(0, len(sents), 2))
+    else:
+        body = " ".join(sents) if len(sents) <= 2 else "\n".join(f"- {s}" for s in sents)
     head_note = f"\n\n*(from section: {', '.join(matched_headings[:2])})*" if matched_headings else ""
     return f"{header}\n\n{body}{head_note}"
 

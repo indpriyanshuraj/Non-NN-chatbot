@@ -712,6 +712,25 @@ class PipelineEngine:
                         primary_kind=f"reasoning_{_r_res.mode}",
                     )
 
+        # Normalize "hello alice@gmail.com" / greeting with email/handle before reasoning or Wikipedia!
+        if (
+            not request.attachments
+            and "@" in effective_input
+            and re.match(r"^\s*(?:hi|hello|hey|namaste|good\s+(?:morning|afternoon|evening))\b", effective_input, re.IGNORECASE)
+            and len(effective_input.split()) <= 5
+            and "?" not in effective_input
+            and not re.search(r"\b(?:weather|time|date|define|solve|calculate|summarize|who|what|when|where|why|how)\b", effective_input, re.IGNORECASE)
+        ):
+            return await finish_shortcut(
+                "Hello! What can I help you look up, calculate, write, or analyze today?",
+                "social",
+                0.94,
+                source_tag="template",
+                decision_tag="greeting",
+                primary_kind="greeting",
+                persist_discourse_update=False,
+            )
+
         # Normalize Unicode math operators cleanly for pure math turns while keeping raw text intact.
         if sym_signals.operators and re.search(r"\d", effective_input):
             cand_math = normalize_math_symbols(effective_input)
@@ -961,6 +980,8 @@ class PipelineEngine:
                 continue
 
             # Back-route 2: verify → plan with aspect/topic query expansion on retrieval miss.
+            # ONLY substitute active_topic when the question is genuinely elliptical ("its pros?");
+            # never overwrite an explicitly named topic like "Tell advantage of Minecraft"!
             if (
                 effective_sources is not None
                 and (
@@ -970,10 +991,21 @@ class PipelineEngine:
                 and any(r in verification.reasons for r in ("retrieval_miss", "honest_abstain"))
             ):
                 fallback_q = ""
-                if active_topic and ir.aspect.primary in {"pros", "cons", "pros_and_cons", "mechanism", "examples", "history", "cost_scale"}:
+                if ir.aspect.is_elliptical and active_topic and ir.aspect.primary in {"pros", "cons", "pros_and_cons", "mechanism", "examples", "history", "cost_scale"}:
                     fallback_q = f"{active_topic} {' '.join(ir.aspect.section_aliases[:2])}".strip()
                 elif ir.aspect.section_aliases and frame.target:
-                    cleaned_t = re.sub(r"\b(?:pros|cons|advantages?|disadvantages?|benefits?|drawbacks?)\s+of\b", "", frame.target, flags=re.IGNORECASE).strip()
+                    cleaned_t = re.sub(
+                        r"^(?:tell|give|list|show|what\s+are(?:\s+the)?)\s+(?:me\s+)?",
+                        "",
+                        frame.target,
+                        flags=re.IGNORECASE,
+                    )
+                    cleaned_t = re.sub(
+                        r"\b(?:pros|cons|advantages?|disadvantages?|benefits?|drawbacks?)\s+(?:of|for)\b",
+                        "",
+                        cleaned_t,
+                        flags=re.IGNORECASE,
+                    ).strip(" ?.")
                     fallback_q = f"{cleaned_t or frame.target} {ir.aspect.section_aliases[0]}".strip()
                 if (
                     fallback_q

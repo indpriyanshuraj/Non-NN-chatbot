@@ -728,7 +728,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         tot = groups * per  # type: ignore[assignment]
         return IcseResult(True, "maths", {"result": str(tot)}, f"There are **`{tot}` {item}** in total.", distributive_mul_steps(groups, per), "distributive")  # type: ignore[arg-type]
 
-    if re.search(r"\b(?:how\s+many|what(?:'s|\s+is)\s+left|left\s+over|remaining|altogether|in\s+total)\b", low):
+    if re.search(r"\b(?:how\s+(?:many|much)|what(?:'s|\s+is)\s+left|left\s+over|remaining|altogether|in\s+total)\b", low) and re.search(r"\b(?:left|remain|altogether|total|gave|ate|bought|sold|lost|spent|more)\b", low):
         # Extract (number, sign) clauses sequentially across the sentence!
         clauses = re.split(r"[.!?;,]|\band\b|\bthen\b", low)
         ops: list[tuple[str, int, str]] = []

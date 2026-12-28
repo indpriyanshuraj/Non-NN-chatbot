@@ -825,12 +825,23 @@ def solve_maths(
             return ToolOutput(ok=True, kind="maths", value={"result": ", ".join(modes)}, formatted=f"Mode = **{', '.join(modes)}** (count {max_c}).", recomputed_ok=True)
 
     # 6. Ratio, geometry, simple & compound interest
-    m_ratio = re.search(r"\bratio\s+(?:of\s+)?([+-]?\d+(?:\.\d+)?)\s+to\s+([+-]?\d+(?:\.\d+)?)", low)
+    m_ratio = re.search(r"\bratio\s+(?:of\s+)?([+-]?\d+(?:\.\d+)?)\s+(?:to|and|:)\s+([+-]?\d+(?:\.\d+)?)", low)
     if m_ratio:
         a, b = sp.Rational(m_ratio.group(1)), sp.Rational(m_ratio.group(2))
         if b == 0:
             return ToolOutput(ok=False, kind="division_by_zero", value=None, formatted="Cannot compute a ratio to **zero**.", recomputed_ok=False, error="division_by_zero")
         res = a / b
+        if a.is_Integer and b.is_Integer:
+            g = math.gcd(abs(int(a)), abs(int(b))) or 1
+            sa, sb = int(a) // g, int(b) // g
+            simp = f"**{sa} : {sb}**"
+            return ToolOutput(
+                ok=True,
+                kind="maths",
+                value={"result": _format_num(res), "ratio": f"{sa}:{sb}"},
+                formatted=f"Ratio of **{_format_num(a)}** and **{_format_num(b)}** is {simp} (`{_format_num(res)}`, dividing both terms by GCD `{g}`).",
+                recomputed_ok=sp.simplify(res * b - a) == 0,
+            )
         return ToolOutput(ok=True, kind="maths", value={"result": _format_num(res)}, formatted=f"Ratio of {_format_num(a)} to {_format_num(b)} = **{_format_num(res)}** ({_format_num(res)}:1).", recomputed_ok=sp.simplify(res * b - a) == 0)
 
     m_sq = re.search(r"\bperimeter of (?:a )?square with side\s+([+-]?\d+(?:\.\d+)?)", low)

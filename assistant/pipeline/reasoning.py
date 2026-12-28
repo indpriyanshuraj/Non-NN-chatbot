@@ -429,7 +429,16 @@ async def deep_reason(
     )
 
     # Optional live retrieval when online sources are enabled and local evidence is sparse.
-    if len(snippets) < 2 and sources is not None and getattr(sources, "wikipedia", None) is not None and concepts:
+    # NEVER hit Wikipedia for quantitative word problems ("2 apple... left") or greetings ("hello alice@gmail.com")!
+    is_greeting_msg = bool(re.match(r"^\s*(?:hi|hello|hey|namaste|good\s+(?:morning|afternoon|evening))\b", clean_q, re.IGNORECASE))
+    if (
+        len(snippets) < 2
+        and mode != "quantitative"
+        and not is_greeting_msg
+        and sources is not None
+        and getattr(sources, "wikipedia", None) is not None
+        and concepts
+    ):
         wiki = sources.wikipedia
         try:
             q_live = " ".join(concepts[:3])
@@ -507,15 +516,15 @@ async def deep_reason(
         grounded = True
 
     if evidence_sents and mode != "decision":
-        heading_map = {
-            "causal": "**Evidence & causal chain:**",
-            "counterfactual": "**What the available evidence implies:**",
-            "relation": "**Connections found:**",
-            "quantitative": "**Supporting context:**",
-            "problem_solving": "**Relevant evidence:**",
-            "general_synthesis": "**Reasoning from available evidence:**",
-        }
-        sections.append(heading_map.get(mode, "**Relevant evidence:**") + "\n" + "\n".join(f"- {s}" for s in evidence_sents))
+        # Render natural conversational paragraphs (2 sentences each) instead of a robotic header+bullet dump.
+        paras = [
+            " ".join(evidence_sents[i : i + 2])
+            for i in range(0, len(evidence_sents), 2)
+        ]
+        if mode in {"causal", "counterfactual"} and len(evidence_sents) >= 2:
+            sections.append(f"Looking at what is known about **{' '.join(concepts[:2]) or 'this'}**:\n\n" + "\n\n".join(paras))
+        else:
+            sections.append("\n\n".join(paras))
 
     if wn_notes:
         sections.append("**Concept definitions & taxonomy (WordNet):**\n" + "\n".join(f"- {w}" for w in wn_notes))
@@ -546,10 +555,10 @@ async def deep_reason(
         conf = 0.35
     else:
         conf = 0.80 if (citations and derived_lines) else (0.74 if citations else (0.64 if quant_notes else (0.58 if evidence_sents or wn_notes else 0.48)))
-        if sources_used:
-            sections.append(f"*(reasoning mode: `{mode}` · checked: {', '.join(sources_used)})*")
-        else:
-            sections.append(f"*(reasoning mode: `{mode}` · classical structured deduction)*")
+    if sources_used and not grounded:
+        sections.append(f"*(reasoning mode: `{mode}` · checked: {', '.join(sources_used)})*")
+    elif mode in {"decision", "counterfactual", "problem_solving"} and not evidence_sents:
+        sections.append(f"*(reasoning mode: `{mode}` · classical structured deduction)*")
 
     return ReasoningResult(
         answer="\n\n".join(sections),

@@ -674,6 +674,11 @@ def understand(
         or _COMPUTE_RE.search(text_for_match)
         or _COMPUTE_RE.search(norm_math_text)
         or _COMPUTE_RE.search(working_raw)
+        or (
+            re.search(r"\d", norm_math_text)
+            and re.search(r"\b(?:how\s+(?:many|much)\b.{0,40}\b(?:left|remain|total|altogether)|if\s+there\s+(?:are|were|is)\s+\d+|ratio\s+(?:of\s+)?\d+\s+(?:and|to|:)\s+\d+)\b", norm_math_text, re.IGNORECASE)
+        )
+        or (re.search(r"^\s*how\s+to\s+do\s+(?:a\s+)?(?:sum|addition|subtraction|multiplication|division)\b", working_raw, re.IGNORECASE))
         or (session.vars and any(re.search(rf"\b{re.escape(v)}\b", working_raw, re.IGNORECASE) for v in session.vars if v != "ans") and re.search(r"[+\-*/^%<>!=]|add|subtract|multiply|divide|compare", working_raw, re.IGNORECASE))
     ):
         # Preserve raw casing/punctuation for Roman numerals, ternary `? :`, and variable names.
@@ -744,11 +749,45 @@ def understand(
             confidence=0.74,
         )
 
-    # Bare single-word topic lookup (e.g. "History", "Java", "Junagadh") -> Wikipedia summary/extract.
+    # Suggestion follow-up & explicit topic prompts ("Tell me more about X", "How does X work?", "Tell advantage of X").
+    m_more_about = re.match(
+        r"^\s*(?:tell\s+(?:me\s+)?(?:more\s+)?(?:about|advantage(?:s)?\s+of|disadvantage(?:s)?\s+of)|more\s+about)\s+(.+?)\s*[?.!]*$",
+        working_raw,
+        re.IGNORECASE,
+    )
+    if m_more_about:
+        subj = re.sub(r"^(?:more\s+about\s+)+", "", m_more_about.group(1).strip(), flags=re.IGNORECASE).strip(" ?.")
+        if subj and len(subj) >= 2:
+            return SemanticFrame(
+                intent="factoid",
+                target=f"What is {subj}?",
+                constraint={**base_constraint, "subject": subj, "more_detail": True},
+                entities=[subj],
+                confidence=0.84,
+            )
+
+    m_how_work = re.match(r"^\s*how\s+(?:does|do)\s+(.+?)\s+work\s*[?.!]*$", working_raw, re.IGNORECASE)
+    if m_how_work:
+        subj = m_how_work.group(1).strip(" ?.")
+        if subj and subj.casefold() not in {"it", "this", "that", "they"}:
+            return SemanticFrame(
+                intent="factoid",
+                target=working_raw,
+                constraint={**base_constraint, "subject": subj},
+                entities=[subj],
+                confidence=0.84,
+            )
+
+    # Bare 1–3 word topic lookup (e.g. "History", "Java", "Atomic clock", "Data access object").
     stripped_topic = working_raw.strip(" ?!.")
+    topic_words = stripped_topic.split()
     if (
-        re.fullmatch(r"[A-Za-z][A-Za-z\-]{3,32}", stripped_topic)
-        and stripped_topic.casefold() not in _SINGLE_TOPIC_STOP
+        1 <= len(topic_words) <= 3
+        and all(re.fullmatch(r"[A-Za-z][A-Za-z\-]{2,28}", w) for w in topic_words)
+        and (len(stripped_topic) >= 4 if len(topic_words) == 1 else True)
+        and not any(w.casefold() in _SINGLE_TOPIC_STOP for w in topic_words[:1])
+        and (len(topic_words) == 1 or stripped_topic[0].isupper())
+        and not re.match(r"^(?:hi|hello|hey|who|what|when|where|why|how|tell|show|list|give|find|write|make|cancel|stop|wait|ok|yes|no|thanks?|bye|sorry)\b", stripped_topic, re.IGNORECASE)
         and not lang.mixed
         and (stripped_topic[0].isupper() or lang.language == "en")
         and any(ch in "aeiouyAEIOUY" for ch in stripped_topic)

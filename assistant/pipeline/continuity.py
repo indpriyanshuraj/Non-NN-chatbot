@@ -183,18 +183,21 @@ def handle_chip_followup(
         return "In simpler words:\n\n" + " ".join(shortened), cites, "memory", 0.90
 
     if chip_action == "chip_explain_numbers":
-        sents = [s.strip() for s in _SENT_SPLIT_RE.split(clean) if s.strip()]
+        # Strip leading markdown bullet prefixes so we never print "- **2** — - The atomic mass...".
+        clean_lines = [re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", ln).strip() for ln in clean.splitlines() if ln.strip()]
+        sents = [s.strip() for s in _SENT_SPLIT_RE.split(" ".join(clean_lines)) if s.strip()]
         hits: list[str] = []
         for s in sents:
-            matches = [m.group(0).strip() for m in _NUM_UNIT_RE.finditer(s) if any(ch.isdigit() for ch in m.group(0))]
+            s_clean = re.sub(r"^\s*[-*+]\s+", "", s).strip()
+            matches = [m.group(0).strip() for m in _NUM_UNIT_RE.finditer(s_clean) if any(ch.isdigit() for ch in m.group(0))]
             if matches:
                 uniq = list(dict.fromkeys(matches))[:4]
-                hits.append(f"- **{', '.join(uniq)}** — {s}")
+                hits.append(f"- **{', '.join(uniq)}** — {s_clean}")
             if len(hits) >= 6:
                 break
         if not hits:
             return ("There weren't any specific numbers in my previous answer to break down.", [], "memory", 0.78)
-        return "Here is what the numbers in my last answer refer to:\n\n" + "\n".join(hits), cites, "memory", 0.90
+        return "Here is what those numbers refer to:\n\n" + "\n".join(hits), cites, "memory", 0.90
 
     if chip_action == "chip_walk_steps":
         # Prefer existing bulleted/numbered lines if present; otherwise split into ordered sentences.
