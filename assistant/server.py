@@ -181,6 +181,9 @@ class AssistantApp:
             app.router.add_get("/sw.js", self.handle_service_worker)
             app.router.add_get("/manifest.webmanifest", self.handle_manifest)
             app.router.add_get("/icons/{filename:.+}", self.handle_icon)
+            # Catch-all for the built Aira UI (assets/, locales/, plugins/, ...).
+            # Registered last so the API routes above always win.
+            app.router.add_get("/{tail:.+}", self.handle_web_asset)
         return app
 
     @web.middleware
@@ -411,11 +414,23 @@ class AssistantApp:
             content_type="text/html",
             charset="utf-8",
         )
-        resp.headers["Content-Security-Policy"] = (
-            f"default-src 'self'; script-src 'self' '{THEME_SCRIPT_CSP_HASH}'; "
-            "style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; "
-            "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
-        )
+        html = index_path.read_text(encoding="utf-8")
+        is_aira_ui = 'id="nojs"' in html
+        if is_aira_ui:
+            # The Aira build ships its own inline boot script, so it needs
+            # 'unsafe-inline' for scripts and styles.
+            resp.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+                "connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+                "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+            )
+        else:
+            resp.headers["Content-Security-Policy"] = (
+                f"default-src 'self'; script-src 'self' '{THEME_SCRIPT_CSP_HASH}'; "
+                "style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; "
+                "base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+            )
         return resp
 
     def _serve_web_file(
@@ -439,6 +454,18 @@ class AssistantApp:
             candidate.relative_to(web_root)
         except ValueError:
             raise web.HTTPForbidden(text="Forbidden")
+        return self._serve_web_file(request, candidate, cache_control="public, max-age=300")
+
+    async def handle_web_asset(self, request: web.Request) -> web.StreamResponse:
+        """Serve any built asset under web_dir; API paths never reach here."""
+        web_root = self.config.web_dir.resolve()
+        candidate = (web_root / request.match_info["tail"]).resolve()
+        try:
+            candidate.relative_to(web_root)
+        except ValueError:
+            raise web.HTTPForbidden(text="Forbidden")
+        if not candidate.is_file():
+            raise web.HTTPNotFound(text="Not found")
         return self._serve_web_file(request, candidate, cache_control="public, max-age=300")
 
     async def handle_service_worker(self, request: web.Request) -> web.StreamResponse:

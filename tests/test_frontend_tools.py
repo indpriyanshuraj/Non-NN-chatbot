@@ -74,8 +74,9 @@ class TestFrontendClientTools(unittest.TestCase):
         pages = (REPO_ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
         self.assertIn("actions/deploy-pages", pages)
         self.assertIn("actions/upload-pages-artifact", pages)
-        self.assertIn("cp web/app.js web/markdown.js web/sse.js web/storage.js web/styles.css _site/static/", pages)
-        self.assertIn("cp web/sw.js web/manifest.webmanifest _site/", pages)
+        self.assertIn("cd ui", pages)
+        self.assertIn("npm run build", pages)
+        self.assertIn("path: ui/dist", pages)
 
 
 if __name__ == "__main__":
