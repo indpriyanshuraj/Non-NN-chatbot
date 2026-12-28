@@ -46,6 +46,15 @@ _TRANSFORM_RE = re.compile(
 _HASH_RE = re.compile(
     r"\b(sha-?256|sha-?1|sha-?512|md5)\s+(?:hash\s+)?(?:of|for)\s+(.+)$", re.IGNORECASE
 )
+_COUNT_CHAR_RE = re.compile(
+    r"(?:count|number of|how many(?:\s+times)?)\s+(?:the\s+)?(?:letter|character|char)\s+"
+    r"[\"\'‘’]?([A-Za-z0-9])[\"\'‘’]?\s*(?:in|appears?\s+in|occurs?\s+in|does)\s*(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_COUNT_CHAR_SHORT_RE = re.compile(
+    r"how many\s+[\"\'‘’]?([A-Za-z0-9])[\"\'‘’]?s(?![A-Za-z])\s+(?:are\s+)?(?:in|does)\s+(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
 _STRIP_EMOJI_RE = re.compile(r"(?:remove|strip|delete)\s+(?:the\s+)?emojis?\s+from\s+(.+)$", re.IGNORECASE)
 _COUNT_EMOJI_RE = re.compile(r"how many emojis?\s+(?:are\s+)?(?:in|does)\s+(.+)$", re.IGNORECASE)
 
@@ -158,7 +167,17 @@ def parse_text_tool(raw: str) -> dict[str, object] | None:
     m = _TRANSFORM_RE.search(text)
     if m:
         return {"tool": "transform", "op": m.group(1), "text": _strip_quotes(m.group(2))}
+    m = _COUNT_CHAR_RE.search(text) or _COUNT_CHAR_SHORT_RE.search(text)
+    if m:
+        return {"tool": "count_char", "char": m.group(1), "text": _strip_quotes(m.group(2))}
     m = _AFTER_VERB_RE.search(text)
     if m:
         return {"tool": "count", "kind": m.group(1), "text": _strip_quotes(m.group(2))}
     return None
+
+
+def count_char(char: str, text: str) -> int:
+    """Case-insensitive count of one character inside text."""
+    if not char:
+        return 0
+    return text.casefold().count(char.casefold())

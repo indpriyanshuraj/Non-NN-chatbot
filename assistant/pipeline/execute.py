@@ -1326,6 +1326,14 @@ def _execute_text_tool(frame: SemanticFrame) -> tuple[dict[str, Any], float, str
     """Local text tools: counting, palindromes, anagrams, transforms, hashing, emoji."""
     parsed = parse_text_tool(frame.target)
     if parsed is None:
+        from assistant.tools.toolbox import ToolboxError, parse_toolbox, run_toolbox
+
+        tb = parse_toolbox(frame.target)
+        if tb is not None:
+            try:
+                return run_toolbox(tb), 0.93, "local_toolbox"
+            except ToolboxError as exc:
+                return {"kind": "toolbox_error", "op": str(tb.get("op") or ""), "error": str(exc)}, 0.3, "local_toolbox"
         return {"kind": "not_found", "query": frame.target}, 0.3, "text_tool_miss"
 
     tool = str(parsed.get("tool"))
@@ -1334,6 +1342,16 @@ def _execute_text_tool(frame: SemanticFrame) -> tuple[dict[str, Any], float, str
         text = str(parsed.get("text") or "")
         return (
             {"kind": "text_tool", "tool": "count", "unit": kind.rstrip("s"), "count": count_text(kind, text), "text": text},
+            0.95,
+            "local_text_tools",
+        )
+    if tool == "count_char":
+        from assistant.tools.texttools import count_char
+
+        char = str(parsed.get("char") or "")
+        text = str(parsed.get("text") or "")
+        return (
+            {"kind": "text_tool", "tool": "count_char", "char": char, "count": count_char(char, text), "text": text},
             0.95,
             "local_text_tools",
         )

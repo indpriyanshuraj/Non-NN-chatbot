@@ -97,6 +97,48 @@ def tool_catalogue() -> list[dict[str, Any]]:
             "inputSchema": _schema({}),
         },
         {
+            "name": "toolbox",
+            "description": (
+                "Local toolbox: compress/decompress (gzip, zlib, bz2, lzma), encrypt/decrypt text with a "
+                "password (Fernet + PBKDF2-SHA256), random integers/bytes/UUIDs, base64/hex/url codecs, "
+                "and file or image metadata."
+            ),
+            "inputSchema": _schema(
+                {
+                    "op": {
+                        "type": "string",
+                        "enum": [
+                            "hash",
+                            "compress",
+                            "decompress",
+                            "encrypt",
+                            "decrypt",
+                            "random_int",
+                            "random_bytes",
+                            "uuid",
+                            "base64_encode",
+                            "base64_decode",
+                            "hex_encode",
+                            "hex_decode",
+                            "url_encode",
+                            "url_decode",
+                            "file_metadata",
+                            "image_metadata",
+                        ],
+                    },
+                    "text": {"type": "string"},
+                    "algo": {"type": "string", "enum": ["gzip", "zlib", "bz2", "lzma", "md5", "sha1", "sha256", "sha512"]},
+                    "password": {"type": "string"},
+                    "token": {"type": "string"},
+                    "low": {"type": "integer"},
+                    "high": {"type": "integer"},
+                    "n": {"type": "integer"},
+                    "path": {"type": "string"},
+                },
+                ["op"],
+            ),
+        },
+        {
             "name": "lookup",
             "description": (
                 "Keyless API lookup by category, with automatic fallback across providers. "
@@ -226,6 +268,39 @@ async def call_tool(name: str, arguments: dict[str, Any], *, sources: Any) -> di
         if not data:
             return _text(f"No weather found for {place}", is_error=True)
         return _json_content(data)
+
+    if name == "toolbox":
+        from assistant.tools import toolbox as tb
+
+        op = str(arguments.get("op") or "").strip()
+        try:
+            if op == "hash":
+                return _json_content(tb.hash_text(str(arguments.get("algo") or "sha256"), str(arguments.get("text") or "")))
+            if op == "compress":
+                return _json_content(tb.compress(str(arguments.get("text") or "").encode("utf-8"), str(arguments.get("algo") or "gzip")))
+            if op == "decompress":
+                return _json_content(tb.decompress(str(arguments.get("text") or ""), str(arguments.get("algo") or "gzip")))
+            if op == "encrypt":
+                return _json_content(tb.encrypt_text(str(arguments.get("text") or ""), str(arguments.get("password") or "")))
+            if op == "decrypt":
+                return _json_content(tb.decrypt_text(str(arguments.get("token") or ""), str(arguments.get("password") or "")))
+            if op == "random_int":
+                return _json_content(tb.random_int(int(arguments.get("low") or 1), int(arguments.get("high") or 100)))
+            if op == "random_bytes":
+                return _json_content(tb.random_bytes(int(arguments.get("n") or 16)))
+            if op == "uuid":
+                return _json_content(tb.random_uuid())
+            if op.endswith("_encode"):
+                return _json_content(tb.encode_text(op.split("_")[0], str(arguments.get("text") or "")))
+            if op.endswith("_decode"):
+                return _json_content(tb.decode_text(op.split("_")[0], str(arguments.get("text") or "")))
+            if op == "file_metadata":
+                return _json_content(tb.file_metadata(str(arguments.get("path") or "")))
+            if op == "image_metadata":
+                return _json_content(tb.image_metadata(str(arguments.get("path") or "")))
+        except Exception as exc:  # ToolboxError and friends
+            return _text(f"Toolbox error: {exc}", is_error=True)
+        return _text(f"Unknown toolbox op: {op}", is_error=True)
 
     if name == "lookup":
         category = str(arguments.get("category") or "").strip()

@@ -364,6 +364,10 @@ def realise(
         return setup
     if kind == "text_tool":
         return _format_text_tool(data)
+    if kind == "toolbox":
+        return _format_toolbox(data)
+    if kind == "toolbox_error":
+        return f"That did not work: {data.get('error', 'unknown error')}."
     if kind == "weather":
         return _format_weather(data, idx)
     if kind in {"maths", "unit_conversion", "date_arithmetic", "ambiguous_unit", "division_by_zero", "maths_error"}:
@@ -473,6 +477,9 @@ def _format_text_tool(data: dict) -> str:
     tool = data.get("tool")
     if tool == "count":
         return f"**{data['count']}** {data['unit']}{'' if data['count'] == 1 else 's'} in `{data['text']}`."
+    if tool == "count_char":
+        n = data.get("count", 0)
+        return f"The letter `{data.get('char', '')}` appears **{n}** time{'' if n == 1 else 's'} in `{data.get('text', '')}`."
     if tool == "palindrome":
         verdict = "is a palindrome" if data.get("answer") else "is not a palindrome"
         return f"`{data['text']}` {verdict}."
@@ -491,3 +498,36 @@ def _format_text_tool(data: dict) -> str:
         extra = (" " + " ".join(f"{e}×{c}" for e, c in inventory[:8])) if inventory else ""
         return f"**{data['count']}** emoji{'' if data['count'] == 1 else 's'} found.{extra}"
     return "I could not run that text tool."
+
+
+def _format_toolbox(data: dict) -> str:
+    op = str(data.get("op") or "")
+    if op == "compress":
+        return (
+            f"Compressed with **{data['algo']}**: {data['input_bytes']} → {data['output_bytes']} bytes "
+            f"(ratio {data['ratio']}).\n\n```\n{data['base64']}\n```"
+        )
+    if op == "decompress":
+        return f"Decompressed ({data['algo']}, {data['bytes']} bytes):\n\n```\n{data['text']}\n```"
+    if op == "encrypt":
+        return f"Encrypted with **{data['algo']}**:\n\n```\n{data['token']}\n```"
+    if op == "decrypt":
+        return f"Decrypted ({data['algo']}):\n\n```\n{data['text']}\n```"
+    if op == "random_int":
+        return f"Random number between {data['low']} and {data['high']}: **{data['value']}**"
+    if op == "random_bytes":
+        return f"{data['bytes']} random bytes:\n\n```\n{data['hex']}\n```"
+    if op == "uuid":
+        return f"Random UUID: `{data['uuid']}`"
+    if op.endswith("_encode") or op.endswith("_decode"):
+        return f"{op.replace('_', ' ').title()}:\n\n```\n{data.get('result', '')}\n```"
+    if op == "file_metadata":
+        return (
+            f"`{data['path']}` — {data['size_bytes']} bytes, modified {data['modified']}, mode {data['mode']}"
+        )
+    if op == "image_metadata":
+        return (
+            f"{data['format']} image, {data['width']}×{data['height']} px, mode {data['mode']}, "
+            f"{data['megapixels']} MP, {data['frames']} frame(s)"
+        )
+    return str(data)

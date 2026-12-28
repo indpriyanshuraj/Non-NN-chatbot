@@ -537,6 +537,7 @@ class AssistantApp:
                     "weather",
                     "time",
                     "lookup",
+                    "toolbox",
                 ],
             },
             "streaming": {

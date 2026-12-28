@@ -96,7 +96,10 @@ _COMPUTE_RE = re.compile(
     r"gcd|hcf|greatest common divisor|lcm|is \d+ (?:a )?prime|prime number|round \d|"
     r"\d+ choose \d+|percentage (?:increase|decrease)|% off|percent off|is what percent of|"
     r"increase \d+ by|decrease \d+ by|square root of|sqrt of|times|plus|minus|divided by|"
-    r"to the power of|squared|cubed|how many \w+ in \d+|\d+(?:\.\d+)?\s*m$)\b|\d+\s*!\s*$|\d+\s*\^\s*\d+)",
+    r"to the power of|squared|cubed|how many \w+ in \d+|\d+(?:\.\d+)?\s*m$|"
+    r"\d+(?:\.\d+)?\s*(?:km|kilomet(?:er|re)s?|m|cm|mm|miles?|mi|ft|feet|inch(?:es)?|kg|kilograms?|g|grams?|"
+    r"lb|lbs|pounds?|oz|ounces?|litres?|liters?|ml|celsius|fahrenheit|knots?)\s+(?:to|in|into)\s+[a-z°]+)\b|"
+    r"\d+\s*!\s*$|\d+\s*\^\s*\d+)",
     re.IGNORECASE,
 )
 _DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+)\b", re.IGNORECASE)
@@ -116,7 +119,11 @@ _TEXT_TOOL_RE = re.compile(
     r"\b(?:how many (?:words?|letters?|characters?|vowels?|consonants?|lines?|emojis?) (?:are )?(?:in|does)|"
     r"palindrome|anagrams?|uppercase|lowercase|reverse (?:this|the) (?:text|string)|"
     r"sort (?:the )?lines|remove duplicate lines|dedupe lines|sha-?256|sha-?1|sha-?512|md5|"
-    r"remove emojis?|strip emojis?|delete emojis?|count emojis?)\b",
+    r"remove emojis?|strip emojis?|delete emojis?|count emojis?|"
+    r"count (?:the )?(?:letter|character|char)\b|how many (?:times )?(?:does )?(?:the )?(?:letter|character) \w|"
+    r"how many \w'?s (?:are )?(?:in|does)\b|"
+    r"\bcompress\b|\bdecompress\b|\bencrypt\b|\bdecrypt\b|random number|random uuid|\buuid\b|"
+    r"base64 (?:encode|decode)|hex (?:encode|decode)|url (?:encode|decode)|(?:file|image) metadata)\b",
     re.IGNORECASE,
 )
 _CREATIVE_RE = re.compile(r"\b(?:poem|story|haiku|limerick|rhyme)\b", re.IGNORECASE)
