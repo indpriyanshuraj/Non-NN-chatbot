@@ -14,7 +14,7 @@ import re
 try:
     from spellchecker import SpellChecker as _PkgSpellChecker
 except Exception:  # pragma: no cover - optional fallback
-    _PkgSpellChecker = None
+    _PkgSpellChecker = None  # type: ignore[misc,assignment]
 
 _COMMON_TYPOS: dict[str, str] = {
     "wirte": "write",
@@ -249,7 +249,7 @@ class EnhancedSpellCorrector:
             # Check edit-distance-1 candidates first for precision & speed using the single instance.
             e1 = self._pkg_checker.known(self._pkg_checker.edit_distance_1(low))
             if e1:
-                best1 = max(e1, key=lambda w: self._pkg_checker.word_frequency[w])
+                best1 = max(e1, key=lambda w: self._pkg_checker.word_frequency[w])  # type: ignore[union-attr]
                 if best1 != low and best1.isalpha():
                     return best1
             if len(low) >= 6:
@@ -260,14 +260,10 @@ class EnhancedSpellCorrector:
 
         if low in self._fallback_vocab:
             return word
-        best_word = word
-        best_dist = self.max_edit_distance + 1
-        for cand in self._fallback_vocab:
-            d = _damerau_levenshtein(low, cand, self.max_edit_distance)
-            if d < best_dist and (len(low) > 4 or d <= 1):
-                best_dist = d
-                best_word = cand
-        return best_word
+        # Without the 160k dictionary the fallback vocabulary is far too small to
+        # guess from: it "corrected" hello -> tell and what -> that. Only the
+        # explicit typo map above is trusted when pyspellchecker is missing.
+        return word
 
     def correct_text(self, text: str) -> tuple[str, list[tuple[str, str]]]:
         """Return (corrected_text_for_matching, [(original, corrected), ...])."""

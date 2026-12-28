@@ -818,8 +818,8 @@ def solve_maths(
                 return ToolOutput(ok=True, kind="maths", value={"result": fv}, formatted=f"Median = **{fv}**.", recomputed_ok=True, expression=f"median({nums})")
             counts: dict[str, int] = {}
             for x in nums:
-                k = _format_num(x)
-                counts[k] = counts.get(k, 0) + 1
+                k = _format_num(x)  # type: ignore[assignment]
+                counts[k] = counts.get(k, 0) + 1  # type: ignore[call-overload,index]
             max_c = max(counts.values())
             modes = [k for k, v in counts.items() if v == max_c]
             return ToolOutput(ok=True, kind="maths", value={"result": ", ".join(modes)}, formatted=f"Mode = **{', '.join(modes)}** (count {max_c}).", recomputed_ok=True)

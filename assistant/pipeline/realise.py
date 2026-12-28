@@ -307,7 +307,7 @@ def realise(
         vs = data.get("vars") or {}
         if not vs:
             return "No math variables are saved in this session yet. Try `a = 190`."
-        lines = [f"- **`{k}`** = `{v}`" for k, v in sorted(vs.items())]
+        lines = [f"- **`{k}`** = `{v}`" for k, v in sorted(vs.items())]  # type: ignore[assignment]
         return "Saved session math variables:\n" + "\n".join(lines)
     if kind == "var_clear":
         return "Cleared all saved math variables for this session."

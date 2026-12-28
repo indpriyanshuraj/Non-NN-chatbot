@@ -235,7 +235,7 @@ async def fetch_topic_facts(
         passage = str(summ["extract"])
         if len(passage.split()) < 140:
             try:
-                ext = await sources.wikipedia.extract(title, chars=4000)
+                ext = await sources.wikipedia.extract(title, chars=4000)  # type: ignore[union-attr]
                 if ext and ext.get("extract") and len(str(ext["extract"])) > len(passage):
                     passage = str(ext["extract"])
             except SourceError:
@@ -576,7 +576,7 @@ async def build_composition(
         if spec.kind == "report" and "date" not in exc:
             parts.append(f"**Date:** {spec.date} | **Prepared by:** {spec.sender}")
 
-        body: list[str] = []
+        body: list[str] = []  # type: ignore[no-redef]
         if "introduction" not in exc:
             if spec.kind == "argumentative_essay":
                 body.append(

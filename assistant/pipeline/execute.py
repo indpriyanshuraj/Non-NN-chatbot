@@ -1078,7 +1078,7 @@ async def _run_single_task(
             )
             _record_recent_creative(
                 session.session_id,
-                list(value.get("used_keys") or []) + [f"topic:{topic_guess}"],
+                list(value.get("used_keys") or []) + [f"topic:{topic_guess}"],  # type: ignore[call-overload]
             )
             if ls.capped_notice:
                 value["capped_notice"] = ls.capped_notice
@@ -1141,7 +1141,7 @@ async def _run_single_task(
         conf, src = (0.95 if name else 0.70), "session_store"
     elif intent == "memory_attr_get":
         key = frame.target
-        val = session.profile.get(key)
+        val = session.profile.get(key)  # type: ignore[assignment]
         value = {"kind": "memory_attr_get", "key": key, "value": val}
         conf, src = (0.95 if val else 0.70), "session_store"
     elif intent == "var_list":

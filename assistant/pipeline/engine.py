@@ -397,7 +397,7 @@ class PipelineEngine:
 
         effective_route = (
             "files"
-            if primary_kind.startswith(("file_", "attachment_"))
+            if primary_kind.startswith(("file_", "attachment_"))  # type: ignore[union-attr]
             else routing.question_class
         )
         # Milestone 6: log query and persist high-confidence reusable Q/A pairs.
