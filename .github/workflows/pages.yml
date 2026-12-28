@@ -22,9 +22,11 @@ jobs:
 
       - name: Assemble the static site
         run: |
-          mkdir -p _site/static
+          mkdir -p _site/static _site/icons
           cp web/index.html _site/index.html
-          cp web/app.js web/markdown.js web/styles.css _site/static/
+          cp web/sw.js web/manifest.webmanifest _site/
+          cp web/icons/*.png _site/icons/
+          cp web/app.js web/markdown.js web/sse.js web/storage.js web/styles.css _site/static/
           ls -R _site
 
       - name: Upload the Pages artifact

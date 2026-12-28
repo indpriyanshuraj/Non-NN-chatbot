@@ -178,6 +178,9 @@ class AssistantApp:
 
         if self.config.web_dir.is_dir():
             app.router.add_get("/static/{filename:.+}", self.handle_static)
+            app.router.add_get("/sw.js", self.handle_service_worker)
+            app.router.add_get("/manifest.webmanifest", self.handle_manifest)
+            app.router.add_get("/icons/{filename:.+}", self.handle_icon)
         return app
 
     @web.middleware
@@ -208,6 +211,18 @@ class AssistantApp:
                 status=500,
                 headers={"X-Request-Id": request_id},
             )
+        if (
+            isinstance(resp, web.Response)
+            and not isinstance(resp, web.FileResponse)
+            and isinstance(resp.body, (bytes, bytearray))
+            and len(resp.body) > 512
+            and "gzip" in (request.headers.get("Accept-Encoding") or "")
+            and (resp.content_type or "").startswith(
+                ("text/", "application/json", "application/javascript")
+            )
+        ):
+            resp.enable_compression()
+
         elapsed_ms = (time.perf_counter() - started) * 1000.0
         resp.headers["X-Request-Id"] = request_id
         if request.path not in {"/health"}:
@@ -403,6 +418,19 @@ class AssistantApp:
         )
         return resp
 
+    def _serve_web_file(
+        self, request: web.Request, candidate: Path, *, cache_control: str
+    ) -> web.StreamResponse:
+        """Serve one file from web/ with an ETag, 304 support and cache headers."""
+        if not candidate.is_file():
+            raise web.HTTPNotFound(text="Not found")
+        stat = candidate.stat()
+        etag = f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+        headers = {"ETag": etag, "Cache-Control": cache_control}
+        if request.headers.get("If-None-Match") == etag:
+            return web.Response(status=304, headers=headers)
+        return web.FileResponse(candidate, headers=headers)
+
     async def handle_static(self, request: web.Request) -> web.StreamResponse:
         web_root = self.config.web_dir.resolve()
         rel = request.match_info["filename"]
@@ -411,9 +439,29 @@ class AssistantApp:
             candidate.relative_to(web_root)
         except ValueError:
             raise web.HTTPForbidden(text="Forbidden")
-        if not candidate.is_file():
-            raise web.HTTPNotFound(text="Not found")
-        return web.FileResponse(candidate)
+        return self._serve_web_file(request, candidate, cache_control="public, max-age=300")
+
+    async def handle_service_worker(self, request: web.Request) -> web.StreamResponse:
+        web_root = self.config.web_dir.resolve()
+        return self._serve_web_file(
+            request, web_root / "sw.js", cache_control="no-cache, must-revalidate"
+        )
+
+    async def handle_manifest(self, request: web.Request) -> web.StreamResponse:
+        web_root = self.config.web_dir.resolve()
+        return self._serve_web_file(
+            request, web_root / "manifest.webmanifest", cache_control="public, max-age=3600"
+        )
+
+    async def handle_icon(self, request: web.Request) -> web.StreamResponse:
+        web_root = self.config.web_dir.resolve()
+        rel = request.match_info["filename"]
+        candidate = (web_root / "icons" / rel).resolve()
+        try:
+            candidate.relative_to(web_root / "icons")
+        except ValueError:
+            raise web.HTTPForbidden(text="Forbidden")
+        return self._serve_web_file(request, candidate, cache_control="public, max-age=86400")
 
     async def handle_health(self, _request: web.Request) -> web.Response:
         cache_stats = self.cache.stats()

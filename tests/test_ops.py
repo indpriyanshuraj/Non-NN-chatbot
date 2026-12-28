@@ -139,3 +139,38 @@ class TestErrorMiddleware(AioHTTPTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStaticCachingAndPwa(AioHTTPTestCase):
+    async def get_application(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        cfg = Config(
+            host="127.0.0.1",
+            port=8080,
+            data_dir=Path(self._tmp.name),
+            web_dir=REPO_ROOT / "web",
+        )
+        self._assistant_app = AssistantApp(cfg)
+        return self._assistant_app.web_app
+
+    async def tearDownAsync(self) -> None:
+        await super().tearDownAsync()
+        self._tmp.cleanup()
+
+    async def test_pwa_files_are_served(self) -> None:
+        for path in ("/manifest.webmanifest", "/sw.js", "/icons/icon-192.png"):
+            resp = await self.client.get(path)
+            self.assertEqual(resp.status, 200, path)
+
+    async def test_static_etag_returns_304(self) -> None:
+        first = await self.client.get("/static/app.js")
+        self.assertEqual(first.status, 200)
+        etag = first.headers.get("ETag")
+        self.assertTrue(etag)
+        second = await self.client.get("/static/app.js", headers={"If-None-Match": etag})
+        self.assertEqual(second.status, 304)
+
+    async def test_json_is_gzipped_when_accepted(self) -> None:
+        resp = await self.client.get("/health", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(resp.status, 200)
+        self.assertEqual(resp.headers.get("Content-Encoding"), "gzip")

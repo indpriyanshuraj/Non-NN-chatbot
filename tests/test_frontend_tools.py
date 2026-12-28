@@ -48,11 +48,34 @@ class TestFrontendClientTools(unittest.TestCase):
         for symbol in ("showSendFailure", "retrySend", "autoRetry", "retry-select"):
             self.assertIn(symbol, self.js + self.html)
 
+    def test_pwa_assets_exist(self) -> None:
+        web = REPO_ROOT / "web"
+        self.assertTrue((web / "manifest.webmanifest").is_file())
+        self.assertTrue((web / "sw.js").is_file())
+        self.assertTrue((web / "icons" / "icon-192.png").is_file())
+        self.assertTrue((web / "icons" / "icon-512.png").is_file())
+        manifest = (web / "manifest.webmanifest").read_text(encoding="utf-8")
+        self.assertIn('"display": "standalone"', manifest)
+        sw = (web / "sw.js").read_text(encoding="utf-8")
+        self.assertIn("caches.open", sw)
+        self.assertIn('p.startsWith("/api/")', sw)
+        self.assertIn('rel="manifest"', self.html)
+        self.assertIn('navigator.serviceWorker.register("sw.js")', self.js)
+
+    def test_modules_are_separate(self) -> None:
+        web = REPO_ROOT / "web"
+        self.assertTrue((web / "sse.js").is_file())
+        self.assertTrue((web / "storage.js").is_file())
+        self.assertIn('from "./sse.js"', self.js)
+        self.assertIn('from "./storage.js"', self.js)
+        self.assertIn("readSession", self.js)
+
     def test_pages_workflow_exists(self) -> None:
         pages = (REPO_ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
         self.assertIn("actions/deploy-pages", pages)
         self.assertIn("actions/upload-pages-artifact", pages)
-        self.assertIn("cp web/app.js web/markdown.js web/styles.css _site/static/", pages)
+        self.assertIn("cp web/app.js web/markdown.js web/sse.js web/storage.js web/styles.css _site/static/", pages)
+        self.assertIn("cp web/sw.js web/manifest.webmanifest _site/", pages)
 
 
 if __name__ == "__main__":

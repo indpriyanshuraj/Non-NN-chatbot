@@ -67,6 +67,25 @@ python3 -m unittest discover -s tests -v
 ```
 
 
+## PWA and frontend modules
+
+`web/manifest.webmanifest`, `web/sw.js` and `web/icons/` make the UI installable
+and offline-capable: the service worker caches the app shell (index, modules,
+styles, icons) and never caches `/api/*`, `/health`, `/stream` or `/events/*`.
+
+The frontend is split into small ES modules:
+
+| Module | Responsibility |
+|---|---|
+| `static/app.js` | UI wiring and state |
+| `static/markdown.js` | Safe markdown rendering |
+| `static/sse.js` | Incremental SSE parser for the streaming transports |
+| `static/storage.js` | `localStorage` preferences and `sessionStorage` drafts |
+
+The composer draft is kept in `sessionStorage` per chat, so it survives a reload
+but not closing the tab. After each reply the UI makes one session request
+instead of three, and static files are served with an ETag (304) and gzip.
+
 ## Operations
 
 | Flag | Purpose |

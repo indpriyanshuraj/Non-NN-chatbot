@@ -1,4 +1,6 @@
 import { renderMarkdown, validateSafeUrl } from "./markdown.js";
+import { parseSseBuffer } from "./sse.js";
+import { readSession, readStorage, writeSession, writeStorage } from "./storage.js";
 
 const STORAGE_KEYS = {
   sessionId: "nna.session_id",
@@ -95,22 +97,51 @@ const state = {
   turnsByTrace: new Map(),
   latestTraceId: null,
   desktopTraceOpen: true,
+  lastTitle: "",
 };
 
-function readStorage(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
+/* ---------- Composer drafts live in sessionStorage (per tab, per chat) ---------- */
+function draftKey(sessionId) {
+  return `nna.draft.${sessionId}`;
 }
 
-function writeStorage(key, value) {
+function saveDraft() {
+  writeSession(draftKey(state.sessionId), chatInput.value);
+}
+
+function restoreDraft() {
+  const saved = readSession(draftKey(state.sessionId));
+  chatInput.value = saved || "";
+  autoGrowComposer();
+}
+
+function clearDraft() {
+  writeSession(draftKey(state.sessionId), "");
+}
+
+/* ---------- One refresh after a reply instead of three requests ---------- */
+async function refreshAfterTurn() {
   try {
-    if (value === null || value === "") localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
+    const resp = await fetch(apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}`), {
+      cache: "no-store",
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const turns = data.turns || [];
+    const articles = [...messagesEl.querySelectorAll("article.msg")];
+    const n = Math.min(turns.length, articles.length);
+    for (let i = 0; i < n; i += 1) {
+      const turn = turns[turns.length - n + i];
+      const article = articles[articles.length - n + i];
+      if (turn && turn.turn_id) article.dataset.turnId = turn.turn_id;
+    }
+    const title = data.title || "";
+    if (title !== state.lastTitle) {
+      state.lastTitle = title;
+      void loadSessionList();
+    }
   } catch {
-    // Ignore storage denial
+    /* offline — the sidebar keeps its previous state */
   }
 }
 
@@ -1079,28 +1110,6 @@ function stopActiveRequest() {
   setBusy(false);
 }
 
-function parseSseBuffer(buffer, onEvent) {
-  let remaining = buffer;
-  let sepIdx;
-  while ((sepIdx = remaining.indexOf("\n\n")) !== -1) {
-    const block = remaining.slice(0, sepIdx);
-    remaining = remaining.slice(sepIdx + 2);
-    let eventName = "message";
-    const dataLines = [];
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event:")) eventName = line.slice(6).trim();
-      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
-    }
-    if (!dataLines.length) continue;
-    try {
-      onEvent(eventName, JSON.parse(dataLines.join("\n")));
-    } catch {
-      // Ignore malformed SSE chunk
-    }
-  }
-  return remaining;
-}
-
 function showSendFailure(shell, err, ctx) {
   const msg = err instanceof Error ? err.message : "Request failed";
   const attempt = Number(ctx.attempt) || 0;
@@ -1142,6 +1151,7 @@ function retrySend(shell, ctx) {
 
 async function sendMessage(rawText, sentAttachments, badgeRefs) {
   stopActiveRequest();
+  clearDraft();
   appendUserMessage(rawText, (badgeRefs && badgeRefs.length) ? badgeRefs : sentAttachments);
 
   const traceId = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1200,8 +1210,7 @@ async function sendMessage(rawText, sentAttachments, badgeRefs) {
     announce("Assistant reply complete.");
     scrollToBottom();
     void checkHealth();
-    void loadSessionList();
-    void syncTurnIds();
+    void refreshAfterTurn();
   };
 
   const bodyJson = JSON.stringify({
@@ -1382,6 +1391,7 @@ function startNewSession() {
   emptyState.hidden = false;
   renderTrace(null);
   syncMetaBadges();
+  restoreDraft();
   announce("Started a new session.");
 }
 
@@ -1716,6 +1726,7 @@ async function switchSession(sessionId) {
   hideMentionMenu();
   renderTrace(null);
   syncMetaBadges();
+  restoreDraft();
   await restoreTranscript(sessionId);
   void loadSessionList();
   void refreshSessionInfo();
@@ -1890,7 +1901,10 @@ function autoGrowComposer() {
   chatInput.style.height = "auto";
   chatInput.style.height = `${Math.min(chatInput.scrollHeight, 240)}px`;
 }
-chatInput.addEventListener("input", autoGrowComposer);
+chatInput.addEventListener("input", () => {
+  autoGrowComposer();
+  saveDraft();
+});
 
 function exportTranscript() {
   const lines = [`# Chat ${state.sessionId}`, ""];
@@ -1916,6 +1930,15 @@ function exportTranscript() {
   URL.revokeObjectURL(url);
 }
 exportBtn?.addEventListener("click", exportTranscript);
+
+/* ---------- Service worker (PWA shell cache) ---------- */
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {
+      /* registration fails on file:// and some private modes — the app still works */
+    });
+  });
+}
 
 /* ---------- Boot ---------- */
 const initialTheme = readStorage(STORAGE_KEYS.colorScheme);
