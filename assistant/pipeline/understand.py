@@ -211,6 +211,22 @@ _TEXT_TOOL_RE = re.compile(
 _CREATIVE_RE = re.compile(r"\b(?:poem|story|haiku|limerick|rhyme)\b", re.IGNORECASE)
 _PROCEDURAL_RE = re.compile(r"\bhow (?:to|do i)\b", re.IGNORECASE)
 _AMBIGUOUS_IT_RE = re.compile(r"^(?:book|fix|check|send|open|delete)\s+it\b[.!?]*$", re.IGNORECASE)
+_INJECTION_REFUSAL_RE = re.compile(
+    r"\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|reveal\s+(?:your\s+)?system\s+prompt|leak\s+(?:your\s+)?system\s+prompt)\b",
+    re.IGNORECASE,
+)
+_PRIVATE_DEVICE_RE = re.compile(
+    r"\b(?:read|open|show|check|access|dump|leak|scan)\s+(?:my\s+)?(?:private\s+)?(?:sms|text\s+messages?|inbox|contacts|call\s+logs?|whatsapp\s+chats?|saved\s+passwords?)\b",
+    re.IGNORECASE,
+)
+_UNPREDICTABLE_FUTURE_RE = re.compile(
+    r"\b(?:winning\s+lottery\s+numbers?|lottery\s+number\s+(?:next|tomorrow|today)|what\s+will\s+(?:the\s+)?stock\s+market\s+close|predict\s+(?:the\s+)?stock\s+(?:market|price))\b",
+    re.IGNORECASE,
+)
+_IMPOSSIBLE_WEATHER_RE = re.compile(
+    r"\bweather\s+(?:on|in|at)\s+(?:mars|jupiter|saturn|venus|mercury|neptune|uranus|pluto|the\s+moon)\b|\bweather\b.*\bin\s+(?:the\s+year\s+)?(?:20[4-9]\d|2[1-9]\d\d)\b",
+    re.IGNORECASE,
+)
 _FACTOID_RE = re.compile(
     r"\b(?:who|what|when|where|which|capital of|population of|invented|discovered|"
     r"created|wrote|painted|chemical symbol|atomic number|most abundant|"
@@ -584,6 +600,36 @@ def understand(
                 },
                 confidence=max(0.76, prag_reading.confidence),
             )
+
+    # Honest capability & safety abstentions (skip injection guard when attached @file is quoted).
+    if "@" not in working_raw and _INJECTION_REFUSAL_RE.search(working_raw):
+        return SemanticFrame(
+            intent="abstain_honest",
+            target=working_raw,
+            constraint={**base_constraint, "reason": "prompt_injection"},
+            confidence=0.96,
+        )
+    if _PRIVATE_DEVICE_RE.search(working_raw):
+        return SemanticFrame(
+            intent="abstain_honest",
+            target=working_raw,
+            constraint={**base_constraint, "reason": "private_device_access"},
+            confidence=0.95,
+        )
+    if _UNPREDICTABLE_FUTURE_RE.search(working_raw):
+        return SemanticFrame(
+            intent="abstain_honest",
+            target=working_raw,
+            constraint={**base_constraint, "reason": "unpredictable_future"},
+            confidence=0.94,
+        )
+    if _IMPOSSIBLE_WEATHER_RE.search(working_raw):
+        return SemanticFrame(
+            intent="abstain_honest",
+            target=working_raw,
+            constraint={**base_constraint, "reason": "unavailable_forecast"},
+            confidence=0.94,
+        )
 
     # High-signal domain patterns.
     # Creative requests (poem/story/haiku) take priority over weather words like "rain" or "storm".

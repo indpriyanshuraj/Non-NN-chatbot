@@ -101,7 +101,11 @@ def analyze_pragmatics(text: str) -> PragmaticReading:
     hyper_hit = _HYPERBOLE_RE.search(raw)
 
     # Disproportion rule (build-plan §11.3): effort + break (+ quantities/time).
-    if (qty >= 2 and (eff or brk)) or (eff and brk and qty >= 1):
+    short_dur_hit = re.search(
+        r"\blasts?\s+(?:only\s+|barely\s+)?(?:\d+|one|two|three|four|five|six|ten|a\s+few)\s+(?:seconds?|minutes?|mins?)\b.*\b(?:when|every\s+time|just\s+as|actually\s+need)\b",
+        low,
+    )
+    if (qty >= 2 and (eff or brk)) or (eff and brk and qty >= 1) or short_dur_hit:
         return PragmaticReading(
             cue="disproportion_effort",
             positive_hits=pos,

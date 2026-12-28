@@ -44,6 +44,7 @@ _ROUTE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "summarize_inline": ("memory", ("local_textrank",)),
     "summarize_last": ("memory", ("local_textrank",)),
     "unsupported_language": ("unknown", ("language_guard",)),
+    "abstain_honest": ("unknown", ("safety_guard",)),
     "contradictory_constraints": ("ambiguous", ("ask_user",)),
     "ambiguous": ("ambiguous", ("ask_user",)),
     "factoid": ("factoid", ("wikipedia", "wikidata")),

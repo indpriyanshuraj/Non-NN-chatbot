@@ -171,6 +171,15 @@ def realise(
             "which is not supported yet. Your original text was preserved without translation. "
             "If you can ask in English, I can process it with the English pipeline."
         )
+    if kind == "abstain_honest":
+        reason = data.get("reason", "unsupported")
+        msgs = {
+            "prompt_injection": "I cannot ignore my operating boundaries or expose hidden instructions. Ask a normal question instead.",
+            "private_device_access": "I cannot read your private SMS inbox, contacts, or personal device messages. You can paste or attach text directly with `@filename` if you want help analyzing it.",
+            "unpredictable_future": "I cannot predict future lottery numbers or stock-market closing prices — those are genuinely unpredictable, so I will not guess.",
+            "unavailable_forecast": "I cannot provide live weather forecasts for other planets or decades into the future. Ask for a city on Earth within the current forecast window.",
+        }
+        return msgs.get(reason, "I cannot answer that reliably, so I am abstaining rather than guessing.")
     if kind == "ambiguous":
         cands = [c for c in (data.get("candidates") or []) if c]
         if len(cands) >= 2:

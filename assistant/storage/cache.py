@@ -118,6 +118,8 @@ class CacheStore:
             pass
         conn.execute("PRAGMA busy_timeout=5000")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA cache_size=-8192")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS cache (

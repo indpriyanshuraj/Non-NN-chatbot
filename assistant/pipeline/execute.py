@@ -998,6 +998,12 @@ async def _run_single_task(
             "original": frame.target,
         }
         conf, src = 1.0, "language_guard"
+    elif intent == "abstain_honest":
+        value = {
+            "kind": "abstain_honest",
+            "reason": str(frame.constraint.get("reason") or "unsupported"),
+        }
+        conf, src = 0.0, "safety_guard"
     elif intent == "ambiguous":
         value = {
             "kind": "ambiguous",

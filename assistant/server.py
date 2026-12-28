@@ -532,6 +532,7 @@ class AssistantApp:
                 "models_disk_bytes": load_language_layer().disk_bytes,
             },
             "adapters": self.sources.status(),
+            "event_loop": __import__("assistant.uvloop_setup", fromlist=["uvloop_status"]).uvloop_status(),
             "models": __import__("assistant.models", fromlist=["list_model_profiles"]).list_model_profiles(),
             "extractors": extractor_status(),
             "cache": cache_stats,

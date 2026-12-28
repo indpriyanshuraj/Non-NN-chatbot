@@ -58,6 +58,10 @@ class SessionStore:
             conn.execute("PRAGMA journal_mode=DELETE")
         conn.execute("PRAGMA busy_timeout=5000")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA cache_size=-4096")
+        if str(self.db_path) != ":memory:":
+            conn.execute("PRAGMA mmap_size=33554432")  # 32 MB shared OS page cache
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS sessions (

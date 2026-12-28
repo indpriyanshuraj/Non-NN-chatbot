@@ -24,11 +24,22 @@ class TestUvloopSetup(unittest.TestCase):
         os.environ["ASSISTANT_UVLOOP"] = "0"
         try:
             self.assertFalse(uvloop_setup.install_uvloop())
+            st = uvloop_setup.uvloop_status()
+            self.assertEqual(st["backend"], "asyncio")
+            self.assertIn("ASSISTANT_UVLOOP=0", st["reason"])
         finally:
             if old is None:
                 os.environ.pop("ASSISTANT_UVLOOP", None)
             else:
                 os.environ["ASSISTANT_UVLOOP"] = old
+
+    def test_status_reports_diagnostics(self) -> None:
+        uvloop_setup.install_uvloop()
+        st = uvloop_setup.uvloop_status()
+        self.assertIn(st["backend"], {"asyncio", "uvloop"})
+        self.assertIsInstance(st["uvloop_present"], bool)
+        self.assertIsInstance(st["uvloop_installed"], bool)
+        self.assertTrue(st["reason"])
 
 
 class TestBuildExtensionsScript(unittest.TestCase):
