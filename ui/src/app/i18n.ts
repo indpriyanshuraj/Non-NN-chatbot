@@ -27,7 +27,7 @@ const en: Record<string, string> = {
   'nav.searchChats': 'Search chats…',
   'nav.back': 'Back to chat',
   'nav.jumpLatest': 'Jump to latest',
-  'composer.placeholder': 'Message… (Shift+Enter for newline)',
+  'composer.placeholder': 'Message…',
   'composer.send': 'Send',
   'composer.attach': 'Attach files',
   'composer.dictate': 'Dictate',

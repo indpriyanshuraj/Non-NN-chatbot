@@ -6,8 +6,8 @@
   "base": "",
   "lang": "en",
   "locale": "en-IN",
-  "themeColor": "#4f8cff",
-  "backgroundColor": "#12141a",
+  "themeColor": "#0a0a0a",
+  "backgroundColor": "#000000",
   "display": "standalone",
   "orientation": "any",
   "frozen": {

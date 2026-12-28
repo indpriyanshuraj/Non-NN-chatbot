@@ -38,14 +38,14 @@ export const BASE_DARK: ThemeVars = {
   '--bg': '#000000', '--surface': '#070707', '--surface2': '#0d0d0d', '--surface3': '#141414',
   '--border': '#1b1b1b', '--border2': '#262626',
   '--text': '#f2f2f2', '--dim': '#9a9a9a', '--faint': '#5c5c5c',
-  '--accent': '#7c5cff', '--accent-dim': '#2b2450', '--accent-text': '#b7a8ff',
+  '--accent': '#e6e6e6', '--accent-dim': '#2e2e2e', '--accent-text': '#ffffff',
   '--green': '#00d4aa', '--red': '#ff5470', '--amber': '#ffb454',
 };
 export const BASE_LIGHT: ThemeVars = {
   '--bg': '#f6f6fa', '--surface': '#ffffff', '--surface2': '#f1f1f7', '--surface3': '#e7e7f0',
   '--border': '#e3e3ec', '--border2': '#d3d3e0',
   '--text': '#17171f', '--dim': '#5b5b6c', '--faint': '#8b8b9c',
-  '--accent': '#6a48f0', '--accent-dim': '#d9d2ff', '--accent-text': '#5433d6',
+  '--accent': '#1a1a1a', '--accent-dim': '#e2e2e2', '--accent-text': '#111111',
   '--green': '#0f9d7a', '--red': '#d33a58', '--amber': '#b1741a',
 };
 

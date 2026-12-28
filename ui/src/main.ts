@@ -78,7 +78,8 @@ export function wireEvents() {
   $('#btnSettings').onclick = () => openSettings('appearance');
   $('#btnOthers').onclick = openOthers;
   $('#profBtn').onclick = openProfileMenu;
-  $('#wsBtn').onclick = openWorkspaceMenu;
+  const wsBtn = $('#wsBtn');
+  if (wsBtn) wsBtn.onclick = openWorkspaceMenu;
   const projBtn = $('#projBtn');
   if (projBtn) projBtn.onclick = openProjectMenu;
   $('#btnPalette').onclick = openPalette;
@@ -374,7 +375,6 @@ export async function startApp(profile, doc) {
   initTheme();
   // motion / contrast / link treatment are attributes on <html>; the CSS acts on them
   applyA11y();
-  setTourToast((m, k) => toast(m, k as any));
   applyA11yComponent();
   initI18n();
   await loadActivePack();
