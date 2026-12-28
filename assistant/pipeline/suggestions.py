@@ -1,8 +1,10 @@
-"""Follow-up suggestions derived from the conversation, not a fixed list.
+"""Follow-up suggestions grounded in what the turn actually contained.
 
-The chips under an answer are built from what the turn actually contained: the
-subject of the question, whether the answer has numbers, whether there are
-citations, and the route class.
+A suggestion is only offered when the answer supports it: "advantages and
+disadvantages" appears for a technology or process, not for a word definition;
+"what else did X do" only when the answer is about a person; "when did X begin"
+only when the answer has dates. Everything is derived from the question, the
+answer text, the citations and the route class.
 """
 
 from __future__ import annotations
@@ -25,18 +27,47 @@ _LEAD_IN = re.compile(
     re.IGNORECASE,
 )
 
+# A technology, system or process: the only case where "how it works" and
+# "advantages / disadvantages" are sensible follow-ups.
+_TECH_TERMS = (
+    "algorithm", "protocol", "encryption", "cipher", "system", "technology",
+    "technique", "method", "software", "hardware", "machine", "process",
+    "network", "framework", "architecture", "compiler", "database", "quantum",
+    "blockchain", "circuit", "operating system", "cryptography", "compression",
+)
 
-def _subject(question: str) -> str:
+_PERSON_HINTS = (
+    "was born", "born on", "is an american", "is an indian", "is a british",
+    "physicist", "scientist", "inventor", "mathematician", "philosopher",
+    "politician", "economist", "astronomer", "chemist", "biologist",
+)
+
+_DATE_RE = re.compile(r"\b(?:1[0-9]{3}|20[0-9]{2})\b")
+_NUMBER_RE = re.compile(r"\d")
+
+
+def _subject(question: str, citations: list[Any] | None = None) -> str:
     """The noun phrase the question is about, trimmed to something chip-sized."""
     q = question.strip().rstrip("?.! ")
     q = _LEAD_IN.sub("", q)
+    # "who invented the telephone" -> "the telephone"
+    q = re.sub(
+        r"^(?:invented|discovered|created|wrote|painted|founded|designed|developed|composed|directed|proposed|made|built)\s+",
+        "",
+        q,
+        flags=re.IGNORECASE,
+    )
     q = re.sub(r"^(?:the|a|an)\s+", "", q, flags=re.IGNORECASE)
-    # A proper noun inside the question (India, Newton, Junagadh) is the best subject.
     proper = [w for w in re.findall(r"\b[A-Z][a-zA-Z]{2,}\b", q)]
     if proper:
         return proper[-1][:48]
     words = [w for w in re.split(r"\s+", q) if w]
     if not words:
+        # Fall back to the citation title when the question has no noun phrase.
+        for c in citations or []:
+            title = str(getattr(c, "title", "") or "")
+            if title:
+                return title[:48]
         return ""
     keep: list[str] = []
     for w in words[:6]:
@@ -48,6 +79,18 @@ def _subject(question: str) -> str:
     return " ".join(keep).strip(" ,")[:48]
 
 
+def _features(answer: str) -> dict[str, bool]:
+    """What the answer text is actually about."""
+    low = answer.casefold()
+    return {
+        "tech": any(term in low for term in _TECH_TERMS),
+        "person": any(hint in low for hint in _PERSON_HINTS),
+        "dates": bool(_DATE_RE.search(answer)),
+        "numbers": bool(_NUMBER_RE.search(answer)),
+        "steps": bool(re.search(r"\b(?:first|then|next|finally|step\s*\d)\b", low)),
+    }
+
+
 def build_suggestions(
     *,
     question: str,
@@ -55,38 +98,60 @@ def build_suggestions(
     route_class: str,
     citations: list[Any] | None = None,
 ) -> list[str]:
-    """Up to three follow-ups that fit this specific turn."""
+    """Up to three follow-ups that this specific answer supports."""
     out: list[str] = []
-    subject = _subject(question)
     cites = citations or []
+    subject = _subject(question, cites)
+    feats = _features(answer)
 
-    if subject and route_class in {"factoid", "definition", "place", "comparison"}:
-        out.append(f"Tell me more about {subject}")
-    if route_class == "definition" and subject:
-        out.append(f"Use {subject} in a sentence")
+    def add(line: str) -> None:
+        if line and line not in out and len(out) < 3:
+            out.append(line)
+
     if route_class == "computation":
-        out.append("Show the steps")
-        out.append("Try another number")
-    if route_class == "tools":
-        out.append("Try another input")
-    if route_class in {"joke", "fun", "creative"}:
-        out.append("Another one")
-    if route_class in {"news", "live_data"}:
-        out.append("What about tomorrow?")
-    if route_class == "multi":
-        out.append("Go deeper on the first one")
+        add("Show the steps")
+        add("Try another number")
+    elif route_class == "tools":
+        add("Try another input")
+    elif route_class in {"joke", "fun", "creative"}:
+        add("Another one")
+    elif route_class in {"news", "live_data"}:
+        add("What about tomorrow?")
+    elif route_class == "multi":
+        add("Go deeper on the first one")
+    elif route_class == "suggest":
+        add("Give me more like these")
+        add("Pick one and explain it")
+    elif route_class == "definition":
+        if subject:
+            add(f"Use {subject} in a sentence")
+            add(f"What is the opposite of {subject}?")
+    elif subject:
+        # A person, a technology, a dated subject or a plain factoid each get the
+        # follow-ups that fit what the answer actually said.
+        if feats["person"]:
+            add(f"What else did {subject} do?")
+        if feats["tech"]:
+            add(f"How does {subject} work?")
+            add(f"What are the disadvantages of {subject}?")
+        if feats["dates"]:
+            if feats["person"] and "born" in answer.casefold():
+                add(f"When was {subject} born?")
+            elif feats["tech"]:
+                add(f"When was {subject} created?")
+            else:
+                add(f"What is the history of {subject}?")
+        add(f"Tell me more about {subject}")
+
     if cites:
-        out.append("Where did you read that?")
-    if re.search(r"\d", answer) and "Show the steps" not in out:
-        out.append("Explain the numbers")
-    if subject and route_class in {"factoid", "definition"}:
-        out.append(f"Why does {subject} matter?")
-    if not out and subject:
-        out.append(f"What else do you know about {subject}?")
+        add("Where did you read that?")
+    if feats["numbers"] and route_class not in {"computation"}:
+        add("Explain the numbers")
+    if feats["steps"]:
+        add("Walk me through the steps")
 
     for generic in ("Explain that more simply", "Give me an example", "What should I ask next?"):
         if len(out) >= 3:
             break
-        if generic not in out:
-            out.append(generic)
+        add(generic)
     return out[:3]
