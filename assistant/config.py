@@ -158,6 +158,14 @@ def default_source_policies() -> dict[str, SourcePolicy]:
             stale_ttl_seconds=30 * day,
             requires_user_agent=True,
         ),
+        "duckduckgo": SourcePolicy(
+            name="duckduckgo",
+            rate_per_sec=0.5,
+            burst=2,
+            max_concurrent=2,
+            ttl_seconds=7 * day,
+            stale_ttl_seconds=30 * day,
+        ),
         "open_library": SourcePolicy(
             name="open_library",
             rate_per_sec=1.0,
@@ -187,7 +195,7 @@ class Config:
     request_deadline_ms: int = 10000
     max_tasks_per_plan: int = 5
     max_retries_per_task: int = 2
-    max_reply_words: int = 350
+    max_reply_words: int = 500
     max_sse_tasks: int = 64
     sse_task_ttl_seconds: int = 300
     source_policies: dict[str, SourcePolicy] = field(

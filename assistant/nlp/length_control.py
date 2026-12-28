@@ -68,7 +68,7 @@ def compute_length_spec(
     *,
     source_words: int = 0,
     num_sections: int = 1,
-    default_max_words: int = 350,
+    default_max_words: int = 500,
     options: dict | None = None,
 ) -> LengthSpec:
     """Resolve user-requested or auto-scaled whole & per-section length caps."""

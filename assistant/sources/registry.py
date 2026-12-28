@@ -8,6 +8,7 @@ from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
 from assistant.sources.reference import (
     CrossrefClient,
+    DuckDuckGoClient,
     FrankfurterClient,
     JokeClient,
     OpenLibraryClient,
@@ -32,6 +33,7 @@ class SourceRegistry:
     joke: JokeClient | None = None
     crossref: CrossrefClient | None = None
     open_library: OpenLibraryClient | None = None
+    duckduckgo: DuckDuckGoClient | None = None
 
     def status(self) -> dict[str, bool]:
         return {
@@ -47,4 +49,5 @@ class SourceRegistry:
             "joke": self.joke is not None,
             "crossref": self.crossref is not None,
             "open_library": self.open_library is not None,
+            "duckduckgo": self.duckduckgo is not None,
         }

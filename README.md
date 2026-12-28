@@ -129,7 +129,8 @@ no SSE): `initialize`, `notifications/initialized`, `ping`, `tools/list` and
 |---|---|
 | `maths` | `expression` |
 | `text_tool` | `text` (count, palindrome, anagram, transform, hash, emoji) |
-| `search` | `query`, `limit` (Wikipedia summaries) |
+| `define` | `word` (Wiktionary) |
+| `search` | `query`, `limit` (Wikipedia extracts, DuckDuckGo fallback) |
 | `news` | `topic`, `limit` (RSS/Atom headlines) |
 | `joke` | — |
 | `weather` | `place`, `day_offset` |

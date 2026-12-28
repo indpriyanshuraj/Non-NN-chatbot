@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 
 import asyncio
+import datetime as dt
 import time
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -250,30 +251,92 @@ NEWS_FEEDS: dict[str, str] = {
     "technology": "https://feeds.bbci.co.uk/news/technology/rss.xml",
     "science": "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml",
     "sport": "https://feeds.bbci.co.uk/sport/rss.xml",
+    "world-alt": "https://www.theguardian.com/world/rss",
+    "technology-alt": "https://feeds.arstechnica.com/arstechnica/index",
 }
 
 
-class JokeClient:
-    """Keyless joke API reader (JokeAPI v2, cached in batches of 10)."""
+JOKEAPI_SUNSET = dt.date(2027, 3, 1)  # JokeAPI v2 announced it stops working on this date
 
-    def __init__(
-        self,
-        http: HttpSourceClient,
-        *,
-        api_url: str = "https://v2.jokeapi.dev/joke/Any",
-        batch_size: int = 10,
-    ) -> None:
+
+class JokeClient:
+    """Keyless joke reader with a fallback chain.
+
+    1. icanhazdadjoke.com  (keyless, needs Accept: application/json)
+    2. chucknorris.io      (keyless, 16 categories)
+    3. JokeAPI v2          (keyless; announced to stop on 2027-03-01, skipped after that)
+
+    Every source is cached through its own policy key so one outage never takes
+    the joke command down.
+    """
+
+    def __init__(self, http: HttpSourceClient, *, include_jokeapi: bool | None = None) -> None:
         self.http = http
-        self.api_url = api_url
-        self.batch_size = max(1, min(10, batch_size))
+        self.include_jokeapi = include_jokeapi
+
+    def _jokeapi_enabled(self) -> bool:
+        if self.include_jokeapi is not None:
+            return self.include_jokeapi
+        return dt.date.today() < JOKEAPI_SUNSET
 
     async def random_joke(self) -> dict[str, Any] | None:
+        errors: list[str] = []
+        chain = [("icanhazdadjoke", self._icanhazdadjoke), ("chucknorris", self._chucknorris)]
+        if self._jokeapi_enabled():
+            chain.append(("jokeapi", self._jokeapi))
+        for name, fn in chain:
+            try:
+                joke = await fn()
+                if joke:
+                    return joke
+            except SourceError as exc:
+                errors.append(f"{name}: {exc}")
+        if errors:
+            raise SourceError("No joke source answered (" + "; ".join(errors) + ")")
+        return None
+
+    async def _icanhazdadjoke(self) -> dict[str, Any] | None:
         res = await self.http.fetch_json(
             "joke",
-            self.api_url,
-            cache_query=f"joke:batch:{self.batch_size}",
+            "https://icanhazdadjoke.com/",
+            cache_query="joke:icanhazdadjoke",
+            headers={"Accept": "application/json"},
+        )
+        data = res.data
+        if not isinstance(data, dict) or not data.get("joke"):
+            raise SourceError("Unexpected icanhazdadjoke payload")
+        return {
+            "setup": str(data["joke"]).strip(),
+            "punchline": "",
+            "category": "dad",
+            "stale": res.stale,
+            "source": "icanhazdadjoke",
+        }
+
+    async def _chucknorris(self) -> dict[str, Any] | None:
+        res = await self.http.fetch_json(
+            "joke",
+            "https://api.chucknorris.io/jokes/random",
+            cache_query="joke:chucknorris",
+        )
+        data = res.data
+        if not isinstance(data, dict) or not data.get("value"):
+            raise SourceError("Unexpected chucknorris payload")
+        return {
+            "setup": str(data["value"]).strip(),
+            "punchline": "",
+            "category": "chuck-norris",
+            "stale": res.stale,
+            "source": "chucknorris",
+        }
+
+    async def _jokeapi(self) -> dict[str, Any] | None:
+        res = await self.http.fetch_json(
+            "joke",
+            "https://v2.jokeapi.dev/joke/Any",
+            cache_query="joke:jokeapi:batch",
             params={
-                "amount": self.batch_size,
+                "amount": 10,
                 "type": "twopart,single",
                 "blacklistFlags": "nsfw,religious,political,racist,sexist,explicit",
                 "safe-mode": "",
@@ -301,4 +364,39 @@ class JokeClient:
             "category": str(pick.get("category") or ""),
             "stale": res.stale,
             "source": "jokeapi",
+        }
+
+
+class DuckDuckGoClient:
+    """Keyless DuckDuckGo Instant Answer reader (no key, no signup)."""
+
+    def __init__(self, http: HttpSourceClient) -> None:
+        self.http = http
+
+    async def instant_answer(self, query: str) -> dict[str, Any] | None:
+        q = query.strip()
+        if not q:
+            return None
+        res = await self.http.fetch_json(
+            "duckduckgo",
+            "https://api.duckduckgo.com/",
+            cache_query=f"ddg:{q}",
+            params={"q": q, "format": "json", "no_html": "1", "skip_disambig": "1"},
+        )
+        data = res.data
+        if not isinstance(data, dict):
+            return None
+        abstract = str(data.get("AbstractText") or "").strip()
+        related = []
+        for item in (data.get("RelatedTopics") or [])[:5]:
+            if isinstance(item, dict) and item.get("Text"):
+                related.append({"text": str(item["Text"]), "url": str(item.get("FirstURL") or "")})
+        if not abstract and not related:
+            return None
+        return {
+            "heading": str(data.get("Heading") or ""),
+            "abstract": abstract,
+            "url": str(data.get("AbstractURL") or ""),
+            "related": related,
+            "stale": res.stale,
         }

@@ -49,6 +49,11 @@ def tool_catalogue() -> list[dict[str, Any]]:
             ),
         },
         {
+            "name": "define",
+            "description": "Dictionary definition of a word from Wiktionary.",
+            "inputSchema": _schema({"word": {"type": "string"}}, ["word"]),
+        },
+        {
             "name": "search",
             "description": "Search Wikipedia and return the top article summaries (the RAG path).",
             "inputSchema": _schema(
@@ -133,23 +138,46 @@ async def call_tool(name: str, arguments: dict[str, Any], *, sources: Any) -> di
         limit = int(arguments.get("limit") or 3)
         if not query:
             return _text("query is required", is_error=True)
-        if sources is None or sources.wikipedia is None:
-            return _text("Wikipedia is not available (offline mode)", is_error=True)
-        hits = await sources.wikipedia.search(query, limit=max(1, min(10, limit)))
-        if not hits:
-            return _text("No Wikipedia results.", is_error=True)
-        summaries = []
-        for hit in hits[:3]:
-            title = hit.get("title") or ""
-            page = await sources.wikipedia.summary(title)
-            summaries.append(
-                {
-                    "title": title,
-                    "url": (page or {}).get("url") or hit.get("url") or "",
-                    "extract": (page or {}).get("extract") or hit.get("snippet") or "",
-                }
-            )
-        return _json_content(summaries)
+        results: list[dict[str, Any]] = []
+        if sources is not None and sources.wikipedia is not None:
+            hits = await sources.wikipedia.search(query, limit=max(1, min(10, limit)))
+            for hit in hits[:3]:
+                title = hit.get("title") or ""
+                page = await sources.wikipedia.extract(title, chars=2500) or await sources.wikipedia.summary(title)
+                results.append(
+                    {
+                        "source": "wikipedia",
+                        "title": title,
+                        "url": (page or {}).get("url") or hit.get("url") or "",
+                        "extract": (page or {}).get("extract") or hit.get("snippet") or "",
+                    }
+                )
+        if not results and sources is not None and getattr(sources, "duckduckgo", None) is not None:
+            answer = await sources.duckduckgo.instant_answer(query)
+            if answer:
+                results.append(
+                    {
+                        "source": "duckduckgo",
+                        "title": answer.get("heading") or query,
+                        "url": answer.get("url") or "",
+                        "extract": answer.get("abstract") or "",
+                        "related": answer.get("related") or [],
+                    }
+                )
+        if not results:
+            return _text("No results.", is_error=True)
+        return _json_content(results)
+
+    if name == "define":
+        word = str(arguments.get("word") or "").strip()
+        if not word:
+            return _text("word is required", is_error=True)
+        if sources is None or sources.wiktionary is None:
+            return _text("Wiktionary is not available (offline mode)", is_error=True)
+        entry = await sources.wiktionary.define(word)
+        if not entry:
+            return _text(f"No definition found for {word}", is_error=True)
+        return _json_content(entry)
 
     if name == "news":
         topic = str(arguments.get("topic") or "top")
@@ -199,10 +227,18 @@ async def handle_jsonrpc(payload: Any, *, sources: Any) -> dict[str, Any] | None
     is_notification = "id" not in payload
 
     if method == "initialize":
+        params = payload.get("params") or {}
+        requested = params.get("protocolVersion") if isinstance(params, dict) else None
+        negotiated = str(requested) if isinstance(requested, str) and requested else MCP_PROTOCOL_VERSION
         result: Any = {
-            "protocolVersion": MCP_PROTOCOL_VERSION,
-            "capabilities": {"tools": {}},
+            "protocolVersion": negotiated,
+            "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
             "serverInfo": SERVER_INFO,
+            "instructions": (
+                "Non-NN Assistant: a classical-NLP assistant. Use search for Wikipedia/RAG answers, "
+                "maths for arithmetic and conversions, text_tool for string work, news for RSS headlines, "
+                "joke for a laugh, weather for forecasts and time for the local clock."
+            ),
         }
     elif method == "notifications/initialized":
         return None
@@ -210,6 +246,10 @@ async def handle_jsonrpc(payload: Any, *, sources: Any) -> dict[str, Any] | None
         result = {}
     elif method == "tools/list":
         result = {"tools": tool_catalogue()}
+    elif method == "resources/list":
+        result = {"resources": []}
+    elif method == "prompts/list":
+        result = {"prompts": []}
     elif method == "tools/call":
         params = payload.get("params") or {}
         name = str(params.get("name") or "")
