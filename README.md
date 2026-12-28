@@ -86,3 +86,15 @@ status 500 instead of an empty page.
 `scripts/install_termux.sh` installs the packages, takes a wake lock and starts
 the daemon on port 8080. CI (`.github/workflows/ci.yml`) runs the unit tests,
 mypy and a smoke start of the daemon on every push.
+
+
+## GitHub Pages UI
+
+`.github/workflows/pages.yml` publishes `web/` to GitHub Pages on every push to
+`main`, with the assets under `static/` so the page works on a project subpath.
+Enable it once in the repository settings: **Settings → Pages → Build and
+deployment → Source: GitHub Actions**.
+
+Pages is static, so there is no backend on that origin. The UI shows the offline
+banner and explains how to point it at your daemon: open **Settings → Backend
+URL** and enter the address (for example `http://127.0.0.1:8080`).

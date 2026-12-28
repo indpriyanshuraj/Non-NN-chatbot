@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light dark">
   <script>try{var t=localStorage.getItem("color-scheme");if(t==="light"||t==="dark")document.querySelector('meta[name="color-scheme"]').content=t;}catch(e){}</script>
   <title>Non-NN Assistant</title>
-  <link rel="stylesheet" href="/static/styles.css">
-  <script type="module" src="/static/app.js"></script>
+  <link rel="stylesheet" href="static/styles.css">
+  <script type="module" src="static/app.js"></script>
 </head>
 <body>
   <div class="app-shell" id="app-shell">
@@ -57,8 +57,8 @@
 
       <div class="offline-banner" id="offline-banner" role="status" aria-live="polite" hidden>
         <div class="offline-copy">
-          <strong>Backend not running.</strong>
-          <span>Start the daemon with <code>python3 -m assistant --port 8080</code> and retry.</span>
+          <strong>Backend not reachable.</strong>
+          <span>Start the daemon with <code>python3 -m assistant --port 8080</code> and retry. On GitHub Pages there is no backend on this origin — open <em>Settings → Backend URL</em> and point it at your daemon (for example <code>http://127.0.0.1:8080</code>).</span>
         </div>
         <button type="button" class="btn btn-subtle" id="retry-health-btn">Retry</button>
       </div>
@@ -198,6 +198,17 @@
           <option value="newline">Insert newline on Enter (use Send button)</option>
         </select>
         <p class="field-hint">Tip: attach up to 10 text/code or <code>.docx</code> files per session (saved across turns) and use <code>@filename</code> to summarize, query, diff, or compare (<code>@a.md vs @b.md</code>).</p>
+      </fieldset>
+
+      <fieldset class="setting-group">
+        <legend>Retries</legend>
+        <label class="field-label" for="retry-select">Automatic retry when a message fails to send</label>
+        <select id="retry-select">
+          <option value="0">Off — show the error only</option>
+          <option value="1">Retry once</option>
+          <option value="2">Retry twice (recommended)</option>
+        </select>
+        <p class="field-hint">Failed messages always show a Retry button; this only controls the automatic attempts with a short backoff.</p>
       </fieldset>
 
       <fieldset class="setting-group">

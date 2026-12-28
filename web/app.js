@@ -1,10 +1,11 @@
-import { renderMarkdown, validateSafeUrl } from "/static/markdown.js";
+import { renderMarkdown, validateSafeUrl } from "./markdown.js";
 
 const STORAGE_KEYS = {
   sessionId: "nna.session_id",
   transport: "nna.transport",
   backendUrl: "nna.backend_url",
   enterBehavior: "nna.enter_behavior",
+  autoRetry: "nna.auto_retry",
   colorScheme: "color-scheme",
 };
 
@@ -62,6 +63,7 @@ const settingsOpenBtn = document.getElementById("settings-open");
 const themeRadios = document.querySelectorAll('input[name="theme"]');
 const themeSystemLabel = document.getElementById("theme-system-label");
 const enterBehaviorSelect = document.getElementById("enter-behavior-select");
+const retrySelect = document.getElementById("retry-select");
 const transportSelect = document.getElementById("transport-select");
 const backendUrlInput = document.getElementById("backend-url");
 const backendUrlError = document.getElementById("backend-url-error");
@@ -83,6 +85,7 @@ const state = {
   transport: readStorage(STORAGE_KEYS.transport) || "fetch-stream",
   backendUrl: readStorage(STORAGE_KEYS.backendUrl) || "",
   enterBehavior: readStorage(STORAGE_KEYS.enterBehavior) || "send",
+  autoRetry: Number(readStorage(STORAGE_KEYS.autoRetry) ?? 2),
   attachments: [], // [{ name, mime, size, text }]
   mentionMatches: [],
   mentionIndex: 0,
@@ -1098,6 +1101,45 @@ function parseSseBuffer(buffer, onEvent) {
   return remaining;
 }
 
+function showSendFailure(shell, err, ctx) {
+  const msg = err instanceof Error ? err.message : "Request failed";
+  const attempt = Number(ctx.attempt) || 0;
+  const willRetry = state.autoRetry > attempt;
+  renderMarkdown(
+    shell.body,
+    `Could not reach the backend (\`${msg}\`).\n\n` +
+      `If you are on GitHub Pages there is no backend on this origin — open **Settings → Backend URL** and set it to your daemon, for example \`http://127.0.0.1:8080\`.`,
+  );
+  const meta = document.createElement("div");
+  meta.className = "msg-meta";
+  meta.appendChild(makePill("error", "fail"));
+  if (willRetry) meta.appendChild(makePill(`retrying ${attempt + 1}/${state.autoRetry}`));
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.className = "meta-btn";
+  retryBtn.textContent = "Retry";
+  retryBtn.addEventListener("click", () => retrySend(shell, { ...ctx, attempt: 0 }));
+  meta.appendChild(retryBtn);
+  shell.meta.replaceChildren(meta);
+  if (willRetry) {
+    const delay = 800 * 2 ** attempt;
+    setTimeout(() => {
+      if (shell.article && shell.article.isConnected) {
+        retrySend(shell, { ...ctx, attempt: attempt + 1 });
+      }
+    }, delay);
+  }
+}
+
+function retrySend(shell, ctx) {
+  if (!shell.article || !shell.article.isConnected) return;
+  const userArticle = shell.article.previousElementSibling;
+  shell.article.remove();
+  if (userArticle && userArticle.classList.contains("msg-user")) userArticle.remove();
+  state.turnsByTrace.delete(ctx.traceId);
+  void sendMessage(ctx.rawText, ctx.sentAttachments);
+}
+
 async function sendMessage(rawText, sentAttachments, badgeRefs) {
   stopActiveRequest();
   appendUserMessage(rawText, (badgeRefs && badgeRefs.length) ? badgeRefs : sentAttachments);
@@ -1241,12 +1283,12 @@ async function sendMessage(rawText, sentAttachments, badgeRefs) {
     if (err && err.name === "AbortError") {
       renderMarkdown(shell.body, streamedAnswer ? `${streamedAnswer}\n\n*(stopped)*` : "*(stopped)*");
     } else {
-      const msg = err instanceof Error ? err.message : "Request failed";
-      renderMarkdown(
-        shell.body,
-        `Could not reach the backend (\`${msg}\`). Check that \`python3 -m assistant --port 8080\` is running.`,
-      );
-      shell.meta.replaceChildren(makePill("error", "fail"));
+      showSendFailure(shell, err, {
+        rawText,
+        sentAttachments,
+        traceId,
+        attempt: 0,
+      });
       void checkHealth();
     }
   } finally {
@@ -1482,9 +1524,11 @@ saveSettingsBtn.addEventListener("click", () => {
 
   state.transport = transportSelect.value;
   state.enterBehavior = enterBehaviorSelect.value;
+  state.autoRetry = Number(retrySelect?.value || 0);
   writeStorage(STORAGE_KEYS.backendUrl, state.backendUrl);
   writeStorage(STORAGE_KEYS.transport, state.transport);
   writeStorage(STORAGE_KEYS.enterBehavior, state.enterBehavior);
+  writeStorage(STORAGE_KEYS.autoRetry, String(state.autoRetry));
 
   const selectedTheme = document.querySelector('input[name="theme"]:checked')?.value || "system";
   applyThemeOverride(selectedTheme);
@@ -1879,6 +1923,7 @@ updateSystemThemeLabel();
 applyThemeOverride(initialTheme === "light" || initialTheme === "dark" ? initialTheme : "system");
 transportSelect.value = state.transport;
 enterBehaviorSelect.value = state.enterBehavior;
+if (retrySelect) retrySelect.value = String(state.autoRetry);
 backendUrlInput.value = state.backendUrl;
 syncMetaBadges();
 syncTraceMode();

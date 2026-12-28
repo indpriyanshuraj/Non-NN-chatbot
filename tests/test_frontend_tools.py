@@ -38,6 +38,22 @@ class TestFrontendClientTools(unittest.TestCase):
         self.assertIn("text/markdown", self.js)
         self.assertIn("URL.createObjectURL", self.js)
 
+    def test_assets_are_relative_so_pages_subpath_works(self) -> None:
+        self.assertIn('href="static/styles.css"', self.html)
+        self.assertIn('src="static/app.js"', self.html)
+        self.assertNotIn('"/static/', self.html)
+        self.assertIn('from "./markdown.js"', self.js)
+
+    def test_failed_send_offers_retry_and_auto_retry(self) -> None:
+        for symbol in ("showSendFailure", "retrySend", "autoRetry", "retry-select"):
+            self.assertIn(symbol, self.js + self.html)
+
+    def test_pages_workflow_exists(self) -> None:
+        pages = (REPO_ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
+        self.assertIn("actions/deploy-pages", pages)
+        self.assertIn("actions/upload-pages-artifact", pages)
+        self.assertIn("cp web/app.js web/markdown.js web/styles.css _site/static/", pages)
+
 
 if __name__ == "__main__":
     unittest.main()
