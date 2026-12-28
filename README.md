@@ -117,3 +117,20 @@ deployment → Source: GitHub Actions**.
 Pages is static, so there is no backend on that origin. The UI shows the offline
 banner and explains how to point it at your daemon: open **Settings → Backend
 URL** and enter the address (for example `http://127.0.0.1:8080`).
+
+
+## MCP tools
+
+`POST /mcp` speaks the Model Context Protocol over JSON-RPC 2.0 (Streamable HTTP,
+no SSE): `initialize`, `notifications/initialized`, `ping`, `tools/list` and
+`tools/call`. Any MCP client can point at `http://127.0.0.1:8080/mcp`.
+
+| Tool | Arguments |
+|---|---|
+| `maths` | `expression` |
+| `text_tool` | `text` (count, palindrome, anagram, transform, hash, emoji) |
+| `search` | `query`, `limit` (Wikipedia summaries) |
+| `news` | `topic`, `limit` (RSS/Atom headlines) |
+| `joke` | — |
+| `weather` | `place`, `day_offset` |
+| `time` | — |

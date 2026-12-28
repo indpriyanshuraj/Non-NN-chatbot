@@ -530,6 +530,12 @@ const PANES: Record<SectionId, () => HTMLElement> = {
     srvWrap.appendChild(server);
     wrap.appendChild(srvWrap);
     wrap.appendChild(note('Leave blank to answer with the built-in local engine. With a server URL set, each message is sent to <code>/answer</code> on the Non-NN Assistant daemon.'));
+    const mcpUrl = (state.settings.serverBase || 'http://127.0.0.1:8080').replace(/\/+$/, '') + '/mcp';
+    const mcpNote = el('div', 'pane-sec', 'MCP endpoint');
+    const mcpRow = el('div', 'tool-row');
+    mcpRow.innerHTML = '<span class="tr-name">' + esc(mcpUrl) + '</span><span class="tr-state">JSON-RPC 2.0</span>';
+    wrap.append(mcpNote, mcpRow);
+    wrap.appendChild(note('Any MCP client can POST <code>initialize</code>, <code>tools/list</code> and <code>tools/call</code> to that URL. Tools: maths, text_tool, search, news, joke, weather, time.'));
     wrap.appendChild(note(t('backend.mode') + ': <b>' + esc(backend.mode) + '</b>' + (backend.base ? ' → ' + esc(backend.base) : '')));
     wrap.appendChild(el('div', 'pane-sec', 'Contract'));
     const host = el('div', 'tool-list');

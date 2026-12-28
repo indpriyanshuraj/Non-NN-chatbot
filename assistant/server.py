@@ -172,6 +172,8 @@ class AssistantApp:
         app.router.add_get("/api/session/{session_id}/memory", self.handle_get_memory)
         app.router.add_post("/api/session/{session_id}/memory", self.handle_set_memory)
         app.router.add_delete("/api/session/{session_id}/memory/{key}", self.handle_delete_memory)
+        app.router.add_post("/mcp", self.handle_mcp)
+        app.router.add_get("/mcp", self.handle_mcp_get)
         app.router.add_post("/api/session/{session_id}/fork", self.handle_fork_session)
         app.router.add_post("/api/session/{session_id}/truncate", self.handle_truncate_session)
         app.router.add_get("/api/session/{session_id}/export", self.handle_export_session)
@@ -518,6 +520,19 @@ class AssistantApp:
                 "cache_misses": self.cache.misses,
                 "cache_hit_rate": self.cache.hit_rate(),
             },
+            "mcp": {
+                "endpoint": "/mcp",
+                "protocol": "2025-06-18",
+                "tools": [
+                    "maths",
+                    "text_tool",
+                    "search",
+                    "news",
+                    "joke",
+                    "weather",
+                    "time",
+                ],
+            },
             "streaming": {
                 "fetch_post_stream": "/stream",
                 "eventsource_get_stream": "/events/{task_id}",
@@ -858,6 +873,40 @@ class AssistantApp:
             text=body,
             content_type="text/markdown",
             headers={"Content-Disposition": f'attachment; filename="chat-{session_id}.md"'},
+        )
+
+    async def handle_mcp(self, request: web.Request) -> web.Response:
+        """MCP over HTTP: one JSON-RPC request in, one JSON response out."""
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response(
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}},
+                status=400,
+            )
+        from assistant.mcp import handle_jsonrpc
+
+        if isinstance(payload, list):
+            results = []
+            for item in payload:
+                out = await handle_jsonrpc(item, sources=self.sources)
+                if out is not None:
+                    results.append(out)
+            if not results:
+                return web.Response(status=204)
+            return web.json_response(results)
+        out = await handle_jsonrpc(payload, sources=self.sources)
+        if out is None:
+            return web.Response(status=204)
+        return web.json_response(out)
+
+    async def handle_mcp_get(self, _request: web.Request) -> web.Response:
+        return web.json_response(
+            {
+                "error": "method_not_allowed",
+                "message": "POST JSON-RPC requests to /mcp (MCP Streamable HTTP, no SSE stream).",
+            },
+            status=405,
         )
 
     async def handle_skills(self, _request: web.Request) -> web.Response:
