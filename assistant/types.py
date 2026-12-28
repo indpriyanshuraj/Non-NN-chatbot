@@ -515,6 +515,11 @@ class DiscourseState:
     recent_creative_keys: list[str] = field(default_factory=list)
     last_suggestions: list[str] = field(default_factory=list)
     last_user_feedback: str | None = None
+    active_style: str = ""
+    corrections: list[dict[str, str]] = field(default_factory=list)
+    last_user_query: str = ""
+    last_route: str = ""
+    last_answer_status: str = ""
     updated_at: int = 0
 
     def to_dict(self) -> dict[str, Any]:
@@ -525,6 +530,11 @@ class DiscourseState:
             "recent_creative_keys": list(self.recent_creative_keys[-36:]),
             "last_suggestions": list(self.last_suggestions[:6]),
             "last_user_feedback": self.last_user_feedback,
+            "active_style": self.active_style,
+            "corrections": [dict(c) for c in self.corrections[-12:]],
+            "last_user_query": self.last_user_query[:300],
+            "last_route": self.last_route,
+            "last_answer_status": self.last_answer_status,
             "updated_at": self.updated_at,
         }
 
@@ -545,6 +555,15 @@ class DiscourseState:
             recent_creative_keys=[str(x) for x in (data.get("recent_creative_keys") or [])][-36:],
             last_suggestions=[str(x) for x in (data.get("last_suggestions") or [])][:6],
             last_user_feedback=str(data["last_user_feedback"]) if data.get("last_user_feedback") else None,
+            active_style=str(data.get("active_style") or ""),
+            corrections=[
+                {str(k): str(v) for k, v in c.items()}
+                for c in (data.get("corrections") or [])
+                if isinstance(c, dict)
+            ][-12:],
+            last_user_query=str(data.get("last_user_query") or "")[:300],
+            last_route=str(data.get("last_route") or ""),
+            last_answer_status=str(data.get("last_answer_status") or ""),
             updated_at=int(data.get("updated_at") or 0),
         )
 

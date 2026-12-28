@@ -542,6 +542,266 @@ class PipelineEngine:
                     primary_kind=f"memory_{first_op.op}",
                 )
 
+        # Context Awareness & User-Correction Layer (meaning shift, fact correction,
+        # wrong feedback, sticky/one-turn "instead, ...", topic switch-back, recall).
+        is_repair_replay = bool((request.options or {}).get("_repair_replay"))
+        if not request.attachments and not is_repair_replay and not sd.chip_action:
+            from assistant.pipeline.repair import (
+                build_replay_query,
+                build_switch_back_reply,
+                build_wrong_feedback_reply,
+                detect_repair,
+                find_matching_correction,
+                format_context_status,
+                format_repair_meta,
+                record_correction,
+                transform_last_answer,
+            )
+
+            rep = detect_repair(request.text, discourse)
+            if rep is not None:
+                if rep.kind == "context_status":
+                    status_md = format_context_status(discourse, self.session_store, request.session_id)
+                    return await finish_shortcut(
+                        status_md,
+                        "memory",
+                        0.95,
+                        source_tag="discourse_context",
+                        decision_tag="context_status",
+                        primary_kind="context_status",
+                        persist_discourse_update=False,
+                    )
+                if rep.kind == "topic_switch_back":
+                    sw_txt, ok_sw = build_switch_back_reply(rep.topic_target, discourse)
+                    if ok_sw:
+                        self.session_store.save_discourse(request.session_id, discourse)
+                    return await finish_shortcut(
+                        sw_txt,
+                        "memory",
+                        0.92 if ok_sw else 0.70,
+                        source_tag="discourse_context",
+                        decision_tag="topic_switch_back",
+                        primary_kind="repair_topic_switch",
+                        persist_discourse_update=False,
+                    )
+                if rep.kind == "clear_style":
+                    discourse.active_style = ""
+                    self.session_store.save_discourse(request.session_id, discourse)
+                    return await finish_shortcut(
+                        "Okay — cleared your sticky response style preference and returned to the default format.",
+                        "memory",
+                        0.95,
+                        source_tag="discourse_context",
+                        decision_tag="clear_style",
+                        primary_kind="repair_clear_style",
+                        persist_discourse_update=False,
+                    )
+                if rep.kind == "fact_correction":
+                    self.session_store.upsert_memory(
+                        request.session_id,
+                        category="correction",
+                        key=rep.corr_key,
+                        value=rep.corr_value,
+                        scope="persistent",
+                        explicit=True,
+                    )
+                    record_correction(
+                        discourse,
+                        kind="fact_correction",
+                        user_said=request.text,
+                        replaced_topic=rep.old_term,
+                        corrected_value=rep.corr_value,
+                    )
+                    self.session_store.save_discourse(request.session_id, discourse)
+                    if self.cache is not None:
+                        self.cache.log_feedback(
+                            request.session_id,
+                            "negative",
+                            source="fact_correction",
+                            route_class=discourse.last_route or "unknown",
+                            query_preview=request.text,
+                        )
+                    old_note = f" (instead of `{rep.old_term}`)" if rep.old_term else ""
+                    ack = (
+                        f"Thanks for the correction — I saved **`{rep.corr_key}` → {rep.corr_value}**{old_note} "
+                        "for this session and will recall it when you ask again. "
+                        "*(User-supplied correction stored in session memory; external articles weren't overwritten.)*"
+                    )
+                    await emit(
+                        TraceEvent(
+                            stage="understand",
+                            decision="repair",
+                            score=0.94,
+                            evidence=format_repair_meta(rep),
+                            elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                        )
+                    )
+                    return await finish_shortcut(
+                        ack,
+                        "memory",
+                        0.94,
+                        source_tag="user_correction",
+                        decision_tag="repair",
+                        primary_kind="repair_fact_correction",
+                        persist_discourse_update=False,
+                    )
+                if rep.kind == "meaning_shift":
+                    replay_q = build_replay_query(rep, discourse)
+                    record_correction(
+                        discourse,
+                        kind="meaning_shift",
+                        user_said=request.text,
+                        replaced_topic=rep.old_term or (discourse.active_topic.topic if discourse.active_topic else ""),
+                        corrected_value=rep.replacement,
+                    )
+                    self.session_store.save_discourse(request.session_id, discourse)
+                    if self.cache is not None:
+                        self.cache.log_feedback(
+                            request.session_id,
+                            "negative",
+                            source="meaning_shift",
+                            route_class=discourse.last_route or "unknown",
+                            query_preview=request.text,
+                        )
+                    if replay_q:
+                        await emit(
+                            TraceEvent(
+                                stage="understand",
+                                decision="repair",
+                                score=0.93,
+                                evidence=format_repair_meta(rep, replay_query=replay_q),
+                                elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                            )
+                        )
+                        replayed = await self.run(
+                            AnswerRequest(
+                                session_id=request.session_id,
+                                text=replay_q,
+                                options={**(request.options or {}), "_repair_replay": True},
+                            )
+                        )
+                        was_lbl = rep.old_term or (discourse.active_topic.topic if discourse.active_topic else "")
+                        prefix = (
+                            f"Got it — you meant **{rep.replacement}**"
+                            + (f" instead of **{was_lbl}**" if was_lbl and was_lbl.casefold() != rep.replacement.casefold() else "")
+                            + f". Re-ran as: `{replay_q}`\n\n"
+                        )
+                        return AnswerResponse(
+                            answer=prefix + replayed.answer,
+                            trace=trace + replayed.trace,
+                            citations=replayed.citations,
+                            confidence=replayed.confidence,
+                            language=replayed.language,
+                            session_id=request.session_id,
+                            elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                            route_class=replayed.route_class,
+                            thinking=build_thinking(trace + replayed.trace),
+                            model=model_profile.id,
+                            suggestions=replayed.suggestions,
+                        )
+                    # No prior substantive query to replay -> keep backwards-compatible repair reset reply.
+                    await emit(
+                        TraceEvent(
+                            stage="understand",
+                            decision="repair",
+                            score=0.92,
+                            evidence=format_repair_meta(rep),
+                            elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                        )
+                    )
+                    return await finish_shortcut(
+                        "Got it — I cleared the previous intent. Ask your question again for what you meant and I'll handle it fresh.",
+                        "social",
+                        0.92,
+                        source_tag="template",
+                        decision_tag="repair",
+                        primary_kind="repair_reset",
+                        persist_discourse_update=False,
+                    )
+                if rep.kind == "action_override":
+                    if rep.sticky and rep.style:
+                        discourse.active_style = rep.style
+                    record_correction(
+                        discourse,
+                        kind="action_override",
+                        user_said=request.text,
+                        corrected_value=rep.style or rep.follow_up_action,
+                    )
+                    self.session_store.save_discourse(request.session_id, discourse)
+                    if rep.no_web and rep.follow_up_action:
+                        return await finish_shortcut(
+                            f"Understood — I won't search Wikipedia for that. Send or attach **{rep.follow_up_action}** (e.g. paste text or `@filename`) and I'll analyze only that source.",
+                            "memory",
+                            0.90,
+                            source_tag="discourse_context",
+                            decision_tag="repair_no_web",
+                            primary_kind="repair_action_override",
+                            persist_discourse_update=False,
+                        )
+                    tr_txt, tr_rc, tr_conf = transform_last_answer(rep, discourse, session)
+                    await emit(
+                        TraceEvent(
+                            stage="understand",
+                            decision="repair",
+                            score=tr_conf,
+                            evidence=format_repair_meta(rep),
+                            elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                        )
+                    )
+                    return await finish_shortcut(
+                        tr_txt,
+                        tr_rc,
+                        tr_conf,
+                        source_tag="discourse_style",
+                        decision_tag="repair_action_override",
+                        primary_kind="repair_action_override",
+                        persist_discourse_update=False,
+                    )
+                if rep.kind == "wrong_feedback":
+                    record_correction(discourse, kind="wrong_feedback", user_said=request.text)
+                    self.session_store.save_discourse(request.session_id, discourse)
+                    if self.cache is not None:
+                        self.cache.log_feedback(
+                            request.session_id,
+                            "negative",
+                            source="wrong_feedback",
+                            route_class=discourse.last_route or "unknown",
+                            query_preview=request.text,
+                        )
+                    await emit(
+                        TraceEvent(
+                            stage="understand",
+                            decision="repair",
+                            score=0.90,
+                            evidence=format_repair_meta(rep),
+                            elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                        )
+                    )
+                    return await finish_shortcut(
+                        build_wrong_feedback_reply(discourse, hint=rep.follow_up_action),
+                        "pragmatic",
+                        0.90,
+                        source_tag="discourse_context",
+                        decision_tag="repair",
+                        primary_kind="repair_wrong_feedback",
+                        persist_discourse_update=False,
+                    )
+            else:
+                # Check if the user is re-asking something they explicitly corrected earlier in this session.
+                corr_hit = find_matching_correction(request.text, self.session_store, request.session_id)
+                if corr_hit is not None:
+                    ckey, cval = corr_hit
+                    return await finish_shortcut(
+                        f"Earlier in this session you corrected **`{ckey}`** to **{cval}**.\n\n"
+                        "*(Recalled from your session corrections — say `reset` or give a new correction anytime to update it.)*",
+                        "memory",
+                        0.95,
+                        source_tag="user_correction_recall",
+                        decision_tag="correction_recall",
+                        primary_kind="correction_recall",
+                        persist_discourse_update=False,
+                    )
+
         # P3: Aspect-aware section RAG ("pros of rain", "cons", "mechanism", "tell me more")
         # checks cached article_sections (even offline!) and on-demand Wikipedia parse sections
         # before falling through to generic factoid/weather routes.
@@ -1260,6 +1520,10 @@ class PipelineEngine:
             self.session_store.decay_turn_memories(request.session_id)
 
         latest_disc = self.session_store.get_discourse(request.session_id)
+        if latest_disc.active_style and effective_route not in {"social", "memory", "files", "computation", "ambiguous"}:
+            from assistant.pipeline.repair import apply_sticky_style
+
+            final_answer = apply_sticky_style(final_answer, latest_disc.active_style)
         sugs = build_suggestions(
             question=norm.raw,
             answer=final_answer,
@@ -1271,6 +1535,7 @@ class PipelineEngine:
         )
         # Re-read discourse so creative keys persisted during execute_plan are never clobbered.
         turn_id = session.turns[-1].turn_id if session.turns else ""
+        latest_disc.last_answer_status = verification.answer_status
         updated_disc = update_discourse_after_turn(
             latest_disc,
             ir=ir,

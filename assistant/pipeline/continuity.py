@@ -24,7 +24,9 @@ _NUM_UNIT_RE = re.compile(
     re.IGNORECASE,
 )
 _SIMPLE_WORD_REPLACEMENTS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\butilize[sd]?\b", re.IGNORECASE), "use"),
+    (re.compile(r"\butilizes\b", re.IGNORECASE), "uses"),
+    (re.compile(r"\butilized\b", re.IGNORECASE), "used"),
+    (re.compile(r"\butilize\b", re.IGNORECASE), "use"),
     (re.compile(r"\bapproximately\b", re.IGNORECASE), "about"),
     (re.compile(r"\bdemonstrates?\b", re.IGNORECASE), "shows"),
     (re.compile(r"\bsignificantly\b", re.IGNORECASE), "strongly"),
@@ -420,6 +422,9 @@ def update_discourse_after_turn(
 
     # Update active TopicFrame only when turn carries meaningful substantive output.
     if route_class not in {"social", "ambiguous"} and final_answer.strip():
+        if route_class != "memory" and not primary_kind.startswith(("repair_", "context_status", "symbol_", "deixis_")):
+            discourse.last_user_query = ir.raw_text.strip()[:300]
+            discourse.last_route = route_class
         topic_name = ""
         if primary_kind.startswith("aspect_rag_") and ir.resolved_topic:
             topic_name = ir.resolved_topic
