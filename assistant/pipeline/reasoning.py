@@ -526,7 +526,7 @@ async def deep_reason(
     if mode == "counterfactual" and not derived_lines:
         target_c = concepts[0] if concepts else "this factor"
         sections.append(
-            f"**Counterfactual reasoning (if `{target_c}` changed or stopped):**\n"
+            f"### Counterfactual Analysis: What if `{target_c}` Changed?\n\n"
             f"- **First-order impact:** processes that directly depend on **{target_c}** would stall, drop sharply, or shift to substitutes.\n"
             "- **Second-order ripple:** downstream systems connected to those processes would need buffering, rationing, or replacement.\n"
             "- **Next check:** ask about a specific dependency or paste domain notes and I'll chain the exact rules."

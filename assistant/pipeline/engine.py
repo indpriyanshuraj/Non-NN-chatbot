@@ -626,6 +626,42 @@ class PipelineEngine:
                 primary_kind="inline_summary",
             )
 
+        # P0/Reasoning shortcut: counterfactual ("what happens if...") and decision ("should I X or Y?")
+        # questions MUST run deep_reason() with clean concept extraction rather than letting raw
+        # Wikipedia search match filler verbs like "disappeared" ("List of people who disappeared...").
+        if (
+            not request.attachments
+            and sd.input_topology == "plain_query"
+            and not sd.chip_action
+            and len(effective_input.split()) >= 4
+        ):
+            from assistant.pipeline.reasoning import classify_reasoning_mode as _early_rm, deep_reason as _early_dr
+            from assistant.pipeline.understand import understand as _peek_understand
+
+            _early_mode = _early_rm(effective_input)
+            if _early_mode in {"counterfactual", "decision"}:
+                _early_norm = normalise(effective_input, long_word_threshold=self.config.long_input_word_threshold)
+                _early_lang = identify_language_and_script(_early_norm.raw)
+                _early_frame = _peek_understand(_early_norm, _early_lang, session)
+                if _early_frame.intent not in {"abstain_honest", "computation", "creative", "composition", "comparison"}:
+                    _r_res = await _early_dr(
+                        _early_norm.raw,
+                        session=session,
+                        session_store=self.session_store,
+                        cache=self.cache,
+                        discourse=discourse,
+                        sources=None if model_profile.offline_only else self.sources,
+                    )
+                    return await finish_shortcut(
+                        _r_res.answer,
+                        "reasoning",
+                        _r_res.confidence,
+                        source_tag="deep_reasoning",
+                        decision_tag="deep_reasoning",
+                        citations=_r_res.citations,
+                        primary_kind=f"reasoning_{_r_res.mode}",
+                    )
+
         # Normalize Unicode math operators cleanly for pure math turns while keeping raw text intact.
         if sym_signals.operators and re.search(r"\d", effective_input):
             cand_math = normalize_math_symbols(effective_input)
