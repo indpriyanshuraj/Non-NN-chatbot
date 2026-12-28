@@ -7,7 +7,6 @@ import { api } from '../api/client.js';
 import { mdRender } from '../lib/markdown.js';
 import { esc } from '../lib/utils.js';
 import { openModal } from './overlays.js';
-import { startTour } from './tour.js';
 
 const INTRO = [
   '**Getting started**',
@@ -40,7 +39,8 @@ export async function openHelp() {
   const bar = document.createElement('div');
   bar.className = 'mrow';
   bar.innerHTML = '<button class="btn primary" data-tour>Show me around</button>';
-  (bar.querySelector('[data-tour]') as HTMLElement).onclick = () => { const m = box.closest('.modal-back'); if (m) m.remove(); startTour(); };
+  const tourBtn = bar.querySelector('[data-tour]') as HTMLElement | null;
+  if (tourBtn) tourBtn.remove();
   box.appendChild(bar);
 
   const r = await api<any>('tools.list', { pageSize: 100 });

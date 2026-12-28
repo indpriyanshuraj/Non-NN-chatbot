@@ -8,7 +8,6 @@
 import { $, ICON, el, esc } from '../lib/utils.js';
 import { confirmM, menuPopup, promptM, toast } from './overlays.js';
 import { openSettings } from './settings.js';
-import { startTour } from './tour.js';
 import { activeProfile, createProfile, deleteProfile, lock, needsUnlock, profileInfo, switchProfile, sessionRemaining, touch } from '../app/profiles.js';
 import { biometricAvailable, defaultAuth } from '../app/auth.js';
 import {
@@ -18,7 +17,7 @@ import {
 
 const reload = () => { try { location.reload(); } catch (e) { } };
 /* A new profile gets the setup picker and the tour — both skippable. */
-export function markNewProfile() { try { sessionStorage.setItem('aira:setup', '1'); sessionStorage.setItem('aira:tour', '1'); } catch (e) { } }
+export function markNewProfile() { try { sessionStorage.setItem('aira:setup', '1'); } catch (e) { } }
 
 export function avatarHTML(p: any, cls = 'av') {
   if (p && p.photo) return '<span class="' + cls + '"><img src="' + esc(p.photo) + '" alt=""></span>';
@@ -59,7 +58,6 @@ export function openProfileMenu() {
   }
   items.push({ sep: true });
   items.push({ label: 'New profile…', icon: ICON.plus, fn: async () => { const n = await promptM('New profile', '', 'e.g. Work, Personal…'); if (!n) return; const p = await createProfile(n); await switchProfile(p.id); markNewProfile(); reload(); } });
-  items.push({ label: 'How to use', icon: ICON.info, fn: () => startTour() });
   items.push({ label: 'Manage profiles…', icon: ICON.gear, fn: () => openSettings('profile') });
   items.push({ label: 'Memory…', icon: ICON.file, fn: () => openSettings('memory') });
   items.push({ sep: true });

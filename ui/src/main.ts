@@ -27,7 +27,6 @@ import { firstVisitOffers, renderAppMessages } from './app/messages.js';
 import { applyA11yComponent } from './ui/a11y-component.js';
 import { onboarded as onboardingComplete } from './ui/onboarding.js';
 import { maybeGreet, onboarded, startWelcome } from './ui/onboarding.js';
-import { startTour, tourActive, setTourToast } from './ui/tour.js';
 import { registerCommands, handleShortcut } from './app/shortcuts.js';
 import { applyOrientation, watchOrientation } from './app/orientation.js';
 import { closePalette, openPalette, paletteOpen } from './ui/palette.js';
@@ -129,10 +128,8 @@ export function wireEvents() {
   document.addEventListener('keydown', e => {
     /* Every shortcut goes through the registry, so a rebinding actually takes effect and
        a clash is a decision rather than an accident. */
-    if (tourActive()) { /* the tour owns the keyboard while it runs */ }
-    else if (handleShortcut(e)) return;
+    if (handleShortcut(e)) return;
     if (e.key !== 'Escape') return;
-    if (tourActive()) return;                       // the tour owns Escape
     if (settingsOpen()) return closeSettings();
     if (paletteOpen()) return closePalette();
     if ($('#menu').style.display === 'block') return closeMenus();
@@ -334,12 +331,10 @@ export async function startApp(profile, doc) {
     { id: 'help', label: t('sc.help'), def: 'shift+/', run: () => openHelp() },
     { id: 'search', label: t('sc.search'), def: 'mod+shift+f', run: () => { const i = document.querySelector('#searchChats') as HTMLInputElement | null; if (i) { i.focus(); i.select(); } } },
     { id: 'sidebar', label: t('sc.sidebar'), def: 'mod+b', run: () => { const sb = document.querySelector('#sidebar'); if (sb) sb.classList.toggle('open'); } },
-    { id: 'tour', label: t('sc.tour'), def: 'mod+shift+h', run: () => startTour() },
   ]);
   /* The one place app-level messages live. The first-visit offers are registered here
      and are gone for good once dismissed. */
   renderAppMessages();
-  if (onboarded()) firstVisitOffers();
   initScroll();
   wireEvents();
   initHints();
@@ -371,8 +366,6 @@ export async function startApp(profile, doc) {
   // PROFILE inside an existing install gets the setup picker. Both are skippable. The tour is
   // NOT auto-started any more: it is offered by a banner (src/app/messages.ts) and started
   // from there or from Help, because opening the app is not a reason to take it over.
-  const wantSetup = (() => { try { return sessionStorage.getItem('aira:setup') === '1'; } catch (e) { return false; } })();
-  try { sessionStorage.removeItem('aira:setup'); sessionStorage.removeItem('aira:tour'); } catch (e) { }
 
   maybeGreet();
 
@@ -383,8 +376,6 @@ export async function startApp(profile, doc) {
   // Deliberately deferred past first paint and past onboarding: it must never be
   // the first thing a visitor is confronted with.
   setTimeout(() => { maybeRequestPersistentStorage((state.chats || []).length > 0).catch(() => { }); }, 8000);
-  if (firstRun && !state.settings.preset && !onboarded()) startWelcome();
-  else if (wantSetup) openSetupWizard(false);
   initSessionWatch();
 
   // PWA: register the service worker when served over http(s) (file:// skips it)

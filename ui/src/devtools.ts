@@ -36,7 +36,6 @@ import { chunkText } from './rag/chunk.js';
 import { rank } from './rag/rank.js';
 import { ensureConsent, consentGiven } from './ui/consent.js';
 import { startWelcome, maybeGreet, onboarded, markOnboarded } from './ui/onboarding.js';
-import { startTour, endTour, tourActive, STEPS as TOUR_STEPS, setTourToast } from './ui/tour.js';
 import * as APPMGR from './plugins/manager.js';
 import { APP_CATALOG, APP_CATEGORIES, appCatalogByKind, appCatalogEntry as APPENTRY } from './plugins/catalogs/app.js';
 import * as LOADER from './plugins/loader.js';
@@ -91,7 +90,7 @@ T.AIRA = {
   t, setLocale, currentLocale, localeList, downloadPack, removePack, loadActivePack, packUrl, missList, missCount, clearMisses, packCoverage, packInstalled,
   toolPlugins: MGR, CATALOG, CATEGORIES, catalogList, net: NET, ratelimit: RL, netCache: CACHE,
   runWebTool, tryWebLookup, textDiff, textPatch, chunkText, rank, ensureConsent, consentGiven,
-  startTour, endTour, tourActive, TOUR_STEPS, setTourToast, startWelcome, maybeGreet, onboarded, markOnboarded, applyPreset, PRESETS,
+  startWelcome, maybeGreet, onboarded, markOnboarded, applyPreset, PRESETS,
   appPlugins: APPMGR, APP_CATALOG, APP_CATEGORIES, appCatalogByKind, loader: LOADER, log: LOG, handlerDomains,
   schema: SCHEMA, SHAPES, APP, Store, permissions: PERM, notify: NOTIFY, pwa: PWA, workers: WORKERS, createPool,
   themeKit: THEMEKIT, contrast: CONTRAST, renderCacheInfo, revokeUrls,

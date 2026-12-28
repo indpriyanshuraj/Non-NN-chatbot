@@ -11,7 +11,6 @@ import { t } from '../app/i18n.js';
 import { APP_NAME, APP_SHORT, APP_VERSION } from '../config.js';
 import { openModal } from './overlays.js';
 import { openHelp } from './help.js';
-import { startTour } from './tour.js';
 import { openSettings } from './settings.js';
 
 const FAQ: [string, string][] = [
@@ -53,7 +52,7 @@ export function openOthers() {
       const go = (b as HTMLElement).dataset.go;
       m.close();
       if (go === 'help') return openHelp();
-      if (go === 'tutorial') return startTour();          // the tour ONLY tours — no setup
+      if (go === 'tutorial') return;
       if (go === 'about') return openSettings('about');
       if (go === 'faq') return showText(t('others.faq'), FAQ.map(([q, a]) => '<dt>' + esc(q) + '</dt><dd>' + esc(a) + '</dd>').join(''));
       if (go === 'privacy') return showText(t('others.privacy'), PRIVACY.map(p => '<p>' + esc(p) + '</p>').join(''));

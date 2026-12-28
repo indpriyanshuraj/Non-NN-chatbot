@@ -28,6 +28,7 @@ from assistant.config import (
     DEFAULT_RAM_STEADY_TARGET_MB,
 )
 from assistant.pipeline.engine import PipelineEngine
+from assistant.profiles import ProfileStore
 from assistant.sources.base import HttpSourceClient
 from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
@@ -118,6 +119,8 @@ class AssistantApp:
         self.started_at = time.monotonic()
         self.cache = CacheStore(config.cache_db_path, max_bytes=config.cache_max_bytes)
         self.sessions = SessionStore(config.session_db_path, max_turns=config.max_turns_kept)
+        self.profiles = ProfileStore(config.data_dir / "profiles.db")
+        self.profiles.open()
         self.http_client = HttpSourceClient(
             self.cache, config.source_policies, user_agent=config.user_agent
         )
@@ -176,6 +179,15 @@ class AssistantApp:
         app.router.add_get("/api/session/{session_id}/memory", self.handle_get_memory)
         app.router.add_post("/api/session/{session_id}/memory", self.handle_set_memory)
         app.router.add_delete("/api/session/{session_id}/memory/{key}", self.handle_delete_memory)
+        app.router.add_get("/api/profiles", self.handle_list_profiles)
+        app.router.add_post("/api/profiles", self.handle_create_profile)
+        app.router.add_post("/api/profiles/{profile_id}/activate", self.handle_activate_profile)
+        app.router.add_post("/api/profiles/{profile_id}/rename", self.handle_rename_profile)
+        app.router.add_delete("/api/profiles/{profile_id}", self.handle_delete_profile)
+        app.router.add_post("/api/profiles/{profile_id}/password", self.handle_set_password)
+        app.router.add_delete("/api/profiles/{profile_id}/password", self.handle_clear_password)
+        app.router.add_post("/api/profiles/{profile_id}/lock", self.handle_lock_profile)
+        app.router.add_post("/api/profiles/{profile_id}/unlock", self.handle_unlock_profile)
         app.router.add_post("/mcp", self.handle_mcp)
         app.router.add_get("/mcp", self.handle_mcp_get)
         app.router.add_post("/api/session/{session_id}/fork", self.handle_fork_session)
@@ -300,6 +312,7 @@ class AssistantApp:
                 stream.bg_task.cancel()
         await self.http_client.close()
         self.sessions.close()
+        self.profiles.close()
         self.cache.close()
 
     def _prune_tasks(self) -> None:
@@ -881,6 +894,90 @@ class AssistantApp:
             content_type="text/markdown",
             headers={"Content-Disposition": f'attachment; filename="chat-{session_id}.md"'},
         )
+
+    # ------------------------------------------------------------ profiles
+    async def _profile_json(self, request: web.Request) -> dict[str, object]:
+        try:
+            return await request.json()
+        except Exception:
+            return {}
+
+    async def handle_list_profiles(self, _request: web.Request) -> web.Response:
+        active = self.profiles.active()
+        return web.json_response(
+            {"profiles": [p.to_dict() for p in self.profiles.list()], "active": active.id if active else None}
+        )
+
+    async def handle_create_profile(self, request: web.Request) -> web.Response:
+        body = await self._profile_json(request)
+        name = str(body.get("name") or "")
+        created = self.profiles.create(name)
+        return web.json_response(created.to_dict(), status=201)
+
+    async def handle_activate_profile(self, request: web.Request) -> web.Response:
+        pid = request.match_info["profile_id"]
+        body = await self._profile_json(request)
+        token = str(request.headers.get("X-Profile-Token") or body.get("token") or "")
+        profile = self.profiles.get(pid)
+        if profile is None:
+            raise web.HTTPNotFound(text="No such profile")
+        if profile.locked and not self.profiles.check_token(pid, token):
+            return web.json_response({"error": "locked", "message": "Unlock this profile first"}, status=403)
+        active = self.profiles.activate(pid)
+        return web.json_response(active.to_dict() if active else {})
+
+    async def handle_rename_profile(self, request: web.Request) -> web.Response:
+        pid = request.match_info["profile_id"]
+        body = await self._profile_json(request)
+        profile = self.profiles.rename(pid, str(body.get("name") or ""))
+        if profile is None:
+            raise web.HTTPNotFound(text="No such profile")
+        return web.json_response(profile.to_dict())
+
+    async def handle_delete_profile(self, request: web.Request) -> web.Response:
+        pid = request.match_info["profile_id"]
+        if not self.profiles.delete(pid):
+            return web.json_response({"error": "cannot_delete", "message": "At least one profile must remain"}, status=409)
+        return web.json_response({"deleted": pid})
+
+    async def handle_set_password(self, request: web.Request) -> web.Response:
+        pid = request.match_info["profile_id"]
+        body = await self._profile_json(request)
+        password = str(body.get("password") or "")
+        if len(password) < 4:
+            return web.json_response({"error": "weak_password", "message": "Use at least 4 characters"}, status=400)
+        if not self.profiles.set_password(pid, password):
+            raise web.HTTPNotFound(text="No such profile")
+        return web.json_response({"ok": True, "locked": True})
+
+    async def handle_clear_password(self, request: web.Request) -> web.Response:
+        pid = request.match_info["profile_id"]
+        body = await self._profile_json(request)
+        profile = self.profiles.get(pid)
+        if profile is None:
+            raise web.HTTPNotFound(text="No such profile")
+        if profile.has_password:
+            token = str(request.headers.get("X-Profile-Token") or body.get("token") or "")
+            password = str(body.get("password") or "")
+            if not (self.profiles.check_token(pid, token) or (password and self.profiles.unlock(pid, password))):
+                return web.json_response({"error": "unauthorized", "message": "Password or token required"}, status=403)
+        self.profiles.clear_password(pid)
+        return web.json_response({"ok": True, "has_password": False})
+
+    async def handle_lock_profile(self, request: web.Request) -> web.Response:
+        pid = request.match_info["profile_id"]
+        if self.profiles.get(pid) is None:
+            raise web.HTTPNotFound(text="No such profile")
+        self.profiles.lock(pid)
+        return web.json_response({"ok": True, "locked": self.profiles.is_locked(pid)})
+
+    async def handle_unlock_profile(self, request: web.Request) -> web.Response:
+        pid = request.match_info["profile_id"]
+        body = await self._profile_json(request)
+        token = self.profiles.unlock(pid, str(body.get("password") or ""))
+        if token is None:
+            return web.json_response({"error": "bad_password", "message": "Wrong password"}, status=401)
+        return web.json_response({"token": token, "expires_in": 12 * 3600})
 
     async def handle_mcp(self, request: web.Request) -> web.Response:
         """MCP over HTTP: one JSON-RPC request in, one JSON response out."""

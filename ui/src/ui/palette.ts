@@ -10,7 +10,6 @@ import { newChat, openChat } from '../chat.js';
 import { $, ICON, el, esc } from '../lib/utils.js';
 import { autosize, updateSend } from './composer.js';
 import { openHelp } from './help.js';
-import { startTour } from './tour.js';
 import { openSettings } from './settings.js';
 import { input } from './render.js';
 
@@ -30,7 +29,6 @@ function appActions(): Item[] {
   return [
     { kind: 'app', label: 'New chat', hint: 'start a fresh conversation', run: () => newChat(true) },
     { kind: 'app', label: 'Help', hint: 'how to use Aira', run: () => openHelp() },
-    { kind: 'app', label: 'Show me around', hint: 'guided tour of the interface', run: () => startTour() },
     { kind: 'app', label: 'Settings', hint: 'uploads, drafts, export / import, reset', run: () => openSettings() },
     { kind: 'app', label: 'Model capabilities', hint: 'server answers, thinking, citations, trace', run: () => ($('#btnParams') as HTMLElement).click() },
     { kind: 'app', label: 'Toggle sidebar', hint: 'show or hide the chat list', run: () => $('#sidebar').classList.toggle('open') },

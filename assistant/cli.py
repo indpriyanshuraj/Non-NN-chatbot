@@ -7,6 +7,7 @@ import json
 import logging
 import sqlite3
 from pathlib import Path
+from typing import Any
 
 from aiohttp import web
 
@@ -59,6 +60,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="With --ask/--chat, print the full JSON response (answer, route, trace, citations)",
     )
     parser.add_argument(
+        "--thinking",
+        action="store_true",
+        help="With --ask/--chat, print the thinking statements before the answer",
+    )
+    parser.add_argument(
         "--session",
         default="cli",
         help="Session id used by --ask/--chat (default: cli)",
@@ -106,53 +112,124 @@ def backup_databases(config: Config, target_dir: Path) -> dict[str, str]:
     return copied
 
 
-async def _cli_answer(config: Config, text: str, *, session_id: str, as_json: bool) -> None:
+_ANSI = {"dim": "\x1b[2m", "cyan": "\x1b[36m", "green": "\x1b[32m", "red": "\x1b[31m", "bold": "\x1b[1m", "off": "\x1b[0m"}
+
+
+def _colour(text: str, name: str, *, enabled: bool) -> str:
+    if not enabled:
+        return text
+    return f"{_ANSI[name]}{text}{_ANSI['off']}"
+
+
+def _print_response(resp: Any, *, as_json: bool, colour: bool, show_thinking: bool) -> None:
+    """Print one AnswerResponse: the answer, then a compact status line."""
+    if as_json:
+        print(json.dumps(resp.to_dict(), ensure_ascii=False, indent=2))
+        return
+    if show_thinking and resp.thinking:
+        for line in resp.thinking:
+            print(_colour("· " + line, "dim", enabled=colour))
+    print(resp.answer)
+    status = (
+        f"route={resp.route_class} conf={resp.confidence:.2f} "
+        f"{resp.elapsed_ms:.0f} ms cites={len(resp.citations)}"
+    )
+    print(_colour(f"[{status}]", "dim", enabled=colour))
+    for cite in resp.citations[:3]:
+        where = cite.url or cite.source
+        print(_colour(f"  ↳ {cite.title} — {where}", "cyan", enabled=colour))
+
+
+async def _cli_answer(
+    config: Config, text: str, *, session_id: str, as_json: bool, show_thinking: bool = False
+) -> None:
     """One turn through the local pipeline, printed to the terminal."""
+    import sys
+
     from assistant.server import AssistantApp
     from assistant.types import AnswerRequest
 
     app = AssistantApp(config)
     try:
         resp = await app.engine.run(AnswerRequest(session_id=session_id, text=text))
-        if as_json:
-            print(json.dumps(resp.to_dict(), ensure_ascii=False, indent=2))
-            return
-        print(resp.answer)
-        print(
-            f"\n[route={resp.route_class} conf={resp.confidence:.2f} "
-            f"{resp.elapsed_ms:.0f} ms cites={len(resp.citations)}]"
-        )
+        _print_response(resp, as_json=as_json, colour=sys.stdout.isatty(), show_thinking=show_thinking)
     finally:
         await app._on_cleanup(None)  # type: ignore[arg-type]
 
 
-async def _cli_chat(config: Config, *, session_id: str, as_json: bool) -> None:
+_CHAT_HELP = """Commands:
+  /help            this list
+  /new [id]        start a fresh session (optionally named)
+  /route on|off    show the pipeline route line (default on)
+  /thinking on|off show thinking statements before the answer
+  /json on|off     print the full JSON response instead
+  /exit            leave (also exit, quit, :q)"""
+
+
+async def _cli_chat(config: Config, *, session_id: str, as_json: bool, show_thinking: bool = False) -> None:
     """A read-eval-print loop over the same pipeline the server uses."""
     import asyncio as _asyncio
+    import sys
 
     from assistant.server import AssistantApp
     from assistant.types import AnswerRequest
 
+    colour = sys.stdout.isatty()
     app = AssistantApp(config)
+    show_route = True
+    session = session_id
     try:
-        print("Non-NN Assistant — terminal mode. Type a question, or 'exit' to quit.")
+        print(_colour("Non-NN Assistant — terminal mode.", "bold", enabled=colour))
+        print(_colour("Type a question, or /help for commands.", "dim", enabled=colour))
         while True:
             try:
-                text = await _asyncio.get_running_loop().run_in_executor(None, input, "you> ")
+                text = await _asyncio.get_running_loop().run_in_executor(
+                    None, input, _colour("you> ", "cyan", enabled=colour) if colour else "you> "
+                )
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
             text = text.strip()
             if not text:
                 continue
-            if text in {"exit", "quit", ":q"}:
+            if text in {"exit", "quit", ":q", "/exit", "/quit"}:
                 break
-            resp = await app.engine.run(AnswerRequest(session_id=session_id, text=text))
+            if text in {"/help", "/?"}:
+                print(_CHAT_HELP)
+                continue
+            if text.startswith("/new"):
+                parts = text.split(maxsplit=1)
+                session = parts[1].strip() if len(parts) > 1 else f"{session_id}-{int(__import__('time').time())}"
+                print(_colour(f"Started a new session: {session}", "green", enabled=colour))
+                continue
+            if text.startswith("/route"):
+                show_route = "off" not in text
+                print("route line " + ("on" if show_route else "off"))
+                continue
+            if text.startswith("/thinking"):
+                show_thinking = "off" not in text
+                print("thinking " + ("on" if show_thinking else "off"))
+                continue
+            if text.startswith("/json"):
+                as_json = "off" not in text
+                print("json output " + ("on" if as_json else "off"))
+                continue
+            resp = await app.engine.run(AnswerRequest(session_id=session, text=text))
             if as_json:
                 print(json.dumps(resp.to_dict(), ensure_ascii=False, indent=2))
             else:
+                if show_thinking and resp.thinking:
+                    for line in resp.thinking:
+                        print(_colour("· " + line, "dim", enabled=colour))
                 print(resp.answer)
-                print(f"   [route={resp.route_class} conf={resp.confidence:.2f} {resp.elapsed_ms:.0f} ms]")
+                if show_route:
+                    print(
+                        _colour(
+                            f"[route={resp.route_class} conf={resp.confidence:.2f} {resp.elapsed_ms:.0f} ms]",
+                            "dim",
+                            enabled=colour,
+                        )
+                    )
     finally:
         await app._on_cleanup(None)  # type: ignore[arg-type]
 
@@ -206,9 +283,13 @@ def main(argv: list[str] | None = None) -> None:
 
         install_uvloop()
         if args.ask is not None:
-            asyncio.run(_cli_answer(config, args.ask, session_id=args.session, as_json=args.json))
+            asyncio.run(
+                _cli_answer(config, args.ask, session_id=args.session, as_json=args.json, show_thinking=args.thinking)
+            )
         else:
-            asyncio.run(_cli_chat(config, session_id=args.session, as_json=args.json))
+            asyncio.run(
+                _cli_chat(config, session_id=args.session, as_json=args.json, show_thinking=args.thinking)
+            )
         return
 
     configure_logging(level=args.log_level, log_file=args.log_file)

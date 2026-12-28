@@ -171,3 +171,32 @@ the catalogue, so nothing is wired by hand.
 
 An entry may carry `sunset=date(...)`; past that date it is skipped. The client
 remembers which provider answered last per category and tries it first.
+
+
+## Terminal CLI
+
+```
+python3 -m assistant --ask "what is 15% of 80"     # one question, then exit
+python3 -m assistant --chat                         # REPL (commands: /help /new /route /thinking /json /exit)
+python3 -m assistant --ask "..." --json            # full response
+python3 -m assistant --ask "..." --thinking        # print thinking statements first
+```
+Colours are used when stdout is a terminal; `--session ID` picks the session.
+
+## Profiles and password auth (server side)
+
+Profiles live in SQLite on the daemon (`data/runtime/profiles.db`) with an
+optional password (PBKDF2-HMAC-SHA256, 200k rounds, 16-byte salt). Unlocking
+returns a token sent back as `X-Profile-Token`.
+
+| Method | Path | Body |
+|---|---|---|
+| GET | `/api/profiles` | — |
+| POST | `/api/profiles` | `{name}` |
+| POST | `/api/profiles/{id}/activate` | token or `{token}` |
+| POST | `/api/profiles/{id}/rename` | `{name}` |
+| DELETE | `/api/profiles/{id}` | — |
+| POST | `/api/profiles/{id}/password` | `{password}` |
+| DELETE | `/api/profiles/{id}/password` | `{password}` or token |
+| POST | `/api/profiles/{id}/lock` | — |
+| POST | `/api/profiles/{id}/unlock` | `{password}` → `{token}` |

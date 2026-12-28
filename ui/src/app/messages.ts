@@ -93,14 +93,6 @@ export function firstVisitOffers() {
   /* The tour is OFFERED here, as a banner — never auto-started and never an assistant message.
      Opening the app is not a reason to take it over; tapping this is. */
   registerMessage({
-    id: 'offer-tour',
-    kind: 'info',
-    title: t('offer.tourTitle'),
-    body: t('offer.tourBody'),
-    detail: t('offer.tourDetail'),
-    actions: [{ label: t('offer.tourGo'), run: () => { import('../ui/tour.js').then(m => m.startTour()); dismissMessage('offer-tour'); } }],
-  });
-  registerMessage({
     id: 'offer-components',
     kind: 'info',
     title: t('offer.componentsTitle'),
