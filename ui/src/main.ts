@@ -1,3 +1,4 @@
+import { bus } from './app/bus.js';
 import { $ } from './lib/utils.js';
 // aira · src/main.ts
 // (auto-split from the single-file build; edit freely)
@@ -267,6 +268,28 @@ export const updateLearnStat = () => {
 };
 export const openParams = () => { $('#params').classList.add('open'); initParamsUI(); updateLearnStat(); };
 export const closeParams = () => $('#params').classList.remove('open');
+
+/* ---------- offline outbox + suggestion chips ---------- */
+document.addEventListener('aira:suggest', (ev) => {
+  const text = String((ev as CustomEvent).detail || '');
+  const chat = state.chats.find(c => c.id === state.activeChatId);
+  if (!chat || !text || !bus.send) return;
+  void bus.send(chat.id, text);
+});
+setInterval(async () => {
+  const base = String(state.settings.serverBase || '').replace(/\/+$/, '');
+  if (!base || !bus.send) return;
+  const outbox = JSON.parse(localStorage.getItem('aira:outbox') || '[]');
+  if (!outbox.length) return;
+  try {
+    const r = await fetch(base + '/health', { cache: 'no-store' });
+    if (!r.ok) return;
+  } catch (e) { return; }
+  const first = outbox.shift();
+  localStorage.setItem('aira:outbox', JSON.stringify(outbox));
+  const chat = state.chats.find(c => c.id === first.chatId);
+  if (chat) { toast('Server is back — sending queued message…', 'ok'); await bus.send(chat.id, first.text); }
+}, 15000);
 
 /* ---------- boot ---------- */
 /* Everything after state is in place. Split out so the lock screen can hand

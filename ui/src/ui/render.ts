@@ -285,6 +285,18 @@ export function messageEl(m, chat) {
       tr.onclick = () => showTraceGraph(m.traceStages);
       bub.appendChild(tr);
     }
+    if (m.role === 'bot' && Array.isArray(m.suggestions) && m.suggestions.length) {
+      const sug = el('div', 'suggestions');
+      sug.setAttribute('role', 'group');
+      sug.setAttribute('aria-label', 'Suggested follow-ups');
+      for (const text of m.suggestions) {
+        const chip = el('button', 'sug-chip', esc(text));
+        chip.type = 'button';
+        chip.onclick = () => document.dispatchEvent(new CustomEvent('aira:suggest', { detail: String(text) }));
+        sug.appendChild(chip);
+      }
+      bub.appendChild(sug);
+    }
   }
   if (chat && m.parentId !== undefined) {
     const sibs = siblingGroup(chat, m);

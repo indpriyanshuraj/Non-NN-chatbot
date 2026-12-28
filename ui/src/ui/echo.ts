@@ -88,6 +88,41 @@ export function extractChatFacts(chat, text) {
 let retryStopped = false;
 export function stopRetrying() { retryStopped = true; }
 
+/* ---------- offline outbox: messages waiting for the server ---------- */
+const OUTBOX_KEY = 'aira:outbox';
+export function readOutbox() {
+  try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch (e) { return []; }
+}
+function writeOutbox(q) { try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(q)); } catch (e) { } }
+export function enqueueOutbox(chatId, text) {
+  const q = readOutbox();
+  q.push({ chatId, text, ts: Date.now() });
+  writeOutbox(q);
+  document.dispatchEvent(new CustomEvent('aira:outbox', { detail: { count: q.length } }));
+}
+export function shiftOutbox() {
+  const q = readOutbox();
+  const first = q.shift();
+  writeOutbox(q);
+  document.dispatchEvent(new CustomEvent('aira:outbox', { detail: { count: q.length } }));
+  return first;
+}
+
+/* ---------- follow-up suggestions ---------- */
+const SUGGESTIONS = {
+  factoid: ['Tell me more', 'Who else is involved?', 'Where can I read the source?'],
+  computation: ['Show the steps', 'Try another number', 'Convert the result'],
+  maths: ['Show the steps', 'Try another number', 'Convert the result'],
+  live_data: ['What about tomorrow?', 'And this week?', 'Show the source'],
+  definition: ['Use it in a sentence', 'Give a synonym', 'Show the etymology'],
+  comparison: ['Which is cheaper?', 'Compare the specs', 'Which one wins?'],
+  creative: ['Another one', 'Make it shorter', 'Try a different topic'],
+  social: ['What can you do?', 'Tell me a joke', 'Latest news'],
+};
+function suggestionsFor(intent) {
+  return SUGGESTIONS[intent] || ['Explain more simply', 'Give me an example', 'What else do you know?'];
+}
+
 async function askServer(base, text, chat, refs, onStatus) {
   const caps = (state.settings && state.settings.caps) || {};
   const maxRetries = Math.max(0, Number(caps.maxRetries ?? 2));
@@ -117,9 +152,10 @@ async function askServer(base, text, chat, refs, onStatus) {
       if (last) {
         if (onStatus) onStatus(null);
         return {
-          md: '⚠️ Could not reach the Non-NN server at `' + base + '` (' + String((e && e.message) || e) + '). Start the daemon, or clear the server URL in Settings → Backend to use the local engine.',
+          md: '⚠️ Could not reach the Non-NN server at `' + base + '` (' + String((e && e.message) || e) + '). The message is queued and will be sent when the server is back.',
           conf: 0.1,
           intent: 'error',
+          queued: true,
         };
       }
       const wait = 800 * Math.pow(2, attempt);
@@ -253,6 +289,8 @@ export async function botRespond(chat, opts) {
     if (res.trace) botMsg.trace = res.trace;
     if (res.thinking && res.thinking.length) botMsg.thinking = res.thinking;
     if (res.traceStages && res.traceStages.length) botMsg.traceStages = res.traceStages;
+    if (res.intent && res.intent !== 'error') botMsg.suggestions = suggestionsFor(res.intent);
+    if (res.queued) enqueueOutbox(chatId, text);
     attachSibling(liveChat, parentMsgId, botMsg);   // inline branch sibling; becomes active endpoint
     if (res.clarify) { liveChat.pending = res.clarify; }
     if (res.verify) { liveChat.verify = res.verify; }

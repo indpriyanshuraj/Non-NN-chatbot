@@ -30,9 +30,17 @@ const stubVirtual = {
   },
 };
 
+/* CSS imports (KaTeX, app styles) are bundled by Vite for the normal build; the
+   single-file build inlines the built CSS separately, so stub them out here. */
+const stubCss = {
+  name: 'stub-css',
+  resolveId(id) { return id.endsWith('.css') ? '\0css:' + id.replace(/\.css$/i, '.js') : null; },
+  load(id) { return id.startsWith('\0css:') ? 'export default {};' : null; },
+};
+
 const b = await rolldown({
   input: 'src/main.ts', cwd: process.cwd(), platform: 'browser', logLevel: 'silent',
-  plugins: [stubVirtual],
+  plugins: [stubVirtual, stubCss],
 });
 const { output } = await b.generate({ format: 'iife', minify: false, codeSplitting: false });
 await b.close();

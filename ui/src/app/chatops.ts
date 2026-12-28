@@ -1,3 +1,4 @@
+import { bus } from './bus.js';
 // aira · src/app/chatops.ts
 // Chat mutations, expressed as plain operations with no DOM dependency.
 //
@@ -106,3 +107,5 @@ export function branchChat(p: { chatId: string; messageId: string }) {
   save();
   return { chatId: nc.id, from: chat.id };
 }
+
+bus.send = (chatId: string, text: string) => sendMessage({ chatId, text });
