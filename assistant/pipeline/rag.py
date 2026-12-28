@@ -250,6 +250,9 @@ def _rerank_rows_rrf(
     ranked_lists = [bm25_order, exact_order, lex_order]
 
     # 3b. Tier 1 Classical IR v2: BM25F + char 3-5 gram TF-IDF + RM3 Pseudo-Relevance Feedback.
+    bm25f_map: dict[str, float] = {}
+    char_map: dict[str, float] = {}
+    rm3_map: dict[str, float] = {}
     try:
         from assistant.pipeline.ir_v2 import score_and_rank_rows
 
@@ -259,13 +262,32 @@ def _rerank_rows_rrf(
             doc_id_fn=lambda r: f"{r['title']}#{r['section_idx']}",
         )
         if ir2_ranked:
+            bm25f_map = {sd.doc_id: sd.bm25f for sd in ir2_ranked}
+            char_map = {sd.doc_id: sd.char_cos for sd in ir2_ranked}
+            rm3_map = {sd.doc_id: sd.rm3 for sd in ir2_ranked}
             ranked_lists.append([sd.doc_id for sd in sorted(ir2_ranked, key=lambda x: (-x.bm25f, x.doc_id))])
             ranked_lists.append([sd.doc_id for sd in sorted(ir2_ranked, key=lambda x: (-x.char_cos, x.doc_id))])
             ranked_lists.append([sd.doc_id for sd in sorted(ir2_ranked, key=lambda x: (-x.rm3, x.doc_id))])
     except Exception:
         pass
 
+    # 3c. Tier 3 HippoRAG-style Personalized PageRank over query-local Entity <-> Chunk graph.
+    ppr_map: dict[str, float] = {}
+    try:
+        from assistant.pipeline.ppr_graph import ppr_rank_rows
+
+        ppr_map = ppr_rank_rows(
+            f"{topic} {query}",
+            rows,
+            doc_id_fn=lambda r: f"{r['title']}#{r['section_idx']}",
+        )
+        if any(v > 0.0 for v in ppr_map.values()):
+            ranked_lists.append([did for did, _ in sorted(ppr_map.items(), key=lambda kv: (-kv[1], kv[0]))])
+    except Exception:
+        pass
+
     # 4. Sparse PPMI+SVD semantic vector similarity (when artifacts are loaded)
+    svd_map: dict[str, float] = {}
     if vectors is None:
         try:
             from assistant.lm.loader import load_language_layer
@@ -283,9 +305,31 @@ def _rerank_rows_rrf(
             )
             for r in rows
         ]
+        svd_map = dict(vec_scored)
         if any(score > 0.0 for _, score in vec_scored):
             vec_scored.sort(key=lambda kv: kv[1], reverse=True)
             ranked_lists.append([did for did, _ in vec_scored])
+
+    # 5. Tier 3 Pairwise Linear LTR reranker over all 10 IR features (including answer-type fit!).
+    try:
+        from assistant.pipeline.ltr_reranker import rank_rows_ltr
+
+        ltr_order = rank_rows_ltr(
+            query,
+            topic,
+            rows,
+            bm25f_map=bm25f_map,
+            char_map=char_map,
+            rm3_map=rm3_map,
+            ppr_map=ppr_map,
+            svd_map=svd_map,
+            matched_headings=matched_headings,
+            doc_id_fn=lambda r: f"{r['title']}#{r['section_idx']}",
+        )
+        if ltr_order:
+            ranked_lists.append(ltr_order)
+    except Exception:
+        pass
 
     fused = rrf_fuse(ranked_lists, k=60)
     return [by_id[did] for did, _ in fused if did in by_id]

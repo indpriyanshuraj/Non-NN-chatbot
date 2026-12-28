@@ -358,13 +358,24 @@ def realise(
         note = " *(auto-detected pasted text)*" if data.get("auto_pasted") else ""
         return f"### Summary\n\n{data.get('summary', '')}\n\n*(summary · {mode} cap {cap}w){note}*"
     if kind == "factoid_wikidata":
+        from assistant.nonfact.realiser_nlg import Proposition, realise_propositions
+
         opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
         closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
         stale_note = " *(served from stale cache)*" if data.get("stale") else ""
-        return (
-            f"{opener}The {data['property']} of **{data['entity']}** is **{data['value']}**."
-            f"{stale_note}{closer}"
+        nlg_sent = realise_propositions(
+            [
+                Proposition(
+                    entity=str(data["entity"]),
+                    relation=str(data["property"]),
+                    value=str(data["value"]),
+                    source="wikidata",
+                )
+            ],
+            use_lm=True,
         )
+        core = nlg_sent or f"The {data['property']} of **{data['entity']}** is **{data['value']}**."
+        return f"{opener}{core}{stale_note}{closer}"
     if kind in {"factoid_wiki", "factoid_ddg"}:
         notes: list[str] = []
         if data.get("stale"):
