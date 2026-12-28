@@ -13,7 +13,7 @@
 import { save, state } from '../../state.js';
 import { el, esc, fmtBytes } from '../../lib/utils.js';
 import { t } from '../../app/i18n.js';
-import { applyTheme, setTheme } from '../../app/theme.js';
+import { applyTheme, setTheme, applyTextSize } from '../../app/theme.js';
 import { CODE_THEMES, customThemes, removeCustomTheme, parseArtefact, themeArtefact, saveCustomTheme, activeCodeThemeId, setCodeTheme, applyCodeTheme, type CustomTheme } from '../../app/themes.js';
 import { openThemeEditor } from '../theme-editor.js';
 import { APP_CATALOG } from '../../plugins/catalogs/app.js';
@@ -42,6 +42,28 @@ export function appearancePane(): HTMLElement {
 
   const mode = (state.settings as any).theme || 'system';
   const activeIsPlugin = !!appMarketList({ kind: 'theme' }).items.find(e => e.id === activeThemeId() && e.theme);
+
+  /* ================= live preview =================
+     A quick look at what the palette does to a message bubble before you leave the page. */
+  wrap.appendChild(el('div', 'pane-sec', 'Preview'));
+  const preview = el('div', 'theme-preview', null);
+  preview.innerHTML =
+    '<div class="tp-row"><span class="tp-avatar"></span><span class="tp-bubble user">Your question</span></div>' +
+    '<div class="tp-row"><span class="tp-avatar bot"></span><span class="tp-bubble bot">An <b>answer</b> with <code>code</code> and a <a href="#">link</a>.</span></div>';
+  wrap.appendChild(preview);
+
+  /* ================= text size ================= */
+  wrap.appendChild(el('div', 'pane-sec', 'Text size'));
+  const sizeRow = el('div', 'seg-row', null);
+  const currentSize = (state.settings as any).textSize || 'normal';
+  for (const [id, label] of [['compact', 'Compact'], ['normal', 'Normal'], ['large', 'Large']] as [string, string][]) {
+    const b = el('button', 'seg-btn' + (currentSize === id ? ' on' : ''), esc(label));
+    b.type = 'button';
+    b.setAttribute('aria-pressed', currentSize === id ? 'true' : 'false');
+    b.onclick = () => { (state.settings as any).textSize = id; save(); applyTextSize(); rerender(); };
+    sizeRow.appendChild(b);
+  }
+  wrap.appendChild(sizeRow);
 
   /* ================= the first row: three tall swatches =================
      Match this device, Dark, Light. The selected one is RINGED. They stay one row on a

@@ -58,7 +58,7 @@ export function openProfileMenu() {
   }
   items.push({ sep: true });
   items.push({ label: 'New profile…', icon: ICON.plus, fn: async () => { const n = await promptM('New profile', '', 'e.g. Work, Personal…'); if (!n) return; const p = await createProfile(n); await switchProfile(p.id); markNewProfile(); reload(); } });
-  items.push({ label: 'Manage profiles…', icon: ICON.gear, fn: () => openSettings('profile') });
+  items.push({ label: 'Settings…', icon: ICON.gear, fn: () => openSettings() });
   items.push({ label: 'Memory…', icon: ICON.file, fn: () => openSettings('memory') });
   items.push({ sep: true });
   items.push({ label: 'Delete this profile', icon: ICON.trash, danger: true, fn: async () => {

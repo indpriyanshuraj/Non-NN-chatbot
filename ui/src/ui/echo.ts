@@ -108,19 +108,25 @@ export function shiftOutbox() {
   return first;
 }
 
-/* ---------- follow-up suggestions ---------- */
-const SUGGESTIONS = {
-  factoid: ['Tell me more', 'Who else is involved?', 'Where can I read the source?'],
-  computation: ['Show the steps', 'Try another number', 'Convert the result'],
-  maths: ['Show the steps', 'Try another number', 'Convert the result'],
-  live_data: ['What about tomorrow?', 'And this week?', 'Show the source'],
-  definition: ['Use it in a sentence', 'Give a synonym', 'Show the etymology'],
-  comparison: ['Which is cheaper?', 'Compare the specs', 'Which one wins?'],
-  creative: ['Another one', 'Make it shorter', 'Try a different topic'],
-  social: ['What can you do?', 'Tell me a joke', 'Latest news'],
-};
-function suggestionsFor(intent) {
-  return SUGGESTIONS[intent] || ['Explain more simply', 'Give me an example', 'What else do you know?'];
+/* ---------- follow-up suggestions ----------
+   The server sends suggestions built from the turn itself (subject, numbers,
+   citations, route). This local fallback derives the same way from the question
+   and answer when the reply came from the local engine. */
+function localSuggestions(question, answer, intent) {
+  const out = [];
+  const q = String(question || '').trim().replace(/[?.!]+$/, '');
+  const subject = q.replace(/^(?:what|who|when|where|which|why|how)\s+(?:is|are|was|were|does|do|did)?\s*/i, '')
+    .replace(/^(?:the|a|an)\s+/i, '').split(/\s+/).slice(0, 5).join(' ');
+  if (subject && intent !== 'error') out.push('Tell me more about ' + subject);
+  if (/\d/.test(String(answer || ''))) out.push('Show the steps');
+  if (intent === 'computation') out.push('Try another number');
+  if (intent === 'tools') out.push('Try another input');
+  if (intent === 'definition' && subject) out.push('Use ' + subject + ' in a sentence');
+  for (const g of ['Explain that more simply', 'Give me an example', 'What should I ask next?']) {
+    if (out.length >= 3) break;
+    if (!out.includes(g)) out.push(g);
+  }
+  return out.slice(0, 3);
 }
 
 function resolveServerBase() {
@@ -179,6 +185,7 @@ async function askServer(base, text, chat, refs, onStatus) {
         model: data.model || model,
         sources: caps.citations === false ? [] : (data.citations || []).map((c) => ({ title: c.title || c.source || 'source', url: c.url })),
         thinking: caps.thinking === false ? [] : (data.thinking || []),
+        suggestions: Array.isArray(data.suggestions) ? data.suggestions : [],
         traceStages: caps.trace === false ? [] : (data.trace || []).map((t) => ({
           stage: t.stage, decision: t.decision, score: t.score, ms: t.elapsed_ms,
         })),
@@ -326,7 +333,9 @@ export async function botRespond(chat, opts) {
     if (res.trace) botMsg.trace = res.trace;
     if (res.thinking && res.thinking.length) botMsg.thinking = res.thinking;
     if (res.traceStages && res.traceStages.length) botMsg.traceStages = res.traceStages;
-    if (res.intent && res.intent !== 'error') botMsg.suggestions = suggestionsFor(res.intent);
+    if (res.intent && res.intent !== 'error') botMsg.suggestions = (res.suggestions && res.suggestions.length)
+      ? res.suggestions.slice(0, 3)
+      : localSuggestions(text, res.md, res.intent);
     if (res.queued) enqueueOutbox(chatId, text);
     attachSibling(liveChat, parentMsgId, botMsg);   // inline branch sibling; becomes active endpoint
     if (res.clarify) { liveChat.pending = res.clarify; }

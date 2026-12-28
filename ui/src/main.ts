@@ -35,7 +35,7 @@ import { initVoice, refreshVoiceUI } from './ui/voice.js';
 import { closeMenus, menuJustOpened, toast } from './ui/overlays.js';
 import { loadDefaults, onPluginStatus } from './plugins/registry.js';
 import { activeProfile, applyProfileDoc, loadProfileDoc, loadRegistry, needsUnlock } from './app/profiles.js';
-import { initTheme } from './app/theme.js';
+import { initTheme, applyTextSize } from './app/theme.js';
 import { t, initI18n, loadActivePack, applyStaticI18n } from './app/i18n.js';
 import { initSessionWatch, mountLockScreen, openProfileMenu, openProjectMenu, openWorkspaceMenu, renderAccountBar } from './ui/account.js';
 import { clearKnowledge } from './app/scope.js';
@@ -75,7 +75,7 @@ export function wireEvents() {
   $('#btnCloseSb').onclick = closeSidebar;
   $('#overlay').onclick = closeSidebar;
   $('#btnNewChat').onclick = () => newChat(true);
-  $('#btnSettings').onclick = () => openSettings('appearance');
+  $('#btnSettings').onclick = () => openSettings();
   $('#btnOthers').onclick = openOthers;
   $('#profBtn').onclick = openProfileMenu;
   const wsBtn = $('#wsBtn');
@@ -373,6 +373,7 @@ export async function startApp(profile, doc) {
 
   if (Store.mode === 'mem') toast('Persistent storage unavailable — data lives only until this tab closes', 'err');
   initTheme();
+  applyTextSize();
   // motion / contrast / link treatment are attributes on <html>; the CSS acts on them
   applyA11y();
   applyA11yComponent();

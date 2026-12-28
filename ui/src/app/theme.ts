@@ -95,3 +95,10 @@ export function initTheme() {
     }
   } catch (e) { }
 }
+
+
+/* Text size: compact / normal / large, applied as data-text on <html>. */
+export function applyTextSize() {
+  const size = (state.settings as any).textSize || 'normal';
+  try { document.documentElement.setAttribute('data-text', size); } catch (e) { }
+}

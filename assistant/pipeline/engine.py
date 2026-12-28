@@ -13,6 +13,7 @@ from assistant.pipeline.format import format_reply
 from assistant.pipeline.language import identify_language_and_script
 from assistant.pipeline.normalise import normalise
 from assistant.pipeline.plan import plan as build_plan
+from assistant.pipeline.suggestions import build_suggestions
 from assistant.pipeline.realise import realise
 from assistant.pipeline.thinking import build_thinking
 from assistant.pipeline.route import route
@@ -118,6 +119,9 @@ class PipelineEngine:
             elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
             route_class="multi",
             thinking=build_thinking(combined_trace),
+            suggestions=build_suggestions(
+                question=request.text, answer=merged, route_class="multi", citations=combined_citations
+            ),
         )
 
     async def _run_single(
@@ -446,4 +450,10 @@ class PipelineEngine:
             route_class=effective_route,
             thinking=build_thinking(trace),
             model=model_profile.id,
+            suggestions=build_suggestions(
+                question=norm.raw,
+                answer=final_answer,
+                route_class=effective_route,
+                citations=citations,
+            ),
         )

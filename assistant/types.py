@@ -265,11 +265,13 @@ class AnswerResponse:
     route_class: str = "unknown"
     thinking: list[str] = field(default_factory=list)
     model: str = "auto"
+    suggestions: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "answer": self.answer,
             "thinking": list(self.thinking),
+            "suggestions": list(self.suggestions),
             "trace": [e.to_dict() for e in self.trace],
             "citations": [c.to_dict() for c in self.citations],
             "confidence": round(self.confidence, 4),

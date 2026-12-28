@@ -138,7 +138,8 @@ export function openSettings(section?: SectionId) {
   head.innerHTML =
     '<button class="btn ghost set-back" data-hint="' + esc(t('nav.back')) + '">← ' + esc(t('nav.back')) + '</button>' +
     '<div class="set-titles"><h2>' + esc(t('settings.title')) + '</h2><p>' + esc(t('settings.subtitle')) + '</p></div>' +
-    '<span class="set-who"></span>';
+    '<span class="set-who"></span>' +
+    '<select class="set-jump" aria-label="' + esc(t('settings.title')) + '"></select>';
   const body = el('div', 'set-body');
   const nav = el('nav', 'set-nav');
   nav.setAttribute('aria-label', t('settings.title'));
@@ -150,6 +151,19 @@ export function openSettings(section?: SectionId) {
   document.body.classList.add('settings-open');
 
   buildNav(nav);
+  const jump = head.querySelector('.set-jump') as HTMLSelectElement | null;
+  if (jump) {
+    jump.innerHTML = '';
+    for (const group of visibleGroups()) {
+      for (const id of group.sections) {
+        const opt = document.createElement('option');
+        opt.value = id;
+        opt.textContent = t('settings.section.' + id);
+        jump.appendChild(opt);
+      }
+    }
+    jump.onchange = () => showSection(jump.value as SectionId);
+  }
   head.querySelector('.set-back').onclick = settingsBack;
 
   page.addEventListener('keydown', e => {
@@ -200,6 +214,8 @@ function showSection(id: SectionId, push = true) {
   pushed = push && isNarrow();
   page.classList.toggle('set-pushed', pushed);
   try { sessionStorage.setItem('aira:setSection', current); } catch (e) { }
+  const jumpSel = page.querySelector('.set-jump') as HTMLSelectElement | null;
+  if (jumpSel) jumpSel.value = current;
   page.querySelectorAll('.set-nav-item').forEach(b => {
     const on = (b as HTMLElement).dataset.section === current;
     b.classList.toggle('on', on);
