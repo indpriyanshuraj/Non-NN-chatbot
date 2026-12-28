@@ -42,7 +42,13 @@ class PpmiSvdVectors:
         if v_size == 0:
             raise ValueError("Cannot train vectors on empty corpus")
 
-        cooc = np.zeros((v_size, v_size), dtype=np.float32)
+        # Sparse co-occurrence construction avoids the 1.6 GB dense matrix at 20k vocab.
+        from collections import defaultdict
+
+        import scipy.sparse as sp
+        from scipy.sparse.linalg import svds
+
+        pair_counts: dict[tuple[int, int], float] = defaultdict(float)
         for toks in tokenized:
             ids = [vocab[t] for t in toks if t in vocab]
             n = len(ids)
@@ -51,22 +57,45 @@ class PpmiSvdVectors:
                 right = min(n, i + window + 1)
                 for j in range(left, right):
                     if i != j:
-                        cooc[wi, ids[j]] += 1.0
+                        pair_counts[(wi, ids[j])] += 1.0
+
+        if not pair_counts:
+            return cls(vocab, np.zeros((v_size, 1), dtype=np.int8), np.ones(v_size, dtype=np.float32))
+
+        rows = np.fromiter((k[0] for k in pair_counts), dtype=np.int32, count=len(pair_counts))
+        cols = np.fromiter((k[1] for k in pair_counts), dtype=np.int32, count=len(pair_counts))
+        vals = np.fromiter(pair_counts.values(), dtype=np.float32, count=len(pair_counts))
+        cooc = sp.csr_matrix((vals, (rows, cols)), shape=(v_size, v_size), dtype=np.float32)
 
         total = float(cooc.sum())
         if total <= 0.0:
             return cls(vocab, np.zeros((v_size, 1), dtype=np.int8), np.ones(v_size, dtype=np.float32))
 
-        row_sums = cooc.sum(axis=1, keepdims=True)
-        col_sums = cooc.sum(axis=0, keepdims=True)
-        denom = np.maximum(1e-12, row_sums * col_sums)
+        row_sums = np.asarray(cooc.sum(axis=1)).ravel()
+        col_sums = np.asarray(cooc.sum(axis=0)).ravel()
+        coo = cooc.tocoo()
+        denom = np.maximum(1e-12, row_sums[coo.row] * col_sums[coo.col])
         with np.errstate(divide="ignore", invalid="ignore"):
-            pmi = np.log((cooc * total) / denom)
-        ppmi = np.maximum(0.0, np.nan_to_num(pmi, nan=0.0, posinf=0.0, neginf=0.0))
+            pmi_vals = np.log((coo.data * total) / denom)
+        ppmi_vals = np.maximum(0.0, np.nan_to_num(pmi_vals, nan=0.0, posinf=0.0, neginf=0.0))
+        keep_mask = ppmi_vals > 0.0
+        ppmi = sp.csr_matrix(
+            (ppmi_vals[keep_mask].astype(np.float32), (coo.row[keep_mask], coo.col[keep_mask])),
+            shape=(v_size, v_size),
+            dtype=np.float32,
+        )
 
         k = max(1, min(dims, v_size - 1 if v_size > 1 else 1))
-        u, s, _ = np.linalg.svd(ppmi, full_matrices=False)
-        emb = (u[:, :k] * np.sqrt(np.maximum(0.0, s[:k]))).astype(np.float32)
+        if v_size <= 2 or k >= v_size - 1 or ppmi.nnz == 0:
+            dense_small = ppmi.toarray()
+            u, s, _ = np.linalg.svd(dense_small, full_matrices=False)
+            emb = (u[:, :k] * np.sqrt(np.maximum(0.0, s[:k]))).astype(np.float32)
+        else:
+            u, s, _ = svds(ppmi, k=k)
+            order = np.argsort(-s)
+            u = u[:, order]
+            s = s[order]
+            emb = (u * np.sqrt(np.maximum(0.0, s))).astype(np.float32)
 
         # Quantize rows symmetrically into int8 for tiny disk & RAM footprint.
         max_abs = np.max(np.abs(emb), axis=1)

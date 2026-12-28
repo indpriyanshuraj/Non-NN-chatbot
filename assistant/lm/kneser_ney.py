@@ -29,6 +29,12 @@ class ModifiedKneserNeyLM:
         self.context_n2: list[dict[tuple[str, ...], int]] = [{} for _ in range(order)]
         self.context_n3p: list[dict[tuple[str, ...], int]] = [{} for _ in range(order)]
         self.continuation_prob: dict[str, float] = {}
+        # Lower-order continuation counts N1+(• ctx word) for true Modified Kneser-Ney (orders 2..order-1).
+        self.cont_counts: list[dict[tuple[str, ...], int]] = [{} for _ in range(order)]
+        self.cont_context_totals: list[dict[tuple[str, ...], int]] = [{} for _ in range(order)]
+        self.cont_context_n1: list[dict[tuple[str, ...], int]] = [{} for _ in range(order)]
+        self.cont_context_n2: list[dict[tuple[str, ...], int]] = [{} for _ in range(order)]
+        self.cont_context_n3p: list[dict[tuple[str, ...], int]] = [{} for _ in range(order)]
         self.discounts: list[tuple[float, float, float]] = [(0.5, 0.75, 0.9) for _ in range(order)]
         self.vocab_size = 1
 
@@ -74,6 +80,9 @@ class ModifiedKneserNeyLM:
             self.context_n2[idx] = dict(c2)
             self.context_n3p[idx] = dict(c3)
 
+        # Build lower-order continuation counts N1+(• history word) for orders 2..order-1.
+        self._build_continuation_tables(counts)
+
         # Unigram continuation probabilities from unique bigram predecessors.
         bigram_preds: dict[str, set[str]] = defaultdict(set)
         for ng in counts[1]:
@@ -82,6 +91,38 @@ class ModifiedKneserNeyLM:
         self.continuation_prob = {
             w: len(preds) / total_bigrams for w, preds in bigram_preds.items()
         }
+
+    def _build_continuation_tables(self, counts: list[dict[tuple[str, ...], int]] | list[Counter[tuple[str, ...]]]) -> None:
+        self.cont_counts = [{} for _ in range(self.order)]
+        self.cont_context_totals = [{} for _ in range(self.order)]
+        self.cont_context_n1 = [{} for _ in range(self.order)]
+        self.cont_context_n2 = [{} for _ in range(self.order)]
+        self.cont_context_n3p = [{} for _ in range(self.order)]
+        for idx in range(1, self.order - 1):
+            # Unique preceding word types for each (idx+1)-gram come from (idx+2)-grams.
+            higher = counts[idx + 1]
+            preds: dict[tuple[str, ...], set[str]] = defaultdict(set)
+            for ng in higher:
+                preds[ng[1:]].add(ng[0])
+            cc_map = {k: len(v) for k, v in preds.items()}
+            self.cont_counts[idx] = cc_map
+            tot: dict[tuple[str, ...], int] = defaultdict(int)
+            c1: dict[tuple[str, ...], int] = defaultdict(int)
+            c2: dict[tuple[str, ...], int] = defaultdict(int)
+            c3: dict[tuple[str, ...], int] = defaultdict(int)
+            for ng, cnt in cc_map.items():
+                ctx = ng[:-1]
+                tot[ctx] += cnt
+                if cnt == 1:
+                    c1[ctx] += 1
+                elif cnt == 2:
+                    c2[ctx] += 1
+                elif cnt >= 3:
+                    c3[ctx] += 1
+            self.cont_context_totals[idx] = dict(tot)
+            self.cont_context_n1[idx] = dict(c1)
+            self.cont_context_n2[idx] = dict(c2)
+            self.cont_context_n3p[idx] = dict(c3)
 
     def _discount_for(self, order_idx: int, count: int) -> float:
         d1, d2, d3p = self.discounts[order_idx]
@@ -98,18 +139,26 @@ class ModifiedKneserNeyLM:
             return max(1.0 / (self.vocab_size * 4.0), self.continuation_prob.get(word, 0.0))
         idx = n - 1
         ctx = history[-(n - 1) :]
-        total = self.context_totals[idx].get(ctx, 0)
+        # True Modified Kneser-Ney: highest order uses raw counts; lower orders use continuation counts.
+        use_cont = n < self.order and idx < len(self.cont_counts) and bool(self.cont_counts[idx])
+        if use_cont:
+            total = self.cont_context_totals[idx].get(ctx, 0)
+            cnt = self.cont_counts[idx].get(ctx + (word,), 0)
+            n1 = self.cont_context_n1[idx].get(ctx, 0)
+            n2 = self.cont_context_n2[idx].get(ctx, 0)
+            n3p = self.cont_context_n3p[idx].get(ctx, 0)
+        else:
+            total = self.context_totals[idx].get(ctx, 0)
+            cnt = self.ngram_counts[idx].get(ctx + (word,), 0)
+            n1 = self.context_n1[idx].get(ctx, 0)
+            n2 = self.context_n2[idx].get(ctx, 0)
+            n3p = self.context_n3p[idx].get(ctx, 0)
         lower = self._prob(ctx, word, n - 1)
         if total == 0:
             return lower
-        cnt = self.ngram_counts[idx].get(ctx + (word,), 0)
         d1, d2, d3p = self.discounts[idx]
         disc = self._discount_for(idx, cnt)
-        gamma = (
-            d1 * self.context_n1[idx].get(ctx, 0)
-            + d2 * self.context_n2[idx].get(ctx, 0)
-            + d3p * self.context_n3p[idx].get(ctx, 0)
-        ) / total
+        gamma = (d1 * n1 + d2 * n2 + d3p * n3p) / total
         return max(1e-12, max(0.0, cnt - disc) / total + max(0.0, gamma) * lower)
 
     def perplexity(self, sentence: str) -> float:
@@ -177,4 +226,5 @@ class ModifiedKneserNeyLM:
             lm.context_n1.append(dict(c1))
             lm.context_n2.append(dict(c2))
             lm.context_n3p.append(dict(c3))
+        lm._build_continuation_tables(lm.ngram_counts)
         return lm

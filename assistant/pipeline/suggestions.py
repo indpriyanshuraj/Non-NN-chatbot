@@ -91,27 +91,25 @@ def _looks_like_person(subject: str, answer: str) -> bool:
 
 
 def _lm_fluency_score(candidate: str) -> float:
-    """Score suggestion naturalness via loaded PPM-D + Modified Kneser-Ney (zero crashes if absent)."""
+    """Score suggestion naturalness using the actual PPM-D and Modified Kneser-Ney fluency_score APIs."""
     if _REPEATED_BIGRAM_RE.search(candidate):
-        return -10.0
+        return -1.0
     if any(ch in candidate for ch in ("@", "[", "]", "{", "}")):
-        return -10.0
+        return -1.0
     if EMOJI_RE.search(candidate):
-        return -10.0
+        return -1.0
     try:
         from assistant.lm.loader import load_language_layer
 
         layer = load_language_layer()
-        score = 0.0
-        if layer.kn_model is not None:
-            toks = re.findall(r"[a-z]+", candidate.casefold())
-            if toks:
-                score += float(layer.kn_model.sentence_log_prob(toks)) / max(1, len(toks))
-        if layer.ppm_model is not None:
-            score += float(layer.ppm_model.score_text(candidate)) * 0.5
-        return score
-    except Exception:
-        return 0.0
+    except OSError:
+        return 0.5
+    scores: list[float] = []
+    if layer.kn_model is not None:
+        scores.append(float(layer.kn_model.fluency_score(candidate)))
+    if layer.ppm_model is not None:
+        scores.append(float(layer.ppm_model.fluency_score(candidate)))
+    return sum(scores) / len(scores) if scores else 0.5
 
 # A technology, system or process: the only case where "how it works" and
 # "advantages / disadvantages" are sensible follow-ups.
@@ -267,7 +265,7 @@ def build_suggestions(
     def add(line: str) -> None:
         if not line or line in out:
             return
-        if _REPEATED_BIGRAM_RE.search(line) or _lm_fluency_score(line) <= -9.0:
+        if _REPEATED_BIGRAM_RE.search(line) or _lm_fluency_score(line) < 0.0:
             return
         out.append(line)
 
