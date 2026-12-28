@@ -38,7 +38,15 @@ from assistant.pipeline.verify import verify
 from assistant.sources.registry import SourceRegistry
 from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
-from assistant.types import AnswerRequest, AnswerResponse, Citation, TraceEvent, TurnIR
+from assistant.types import (
+    AnswerRequest,
+    AnswerResponse,
+    Citation,
+    ControlFlowState,
+    SubTaskSpec,
+    TraceEvent,
+    TurnIR,
+)
 
 TraceCallback = Callable[[TraceEvent], Awaitable[None]]
 EventCallback = Callable[[str, dict[str, object]], Awaitable[None]]
@@ -122,19 +130,17 @@ class PipelineEngine:
         if on_trace is not None:
             await on_trace(split_ev)
 
-        for idx, sub_q in enumerate(sub_questions, start=1):
-            sub_resp = await self._run_single(
-                AnswerRequest(session_id=request.session_id, text=sub_q, options=request.options)
-            )
-            if first_lang is None:
-                first_lang = sub_resp.language
-            answers.append(f"{idx}. {sub_resp.answer}")
-            confs.append(sub_resp.confidence)
-            combined_citations.extend(sub_resp.citations)
-            for ev in sub_resp.trace:
+        sub_specs = [
+            SubTaskSpec(id=f"q{i}", text=sq, status="pending")
+            for i, sq in enumerate(sub_questions, start=1)
+        ]
+        for idx, (sub_q, spec) in enumerate(zip(sub_questions, sub_specs), start=1):
+            spec.status = "running"
+
+            async def _sub_trace(ev: TraceEvent, _idx: int = idx) -> None:
                 tagged = TraceEvent(
                     stage=ev.stage,
-                    decision=f"[q{idx}] {ev.decision}",
+                    decision=f"[q{_idx}] {ev.decision}",
                     score=ev.score,
                     evidence=ev.evidence,
                     elapsed_ms=ev.elapsed_ms,
@@ -142,6 +148,24 @@ class PipelineEngine:
                 combined_trace.append(tagged)
                 if on_trace is not None:
                     await on_trace(tagged)
+
+            sub_resp = await self._run_single(
+                AnswerRequest(
+                    session_id=request.session_id,
+                    text=sub_q,
+                    options=request.options,
+                    attachments=request.attachments,
+                ),
+                on_trace=_sub_trace,
+                on_event=on_event,
+            )
+            spec.route_hint = sub_resp.route_class
+            spec.status = "done" if sub_resp.confidence >= 0.4 else "abstained"
+            if first_lang is None:
+                first_lang = sub_resp.language
+            answers.append(f"{idx}. {sub_resp.answer}")
+            confs.append(sub_resp.confidence)
+            combined_citations.extend(sub_resp.citations)
 
         assert first_lang is not None
         merged = format_reply("\n".join(answers), max_words=max(self.config.max_reply_words, 350))
@@ -215,8 +239,42 @@ class PipelineEngine:
             relevant_memories=relevant_memories,
             resolved_topic=discourse.active_topic.topic if (aspect.is_elliptical and discourse.active_topic) else None,
             pending_action=sd.pending_action,
+            control=ControlFlowState(max_hops=3, deadline_ms=self.config.request_deadline_ms),
             effective_text=sd.effective_text or request.text,
         )
+
+        async def record_back_route(from_stage: str, to_stage: str, reason: str, strategy: str, score: float = 0.0) -> bool:
+            key = f"{to_stage}:{strategy}"
+            elapsed_ms = (time.perf_counter() - total_start) * 1000.0
+            if (
+                ir.control.hop_count >= ir.control.max_hops
+                or key in ir.control.visited_routes
+                or (ir.control.deadline_ms - elapsed_ms) <= 250
+            ):
+                return False
+            ir.control.hop_count += 1
+            ir.control.visited_routes.append(key)
+            ir.control.reenter_target = to_stage
+            ir.control.reenter_reason = reason
+            ev_data = {
+                "from": from_stage,
+                "to": to_stage,
+                "reason": reason,
+                "strategy": strategy,
+                "hop": ir.control.hop_count,
+                "max_hops": ir.control.max_hops,
+            }
+            ir.control.history.append(ev_data)
+            await emit(
+                TraceEvent(
+                    stage=from_stage,
+                    decision="back_route",
+                    score=score,
+                    evidence=ev_data,
+                    elapsed_ms=elapsed_ms,
+                )
+            )
+            return True
 
         async def finish_shortcut(
             answer_text: str,
@@ -431,6 +489,13 @@ class PipelineEngine:
             discourse.pending = None
             self.session_store.save_discourse(request.session_id, discourse)
             effective_input = sd.effective_text or request.text
+            await record_back_route(
+                "understand",
+                "understand",
+                "pending_task_merge",
+                "pending_bind",
+                score=1.0,
+            )
             await emit(
                 TraceEvent(
                     stage="understand",
@@ -542,54 +607,7 @@ class PipelineEngine:
             )
         )
 
-        # 3. understand
-        t0 = time.perf_counter()
-        frame = understand(norm, lang, session)
-        ir.frame = frame
-        await emit(
-            TraceEvent(
-                stage="understand",
-                decision=frame.intent,
-                score=frame.confidence,
-                evidence={**frame.to_dict(), "turn_ir": ir.to_dict()},
-                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-            )
-        )
-
-        # 4. route
-        t0 = time.perf_counter()
-        routing = route(frame)
-        await emit(
-            TraceEvent(
-                stage="route",
-                decision=routing.question_class,
-                score=routing.confidence,
-                evidence={"default_sources": list(routing.default_sources)},
-                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-            )
-        )
-
-        # 5. plan
-        t0 = time.perf_counter()
-        task_plan = build_plan(
-            frame,
-            routing,
-            max_tasks=self.config.max_tasks_per_plan,
-            max_retries=self.config.max_retries_per_task,
-            deadline_ms=self.config.request_deadline_ms,
-        )
-        await emit(
-            TraceEvent(
-                stage="plan",
-                decision=f"{len(task_plan.tasks)}_tasks",
-                score=1.0,
-                evidence=task_plan.to_dict(),
-                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-            )
-        )
-
-        # 6. execute (with Milestone 6 case-base lookup & selectable model profile)
-        t0 = time.perf_counter()
+        # 3–7. Bounded re-entrant loop: understand → route → plan → execute → verify (P2).
         effective_options = dict(request.options or {})
         effective_options["model"] = model_profile.id
         if model_profile.force_math_steps and "show_steps" not in effective_options:
@@ -600,19 +618,6 @@ class PipelineEngine:
             default_max_words=self.config.max_reply_words,
             options=effective_options,
         )
-        reused_case = None
-        if (
-            self.cache is not None
-            and not request.attachments
-            and "@" not in request.text
-            and sd.input_topology == "plain_query"
-            and sd.pending_action not in {"bind", "wait", "clear"}
-            and not consume_turn_scope
-            and ls_req.mode == "auto"
-            and not ls_req.detail_requested
-            and routing.question_class in {"factoid", "definition"}
-        ):
-            reused_case = self.cache.lookup_case(request.text, routing.question_class)
 
         async def _on_task_done(res: object) -> None:
             if on_event is not None:
@@ -626,77 +631,209 @@ class PipelineEngine:
                     },
                 )
 
-        if reused_case is not None:
-            from assistant.types import TaskResult
-            reused_cites = [Citation(**c) for c in (reused_case.get("citations") or []) if isinstance(c, dict)]
-            results = [
-                TaskResult(
-                    task_id="t1",
-                    value={"kind": "case_reuse", "answer": reused_case["answer"], "hits": reused_case["hits"]},
-                    confidence=reused_case["confidence"],
-                    source="case_base",
-                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-                    citations=reused_cites,
-                )
-            ]
-            await _on_task_done(results[0])
-        else:
-            results = await execute_plan(
-                task_plan,
-                frame,
-                lang,
-                session,
-                self.session_store,
-                sources=effective_sources,
-                attachments=request.attachments,
-                options=effective_options,
-                on_task_done=_on_task_done,
-            )
+        # Keep loop variables clearly bound for stages 8–9.
+        loop_norm = norm
+        skip_understand = False
+        reused_case = None
+        results: list = []
         citations: list[Citation] = []
-        for res in results:
-            citations.extend(res.citations)
-        exec_score = max((r.confidence for r in results), default=0.0)
-        await emit(
-            TraceEvent(
-                stage="execute",
-                decision=results[0].source if results else "none",
-                score=exec_score,
-                evidence={
-                    "results": [
-                        {
-                            "task_id": r.task_id,
-                            "source": r.source,
-                            "confidence": round(r.confidence, 4),
-                            "elapsed_ms": round(r.elapsed_ms, 3),
-                        }
-                        for r in results
-                    ]
-                },
-                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
-            )
-        )
 
-        # 7. verify
-        t0 = time.perf_counter()
-        verification = verify(results)
-        if on_event is not None:
-            await on_event(
-                "gate",
-                {
-                    "passed": verification.passed,
-                    "confidence": round(verification.confidence, 4),
-                    "reasons": verification.reasons,
-                },
+        while True:
+            if not skip_understand:
+                t0 = time.perf_counter()
+                frame = understand(loop_norm, lang, session)
+                ir.frame = frame
+                await emit(
+                    TraceEvent(
+                        stage="understand",
+                        decision=frame.intent,
+                        score=frame.confidence,
+                        evidence={**frame.to_dict(), "turn_ir": ir.to_dict()},
+                        elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                    )
+                )
+
+                # 4. route
+                t0 = time.perf_counter()
+                routing = route(frame)
+                await emit(
+                    TraceEvent(
+                        stage="route",
+                        decision=routing.question_class,
+                        score=routing.confidence,
+                        evidence={"default_sources": list(routing.default_sources)},
+                        elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                    )
+                )
+            skip_understand = False
+
+            # 5. plan
+            t0 = time.perf_counter()
+            task_plan = build_plan(
+                frame,
+                routing,
+                max_tasks=self.config.max_tasks_per_plan,
+                max_retries=self.config.max_retries_per_task,
+                deadline_ms=self.config.request_deadline_ms,
             )
-        await emit(
-            TraceEvent(
-                stage="verify",
-                decision="pass" if verification.passed else "fail",
-                score=verification.confidence,
-                evidence={"reasons": verification.reasons},
-                elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+            await emit(
+                TraceEvent(
+                    stage="plan",
+                    decision=f"{len(task_plan.tasks)}_tasks",
+                    score=1.0,
+                    evidence=task_plan.to_dict(),
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                )
             )
-        )
+
+            # 6. execute (with Milestone 6 case-base lookup & selectable model profile)
+            t0 = time.perf_counter()
+            reused_case = None
+            if (
+                self.cache is not None
+                and ir.control.hop_count == 0
+                and not request.attachments
+                and "@" not in request.text
+                and sd.input_topology == "plain_query"
+                and sd.pending_action not in {"bind", "wait", "clear"}
+                and not consume_turn_scope
+                and ls_req.mode == "auto"
+                and not ls_req.detail_requested
+                and routing.question_class in {"factoid", "definition"}
+            ):
+                reused_case = self.cache.lookup_case(request.text, routing.question_class)
+
+            if reused_case is not None:
+                from assistant.types import TaskResult
+                reused_cites = [Citation(**c) for c in (reused_case.get("citations") or []) if isinstance(c, dict)]
+                results = [
+                    TaskResult(
+                        task_id="t1",
+                        value={"kind": "case_reuse", "answer": reused_case["answer"], "hits": reused_case["hits"]},
+                        confidence=reused_case["confidence"],
+                        source="case_base",
+                        elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                        citations=reused_cites,
+                    )
+                ]
+                await _on_task_done(results[0])
+            else:
+                results = await execute_plan(
+                    task_plan,
+                    frame,
+                    lang,
+                    session,
+                    self.session_store,
+                    sources=effective_sources,
+                    attachments=request.attachments,
+                    options=effective_options,
+                    on_task_done=_on_task_done,
+                )
+            citations = []
+            for res in results:
+                citations.extend(res.citations)
+            exec_score = max((r.confidence for r in results), default=0.0)
+            await emit(
+                TraceEvent(
+                    stage="execute",
+                    decision=results[0].source if results else "none",
+                    score=exec_score,
+                    evidence={
+                        "results": [
+                            {
+                                "task_id": r.task_id,
+                                "source": r.source,
+                                "confidence": round(r.confidence, 4),
+                                "elapsed_ms": round(r.elapsed_ms, 3),
+                            }
+                            for r in results
+                        ]
+                    },
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+            )
+
+            # 7. verify
+            t0 = time.perf_counter()
+            verification = verify(results)
+            if on_event is not None:
+                await on_event(
+                    "gate",
+                    {
+                        "passed": verification.passed,
+                        "confidence": round(verification.confidence, 4),
+                        "reasons": verification.reasons,
+                    },
+                )
+            await emit(
+                TraceEvent(
+                    stage="verify",
+                    decision="pass" if verification.passed else "fail",
+                    score=verification.confidence,
+                    evidence={"reasons": verification.reasons},
+                    elapsed_ms=(time.perf_counter() - t0) * 1000.0,
+                )
+            )
+
+            if verification.passed or frame.intent in {"abstain_honest", "empty", "too_long", "unsupported_language"}:
+                break
+
+            # Back-route 1: verify → understand for unresolved elliptical follow-up against active_topic.
+            active_topic = discourse.active_topic.topic.strip() if discourse.active_topic else ""
+            if (
+                active_topic
+                and ir.aspect.is_elliptical
+                and ir.aspect.primary == "overview"
+                and active_topic.casefold() not in loop_norm.raw.casefold()
+                and effective_sources is not None
+                and await record_back_route(
+                    "verify",
+                    "understand",
+                    "unresolved_ellipsis_retry",
+                    "ellipsis_retry",
+                    score=verification.confidence,
+                )
+            ):
+                loop_norm = normalise(
+                    f"{active_topic} {loop_norm.raw}",
+                    long_word_threshold=self.config.long_input_word_threshold,
+                )
+                ir.resolved_topic = active_topic
+                continue
+
+            # Back-route 2: verify → plan with aspect/topic query expansion on retrieval miss.
+            if (
+                effective_sources is not None
+                and (
+                    routing.question_class in {"factoid", "definition", "procedural"}
+                    or ir.aspect.primary != "overview"
+                )
+                and any(r in verification.reasons for r in ("retrieval_miss", "honest_abstain"))
+            ):
+                fallback_q = ""
+                if active_topic and ir.aspect.primary in {"pros", "cons", "pros_and_cons", "mechanism", "examples", "history", "cost_scale"}:
+                    fallback_q = f"{active_topic} {' '.join(ir.aspect.section_aliases[:2])}".strip()
+                elif ir.aspect.section_aliases and frame.target:
+                    cleaned_t = re.sub(r"\b(?:pros|cons|advantages?|disadvantages?|benefits?|drawbacks?)\s+of\b", "", frame.target, flags=re.IGNORECASE).strip()
+                    fallback_q = f"{cleaned_t or frame.target} {ir.aspect.section_aliases[0]}".strip()
+                if (
+                    fallback_q
+                    and fallback_q.casefold() != frame.target.casefold()
+                    and await record_back_route(
+                        "verify",
+                        "plan",
+                        "retrieval_miss_aspect_fallback",
+                        "aspect_fallback",
+                        score=verification.confidence,
+                    )
+                ):
+                    frame.target = fallback_q
+                    frame.intent = "factoid"
+                    routing = route(frame)
+                    skip_understand = True
+                    continue
+
+            break
 
         # 8. realise
         t0 = time.perf_counter()

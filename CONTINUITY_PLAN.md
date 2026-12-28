@@ -245,9 +245,10 @@ flowchart LR
   - Implemented [assistant/nlp/symbols.py](assistant/nlp/symbols.py) reusing `EMOJI_RE` from [assistant/tools/texttools.py](assistant/tools/texttools.py) (emojis, emoticons, irony markers, wait/cancel cues, Unicode math/logic/arrow operators, currencies, units, `@`/`#`/`/`/`??` markers)
   - Surfaced `SymbolSignals` in [assistant/pipeline/normalise.py](assistant/pipeline/normalise.py) (preserving raw text/symbols) and wired into [assistant/pipeline/engine.py](assistant/pipeline/engine.py), [assistant/pipeline/continuity.py](assistant/pipeline/continuity.py), [assistant/nonfact/pragmatics.py](assistant/nonfact/pragmatics.py), [assistant/tools/safe_expr.py](assistant/tools/safe_expr.py), and `discourse.last_user_feedback`
   - Added [tests/test_symbols_p1.py](tests/test_symbols_p1.py) (4/4 passing)
-- [ ] **P2 — Bounded Re-Entrant Back-Routing Engine**
-  - Refactor [engine.py](assistant/pipeline/engine.py) into a bounded loop (`max_hops=3`, `visited_routes`, `deadline_ms`, `back_route` trace events)
-  - Support `understand → understand` (pending merge), `understand/route → plan` (compound sub-task split forwarding `attachments` & live `on_trace`), `execute → route/plan`, `verify → plan` (escalation ladder), and `verify → understand` (one safe re-resolution)
+- [x] **P2 — Bounded Re-Entrant Back-Routing Engine**
+  - Refactored [assistant/pipeline/engine.py](assistant/pipeline/engine.py) into a bounded loop (`max_hops=3`, `visited_routes`, `deadline_ms`, `back_route` trace events)
+  - Wired `understand → understand` (pending merge), live `_run_multi` sub-task dispatch forwarding `attachments` & `on_trace`, `verify → understand` (safe generic ellipsis retry), and `verify → plan` (aspect-expanded fallback guarded against weather hijacking)
+  - Added [tests/test_backroute_p2.py](tests/test_backroute_p2.py) (4/4 passing)
 - [ ] **P3 — Section-Aware Aspect RAG & Unified Corpus**
   - Add `== Heading ==` splitter + on-demand `action=parse&prop=sections` & `section=N` in [wikipedia.py](assistant/sources/wikipedia.py)
   - Add `article_sections` + lazy `article_sections_fts` inside the 100 MB LRU cap in [cache.py](assistant/storage/cache.py)
