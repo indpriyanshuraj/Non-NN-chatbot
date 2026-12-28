@@ -506,6 +506,69 @@ class ControlFlowState:
 
 
 @dataclass
+class DraftArtifact:
+    """Persisted stateful composition draft (email, letter, SMS, essay, report, etc.)."""
+
+    kind: str
+    topic: str
+    goal: str = "general_update"
+    to: list[str] = field(default_factory=list)
+    cc: list[str] = field(default_factory=list)
+    bcc: list[str] = field(default_factory=list)
+    reply_to: str = ""
+    sender: str = ""
+    subject: str = ""
+    date: str = ""
+    tone: str = "clear"
+    includes: list[str] = field(default_factory=list)
+    excludes: list[str] = field(default_factory=list)
+    body_paragraphs: list[str] = field(default_factory=list)
+    version: int = 1
+    grounded: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "topic": self.topic,
+            "goal": self.goal,
+            "to": list(self.to),
+            "cc": list(self.cc),
+            "bcc": list(self.bcc),
+            "reply_to": self.reply_to,
+            "sender": self.sender,
+            "subject": self.subject,
+            "date": self.date,
+            "tone": self.tone,
+            "includes": list(self.includes),
+            "excludes": list(self.excludes),
+            "body_paragraphs": list(self.body_paragraphs),
+            "version": self.version,
+            "grounded": self.grounded,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "DraftArtifact":
+        return cls(
+            kind=str(data.get("kind") or "email"),
+            topic=str(data.get("topic") or ""),
+            goal=str(data.get("goal") or "general_update"),
+            to=[str(x) for x in (data.get("to") or []) if str(x).strip()],
+            cc=[str(x) for x in (data.get("cc") or []) if str(x).strip()],
+            bcc=[str(x) for x in (data.get("bcc") or []) if str(x).strip()],
+            reply_to=str(data.get("reply_to") or ""),
+            sender=str(data.get("sender") or ""),
+            subject=str(data.get("subject") or ""),
+            date=str(data.get("date") or ""),
+            tone=str(data.get("tone") or "clear"),
+            includes=[str(x) for x in (data.get("includes") or [])],
+            excludes=[str(x) for x in (data.get("excludes") or [])],
+            body_paragraphs=[str(x) for x in (data.get("body_paragraphs") or [])],
+            version=int(data.get("version") or 1),
+            grounded=bool(data.get("grounded", False)),
+        )
+
+
+@dataclass
 class DiscourseState:
     """Session-persisted continuity state (topic stack, wait slot, artifacts, creative dedupe)."""
 
@@ -520,6 +583,8 @@ class DiscourseState:
     last_user_query: str = ""
     last_route: str = ""
     last_answer_status: str = ""
+    active_draft: DraftArtifact | None = None
+    recent_names: list[str] = field(default_factory=list)
     updated_at: int = 0
 
     def to_dict(self) -> dict[str, Any]:
@@ -535,6 +600,8 @@ class DiscourseState:
             "last_user_query": self.last_user_query[:300],
             "last_route": self.last_route,
             "last_answer_status": self.last_answer_status,
+            "active_draft": self.active_draft.to_dict() if self.active_draft else None,
+            "recent_names": list(self.recent_names[-24:]),
             "updated_at": self.updated_at,
         }
 
@@ -544,6 +611,7 @@ class DiscourseState:
             return cls()
         active_raw = data.get("active_topic")
         pend_raw = data.get("pending")
+        draft_raw = data.get("active_draft")
         return cls(
             active_topic=TopicFrame.from_dict(active_raw) if isinstance(active_raw, dict) else None,
             topic_stack=[
@@ -564,6 +632,8 @@ class DiscourseState:
             last_user_query=str(data.get("last_user_query") or "")[:300],
             last_route=str(data.get("last_route") or ""),
             last_answer_status=str(data.get("last_answer_status") or ""),
+            active_draft=DraftArtifact.from_dict(draft_raw) if isinstance(draft_raw, dict) else None,
+            recent_names=[str(x) for x in (data.get("recent_names") or [])][-24:],
             updated_at=int(data.get("updated_at") or 0),
         )
 

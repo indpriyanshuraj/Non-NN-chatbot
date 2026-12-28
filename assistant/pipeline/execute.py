@@ -1112,6 +1112,20 @@ async def _run_single_task(
             profile=session.profile,
             options=options,
         )
+        if (
+            session_store is not None
+            and isinstance(comp_val.get("draft"), dict)
+            and hasattr(session_store, "get_discourse")
+            and hasattr(session_store, "save_discourse")
+        ):
+            try:
+                from assistant.types import DraftArtifact
+
+                disc = session_store.get_discourse(session.session_id)
+                disc.active_draft = DraftArtifact.from_dict(comp_val["draft"])
+                session_store.save_discourse(session.session_id, disc)
+            except Exception:
+                pass
         return TaskResult(
             task_id=task_id,
             value=comp_val,

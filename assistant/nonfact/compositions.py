@@ -22,6 +22,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec
+from assistant.nonfact.drafts import (
+    INTERPERSONAL_KINDS,
+    build_contextual_subject,
+    compose_interpersonal_body,
+    detect_speech_act,
+    extract_email_headers,
+    parse_recipient_list,
+    render_draft,
+)
 from assistant.nonfact.story_library import (
     COMP_EXPANSION_BANK,
     FluencyRanker,
@@ -33,7 +42,7 @@ from assistant.nonfact.story_library import (
 from assistant.pipeline.claims import sanitize_external_text
 from assistant.sources.base import SourceError
 from assistant.sources.registry import SourceRegistry
-from assistant.types import Citation
+from assistant.types import Citation, DraftArtifact
 
 _COMP_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("formal_letter", re.compile(r"\bformal\s+letter\b|\bleave\s+application\b|\bcomplaint\s+letter\b|\bapplication\s+letter\b", re.IGNORECASE)),
@@ -105,6 +114,11 @@ class CompositionSpec:
     kind: str
     topic: str
     to: str = ""
+    to_list: list[str] = field(default_factory=list)
+    cc_list: list[str] = field(default_factory=list)
+    bcc_list: list[str] = field(default_factory=list)
+    reply_to: str = ""
+    goal: str = "general_update"
     sender: str = ""
     subject: str = ""
     date: str = ""
@@ -153,12 +167,17 @@ def parse_composition_spec(raw_text: str, *, kind: str | None = None, profile: d
     resolved_kind = kind or detect_composition_kind(raw_text) or "essay"
     prof = profile or {}
 
+    hdrs = extract_email_headers(raw_text)
     m_to = _FIELD_TO_RE.search(raw_text)
-    to_val = (m_to.group(1) or m_to.group(2)).strip(" .,;") if m_to else ""
+    to_list = list(hdrs["to"]) or (parse_recipient_list(m_to.group(1) or m_to.group(2)) if m_to else [])
+    to_val = ", ".join(to_list)
+    cc_list = list(hdrs["cc"])
+    bcc_list = list(hdrs["bcc"])
+    reply_to = str(hdrs["reply_to"] or "")
     m_from = _FIELD_FROM_RE.search(raw_text)
-    from_val = (m_from.group(1) or m_from.group(2)).strip(" .,;") if m_from else prof.get("name", "")
+    from_val = str(hdrs["from"]) or ((m_from.group(1) or m_from.group(2)).strip(" .,;") if m_from else prof.get("name", ""))
     m_subj = _FIELD_SUBJ_RE.search(raw_text)
-    subj_val = m_subj.group(1).strip(" .,;") if m_subj else ""
+    subj_val = str(hdrs["subject"]) or (m_subj.group(1).strip(" .,;") if m_subj else "")
     m_date = _FIELD_DATE_RE.search(raw_text)
     date_val = m_date.group(1).strip(" .,;") if m_date else dt.date.today().strftime("%d %B %Y")
     m_tone = _TONE_RE.search(raw_text)
@@ -169,16 +188,17 @@ def parse_composition_spec(raw_text: str, *, kind: str | None = None, profile: d
           ("persuasive" if resolved_kind == "argumentative_essay" else "clear")))
     )
     includes = {_canon_part(m.group(1)) for m in _INCLUDE_RE.finditer(raw_text)}
+    if re.search(r"\b(?:and|with|plus)\s+(?:a\s+)?deadline\b", raw_text, re.IGNORECASE):
+        includes.add("deadline")
     excludes = {_canon_part(m.group(1)) for m in _EXCLUDE_RE.finditer(raw_text)}
 
-    # Topic extraction
+    # Topic extraction (strip trailing cc/bcc/reply-to clauses).
     topic = ""
     if subj_val:
         topic = subj_val
     else:
         for m in _TOPIC_RE.finditer(raw_text):
-            cand = m.group(1).strip(" ?!.,;:")
-            # Ignore pure length phrases or addressee-only captures
+            cand = re.sub(r"\s+\b(?:cc|bcc|reply[\s\-]?to)\b.*$", "", m.group(1), flags=re.IGNORECASE).strip(" ?!.,;:")
             if re.fullmatch(r"\d+\s*(?:words?|wrods?|sentences?|paragraphs?|pages?)", cand, re.IGNORECASE):
                 continue
             cand_words = [w for w in cand.split() if w.casefold() not in _NOISE_TOPIC]
@@ -192,12 +212,23 @@ def parse_composition_spec(raw_text: str, *, kind: str | None = None, profile: d
         ]
         topic = " ".join(fallback_words[:4]) if fallback_words else "the topic"
 
+    clean_topic = topic.strip(" .")
+    goal = detect_speech_act(raw_text, resolved_kind, clean_topic)
+    final_subj = subj_val or (
+        build_contextual_subject(clean_topic, goal) if resolved_kind in INTERPERSONAL_KINDS else clean_topic.title()
+    )
+
     return CompositionSpec(
         kind=resolved_kind,
-        topic=topic.strip(" ."),
+        topic=clean_topic,
         to=to_val,
+        to_list=to_list,
+        cc_list=cc_list,
+        bcc_list=bcc_list,
+        reply_to=reply_to,
+        goal=goal,
         sender=from_val or "Your Name",
-        subject=subj_val or topic.strip(" .").title(),
+        subject=final_subj,
         date=date_val,
         tone=tone_val,
         includes=includes,
@@ -392,22 +423,34 @@ async def build_composition(
     }
     if ls.mode == "auto":
         target_words = default_targets.get(spec.kind, 240)
-        hard = False
     else:
         target_words = (
             int(sum(ls.approx_band_words) / 2)
             if ls.approx_band_words
             else ls.whole_max_words
         )
-        hard = ls.mode == "compulsory"
 
-    facts, citations = await fetch_topic_facts(spec.topic, sources, max_sentences=8)
+    # Reiter & Dale Content Determination:
+    # Interpersonal genres (email, SMS, letters, invitations, notices, diary) communicate a
+    # speech act (request/apology/leave/delay/invite) and DO NOT dump Wikipedia definitions
+    # unless the user explicitly asks to explain facts about the topic!
+    explicit_explain_req = bool(
+        re.search(r"\b(?:explain\s+(?:the\s+)?topic|include\s+(?:wikipedia\s+)?facts?|with\s+facts?)\b", raw_text, re.IGNORECASE)
+    )
+    want_facts = spec.kind not in INTERPERSONAL_KINDS or explicit_explain_req
+    facts, citations = (
+        await fetch_topic_facts(spec.topic, sources, max_sentences=8)
+        if want_facts
+        else ([], [])
+    )
     fact_summary = " ".join(facts[:2]) if facts else ""
     fact_more = " ".join(facts[2:4]) if len(facts) > 2 else ""
 
     raw_to = spec.to.strip()
-    if raw_to and raw_to.islower():
-        raw_to = f"The {raw_to.title()}" if raw_to in {"principal", "editor", "manager", "director", "dean", "mayor", "officer"} else raw_to.title()
+    if raw_to and "@" not in raw_to and raw_to.casefold() in {"principal", "editor", "manager", "director", "dean", "mayor", "officer"}:
+        raw_to = f"The {raw_to.title()}"
+    elif raw_to and raw_to.islower() and "@" not in raw_to:
+        raw_to = raw_to.title()
     to_name = raw_to or (
         "The Principal" if spec.kind == "formal_letter" else
         ("Team" if spec.kind == "email" else "Friend")
@@ -421,145 +464,85 @@ async def build_composition(
     parts: list[str] = []
     inc, exc = spec.includes, spec.excludes
 
-    if spec.kind == "email":
-        if "subject" not in exc:
-            parts.append(f"**Subject:** {spec.subject}")
-        if "cc" in inc:
-            parts.append("**Cc:** [Optional recipient]")
-        if "date" in inc:
-            parts.append(f"**Date:** {spec.date}")
-        if "salutation" not in exc:
-            parts.append(f"Dear {to_name},")
-        body = [
-            f"I am writing to you regarding **{spec.topic}** in a {spec.tone} update.",
-            fact_summary or f"Here is a concise summary of the key points and next steps related to {spec.topic}.",
-        ]
-        if "bullet points" in inc or "examples" in inc:
-            points = facts[:3] if facts else [
-                f"Background and current status of {spec.topic}.",
-                "Key takeaways and actions requiring confirmation.",
-                "Proposed timeline and follow-up checkpoint.",
-            ]
-            body.append("\n".join(f"- {p}" for p in points))
-        if fact_more:
-            body.append(fact_more)
-        if "deadline" in inc:
-            body.append("Please share your response by the requested deadline so we can keep things on schedule.")
-        body.append("Thank you for your time — please reply if you need any further details or would like to adjust the plan.")
-        body = _expand_to_target(body, spec.topic, facts, max(80, target_words - 25), tone=spec.tone, kind=spec.kind)
-        parts.extend(body)
-        if "signature" not in exc:
-            parts.append(f"Best regards,\n{spec.sender}")
-        if "ps" in inc:
-            parts.append(f"P.S. Feel free to forward this note if anyone else should review {spec.topic}.")
+    if spec.kind in INTERPERSONAL_KINDS:
+        import random as _rnd_ip
 
-    elif spec.kind == "formal_letter":
-        if "address" not in exc:
-            parts.append("[Sender's Address]\n[City, PIN]")
-        if "date" not in exc:
-            parts.append(f"**Date:** {spec.date}")
-        parts.append(f"**To:**\n{to_name}\n[Organization / Institution]")
-        if "subject" not in exc:
-            parts.append(f"**Subject:** {spec.subject}")
-        if "salutation" not in exc:
-            parts.append("Respected Sir/Madam,")
-        body = [
-            f"I am writing to respectfully bring **{spec.topic}** to your attention.",
-            fact_summary or f"This matter is important because **{spec.topic}** directly shapes our daily work, schedule, and shared standards.",
-            fact_more or f"I kindly request your consideration and necessary guidance regarding {spec.topic} at your earliest convenience.",
-        ]
-        if "bullet points" in inc:
-            points = facts[:3] if facts else [
-                f"Clear context regarding {spec.topic}.",
-                "Specific action or approval requested.",
-                "Contact details for confirmation.",
-            ]
-            body.append("\n".join(f"- {p}" for p in points))
-        body.append("Thank you very much for your time, patience, and consideration.")
-        body = _expand_to_target(body, spec.topic, facts, max(90, target_words - 35), tone=spec.tone, kind=spec.kind)
-        parts.extend(body)
-        if "signature" not in exc:
-            parts.append(f"Yours sincerely,\n{spec.sender}")
+        rng_ip = _rnd_ip.Random(f"{spec.kind}:{spec.goal}:{spec.topic}:{len(raw_text)}")
+        to_greet = to_name if "@" not in to_name else to_name.split("@", 1)[0].replace(".", " ").title()
+        draft_body_paras = compose_interpersonal_body(
+            kind=spec.kind,
+            topic=spec.topic,
+            goal=spec.goal,
+            tone=spec.tone,
+            to_label=to_greet,
+            includes=inc,
+            rng=rng_ip,
+        )
+        if explicit_explain_req and fact_summary:
+            draft_body_paras.append(fact_summary)
+        if spec.kind != "message_sms" and target_words > sum(len(p.split()) for p in draft_body_paras) + 40:
+            draft_body_paras = _expand_to_target(
+                draft_body_paras,
+                spec.topic,
+                facts if explicit_explain_req else [],
+                max(75, target_words - 25),
+                tone=spec.tone,
+                kind=spec.kind,
+                use_lm=use_lm,
+            )
+        draft_obj = DraftArtifact(
+            kind=spec.kind,
+            topic=spec.topic,
+            goal=spec.goal,
+            to=[
+                f"The {x}" if x.casefold() in {"principal", "editor", "manager", "director", "dean", "mayor", "officer"} else x
+                for x in (list(spec.to_list) or ([to_name] if raw_to else []))
+            ],
+            cc=list(spec.cc_list),
+            bcc=list(spec.bcc_list),
+            reply_to=spec.reply_to,
+            sender=spec.sender,
+            subject=spec.subject,
+            date=spec.date,
+            tone=spec.tone,
+            includes=sorted(inc),
+            excludes=sorted(exc),
+            body_paragraphs=draft_body_paras,
+            version=1,
+            grounded=bool(facts),
+        )
+        rendered = render_draft(draft_obj)
+        if ls.mode == "compulsory":
+            rendered = cap_text_words(rendered, ls.whole_max_words, hard=True)
+        elif ls.mode == "approx" and len(rendered.split()) > ls.whole_max_words:
+            rendered = cap_text_words(rendered, ls.whole_max_words, hard=False)
+        actual_words = len(rendered.split())
+        notes = [f"{spec.kind.replace('_', ' ')}", f"goal: {spec.goal.replace('_', ' ')}", f"tone: {spec.tone}", f"{actual_words} words", "draft v1"]
+        if draft_obj.cc:
+            notes.append(f"Cc: {len(draft_obj.cc)}")
+        if draft_obj.bcc:
+            notes.append(f"Bcc: {len(draft_obj.bcc)}")
+        if ls.mode != "auto":
+            notes.append(f"{ls.mode} cap {ls.whole_max_words}w")
+        if facts:
+            notes.append("topic-grounded via Wikipedia")
+        if spec.excludes:
+            notes.append("excluded: " + ", ".join(sorted(spec.excludes)))
+        return (
+            {
+                "kind": "composition",
+                "comp_type": spec.kind,
+                "topic": spec.topic,
+                "text": rendered,
+                "meta_note": " · ".join(notes),
+                "length_spec": ls.to_dict(),
+                "grounded": bool(facts),
+                "draft": draft_obj.to_dict(),
+            },
+            citations,
+        )
 
-    elif spec.kind == "informal_letter":
-        if "address" not in exc:
-            parts.append("[Your Street / Area]\n[Your City]")
-        if "date" not in exc:
-            parts.append(f"**Date:** {spec.date}")
-        if "salutation" not in exc:
-            parts.append(f"Dear {to_name},")
-        body = [
-            f"I hope you are doing well! I have been thinking about **{spec.topic}** lately and wanted to write and share it with you.",
-            fact_summary or f"Honestly, {spec.topic} has been on my mind all week, and it reminded me of our last conversation.",
-            fact_more or "Let me know what you think about it next time we catch up — I would love to hear your side too.",
-            "Take good care of yourself and write back whenever you get a quiet moment.",
-        ]
-        body = _expand_to_target(body, spec.topic, facts, max(90, target_words - 25), tone=spec.tone, kind=spec.kind)
-        parts.extend(body)
-        if "signature" not in exc:
-            parts.append(f"Warmly,\n{spec.sender}")
-        if "ps" in inc:
-            parts.append("P.S. Give my regards to everyone at home!")
-
-    elif spec.kind == "diary_entry":
-        if "date" not in exc:
-            parts.append(f"**Date:** {spec.date}\n**Time:** {dt.datetime.now().strftime('%H:%M')}")
-        if "salutation" not in exc:
-            parts.append("Dear Diary,")
-        body = [
-            f"Today stayed with me because of **{tp}**.",
-            fact_summary or f"I spent time noticing the small details around {tp} and how they changed the mood of the whole day.",
-            fact_more or "At first I felt unsure how everything would turn out, yet pausing to think calmly made a noticeable difference.",
-            "Before sleeping, I want to hold on to the lesson today gave me and step into tomorrow with a clearer head.",
-        ]
-        body = _expand_to_target(body, spec.topic, facts, max(80, target_words - 20), tone=spec.tone, kind=spec.kind, use_lm=use_lm)
-        parts.extend(highlight_prose_md(body, topic=spec.topic))
-        if "signature" not in exc:
-            parts.append(f"— {spec.sender}")
-
-    elif spec.kind == "message_sms":
-        greet = f"Hi {to_name}! " if "salutation" not in exc else ""
-        fact_bit = f" {facts[0]}" if facts else ""
-        msg = f"{greet}Quick note about {spec.topic}.{fact_bit} Let me know when you're free to talk."
-        if "deadline" in inc:
-            msg += " Please confirm before the deadline."
-        if "signature" not in exc and spec.sender != "Your Name":
-            msg += f" — {spec.sender}"
-        if target_words > 60:
-            msg = " ".join(_expand_to_target([msg], spec.topic, facts, target_words, tone=spec.tone, kind=spec.kind))
-        parts.append(msg)
-
-    elif spec.kind == "notice":
-        parts.append("**NOTICE**")
-        if "date" not in exc:
-            parts.append(f"**Date:** {spec.date}")
-        if "title" not in exc:
-            parts.append(f"**{spec.subject.upper()}**")
-        body = [
-            f"All concerned members are hereby informed about **{spec.topic}**.",
-            fact_summary or f"Everyone is requested to note the key schedule, guidelines, and requirements connected with {spec.topic}.",
-            "For questions or confirmation, please contact the undersigned during working hours.",
-        ]
-        body = _expand_to_target(body, spec.topic, facts, max(70, target_words - 20), tone="formal", kind=spec.kind)
-        parts.extend(body)
-        if "signature" not in exc:
-            parts.append(f"{spec.sender}\n[Designation]")
-
-    elif spec.kind == "invitation":
-        if "title" not in exc:
-            parts.append(f"**Invitation: {spec.subject}**")
-        if "date" not in exc:
-            parts.append(f"**Date:** {spec.date} | **Time:** [Time] | **Venue:** [Venue]")
-        body = [
-            f"Dear {to_name}, you are warmly invited to join us for **{spec.topic}**.",
-            fact_summary or "It will be a great chance to connect, celebrate, and spend meaningful time together.",
-            "Please RSVP so we can make comfortable arrangements for everyone.",
-        ]
-        parts.extend(body)
-        if "signature" not in exc:
-            parts.append(f"Warm regards,\n{spec.sender}")
-
-    elif spec.kind in {"descriptive_essay", "narrative_essay", "argumentative_essay", "essay", "article", "speech", "report"}:
+    if spec.kind in {"descriptive_essay", "narrative_essay", "argumentative_essay", "essay", "article", "speech", "report"}:
         if "title" not in exc:
             label_map = {
                 "descriptive_essay": "Descriptive Essay",
@@ -681,6 +664,25 @@ async def build_composition(
     if ls.capped_notice:
         notes.append(ls.capped_notice)
 
+    draft_obj = DraftArtifact(
+        kind=spec.kind,
+        topic=spec.topic,
+        goal="explain_topic",
+        to=list(spec.to_list),
+        cc=list(spec.cc_list),
+        bcc=list(spec.bcc_list),
+        reply_to=spec.reply_to,
+        sender=spec.sender,
+        subject=spec.subject,
+        date=spec.date,
+        tone=spec.tone,
+        includes=sorted(inc),
+        excludes=sorted(exc),
+        body_paragraphs=list(parts),
+        version=1,
+        grounded=bool(facts),
+    )
+
     return (
         {
             "kind": "composition",
@@ -690,6 +692,7 @@ async def build_composition(
             "meta_note": " · ".join(notes),
             "length_spec": ls.to_dict(),
             "grounded": bool(facts),
+            "draft": draft_obj.to_dict(),
         },
         citations,
     )

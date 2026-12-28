@@ -158,9 +158,11 @@ class TestCompositionsAndEndToEndPipeline(unittest.TestCase):
         r_email = asyncio.run(engine.run(AnswerRequest(session_id="c1", text="Draft an email to Team about solar energy, include bullet points and deadline, without signature")))
         self.assertEqual(r_email.route_class, "creative")
         self.assertIn("Subject:", r_email.answer)
-        self.assertIn("solar panels", r_email.answer)
+        self.assertIn("solar energy", r_email.answer.casefold())
+        self.assertIn("deadline", r_email.answer.casefold())
+        # Reiter & Dale content determination: email uses topic as context, NOT Wikipedia definition dumps.
+        self.assertNotIn("solar panels", r_email.answer.casefold())
         self.assertNotIn("Best regards", r_email.answer)
-        self.assertTrue(r_email.citations)
 
         r_essay = asyncio.run(engine.run(AnswerRequest(session_id="c1", text="Write a descriptive essay on monsoon in two hundred words")))
         self.assertIn("Descriptive Essay: Monsoon", r_essay.answer)

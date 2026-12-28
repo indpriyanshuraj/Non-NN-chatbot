@@ -35,14 +35,41 @@ _FEMALE_NAMES = frozenset(
     {
         "asha", "maya", "meera", "riya", "ananya", "tina", "sita", "priya", "diya",
         "kavya", "nina", "elena", "sara", "clara", "lena", "tara", "radha", "neha",
+        "isha", "aditi", "pooja", "nisha", "hana", "sofia", "miriam", "zoya",
     }
 )
 _MALE_NAMES = frozenset(
     {
         "rohan", "aarav", "kiran", "sam", "arjun", "vikram", "raj", "dev", "kabir",
         "omar", "leo", "noah", "amir", "adi", "rahul", "yash", "kunal", "mohan",
+        "nikhil", "varun", "farhan", "mateo", "ethan", "sid", "pratik", "vihaan",
     }
 )
+
+CHARACTER_NAME_POOL: tuple[str, ...] = (
+    "Asha", "Maya", "Meera", "Ananya", "Priya", "Diya", "Kavya", "Isha",
+    "Aditi", "Nisha", "Radha", "Neha", "Elena", "Clara", "Lena", "Tara",
+    "Hana", "Sofia", "Zoya", "Miriam",
+    "Rohan", "Aarav", "Arjun", "Vikram", "Dev", "Kabir", "Nikhil", "Varun",
+    "Rahul", "Yash", "Kunal", "Farhan", "Omar", "Leo", "Noah", "Amir",
+    "Mateo", "Ethan", "Pratik", "Vihaan",
+)
+
+
+def pick_fresh_name(
+    rng: random.Random,
+    *,
+    avoid: Sequence[str] = (),
+    exclude_set: set[str] | None = None,
+) -> str:
+    """Select a character name not recently used in this session (40-name LRU pool)."""
+    blocked = {n.casefold() for n in avoid} | {n.casefold() for n in (exclude_set or ())}
+    fresh = [n for n in CHARACTER_NAME_POOL if n.casefold() not in blocked]
+    if not fresh:
+        # Cycle oldest-first if all 40 names were already used.
+        oldest = [n for n in CHARACTER_NAME_POOL if n.casefold() not in {x.casefold() for x in avoid[-12:]}]
+        fresh = oldest or list(CHARACTER_NAME_POOL)
+    return rng.choice(fresh)
 
 _BEAT_LABEL_RE = re.compile(
     r"\*\*(?:Setup|Problem|Attempt|Complication|Climax|Resolution|Introduction|Development|Sensory Details|Key Context|Further Details|Turning Point|Counterargument & Response|Conclusion):\*\*",

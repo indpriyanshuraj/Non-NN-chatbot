@@ -141,6 +141,7 @@ _ASPECT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # Memory mutations: correction/supersede, temporary turn scope, selective forget, keep-except, grouped recall.
 _MEM_SUPERSEDE_RE = re.compile(
     r"^\s*(?:actually|sorry|correction|update|change|instead)\s*[,:\s]+(?:my\s+)?"
+    r"(?!(?:the\s+)?(?:subject|recipient|to|cc|bcc|reply[\s\-]?to|sender|from|signature|tone|draft|title)\b)"
     r"(name|city|age|school|class|grade|birthday|pet|hobby|job|role|country|email|phone|"
     r"favorite\s+\w+|favourite\s+\w+|[A-Za-z][A-Za-z0-9 _\-]{1,28})\s+(?:is(?:\s+now)?|to|=)\s+([^?.!\n]{1,80})[.!]*\s*$",
     re.IGNORECASE,

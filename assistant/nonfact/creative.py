@@ -19,12 +19,13 @@ from assistant.nonfact.story_library import (
     ARCHETYPES,
     SCENE_FRAGMENTS,
     FluencyRanker,
-    _content_tokens,
     _bigrams,
+    _content_tokens,
     char_pronouns,
     format_topic_phrase,
     highlight_prose_md,
     measure_creative_quality,
+    pick_fresh_name,
 )
 
 _cmudict_pkg: Any | None
@@ -413,8 +414,8 @@ def generate_story(
     rng = random.Random(f"{seed}:{topic}:{len(avoid)}")
 
     if not chars:
-        pool_names = [n for n in ("Asha", "Rohan", "Maya", "Kiran", "Meera", "Aarav", "Dev", "Tara", "Kabir", "Elena") if f"char:{n}" not in avoid]
-        chars = [rng.choice(pool_names or ["Asha", "Rohan", "Maya", "Kiran"])]
+        recent_char_names = [k[5:] for k in avoid if k.startswith("char:")]
+        chars = [pick_fresh_name(rng, avoid=recent_char_names)]
 
     lead = chars[0]
     partner = chars[1] if len(chars) >= 2 else ""

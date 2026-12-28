@@ -542,9 +542,62 @@ class PipelineEngine:
                     primary_kind=f"memory_{first_op.op}",
                 )
 
+        # DraftArtifact revision & continuation ("add cc ...", "change subject ...", "continue the email",
+        # "remove ps", "make it shorter", "write a new one").
+        is_repair_replay = bool((request.options or {}).get("_repair_replay"))
+        if not request.attachments and not is_repair_replay and not sd.chip_action and discourse.active_draft is not None:
+            from assistant.nonfact.drafts import apply_draft_revision, detect_draft_revision, render_draft
+
+            draft_op = detect_draft_revision(request.text, discourse.active_draft)
+            if draft_op is not None:
+                if draft_op.op == "regenerate_new":
+                    prev_d = discourse.active_draft
+                    discourse.active_draft = None
+                    self.session_store.save_discourse(request.session_id, discourse)
+                    re_prompt = f"write a {prev_d.kind.replace('_', ' ')} about {prev_d.topic}"
+                    if prev_d.to:
+                        re_prompt += f" to {', '.join(prev_d.to)}"
+                    if prev_d.cc:
+                        re_prompt += f" cc {', '.join(prev_d.cc)}"
+                    if prev_d.bcc:
+                        re_prompt += f" bcc {', '.join(prev_d.bcc)}"
+                    regen = await self.run(
+                        AnswerRequest(
+                            session_id=request.session_id,
+                            text=re_prompt,
+                            options={**(request.options or {}), "_repair_replay": True},
+                        )
+                    )
+                    return AnswerResponse(
+                        answer=f"*(Generated a fresh draft for **{prev_d.topic}**)*\n\n" + regen.answer,
+                        trace=trace + regen.trace,
+                        citations=regen.citations,
+                        confidence=regen.confidence,
+                        language=regen.language,
+                        session_id=request.session_id,
+                        elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                        route_class=regen.route_class,
+                        thinking=build_thinking(trace + regen.trace),
+                        model=model_profile.id,
+                        suggestions=regen.suggestions,
+                    )
+                updated_draft, rev_note = apply_draft_revision(discourse.active_draft, draft_op)
+                discourse.active_draft = updated_draft
+                self.session_store.save_discourse(request.session_id, discourse)
+                rendered_draft = render_draft(updated_draft)
+                meta = f"*(draft v{updated_draft.version} · {rev_note} · tone: {updated_draft.tone})*"
+                return await finish_shortcut(
+                    f"{rendered_draft}\n\n{meta}",
+                    "composition",
+                    0.92,
+                    source_tag="draft_revision",
+                    decision_tag=f"draft_{draft_op.op}",
+                    primary_kind="draft_revision",
+                    persist_discourse_update=False,
+                )
+
         # Context Awareness & User-Correction Layer (meaning shift, fact correction,
         # wrong feedback, sticky/one-turn "instead, ...", topic switch-back, recall).
-        is_repair_replay = bool((request.options or {}).get("_repair_replay"))
         if not request.attachments and not is_repair_replay and not sd.chip_action:
             from assistant.pipeline.repair import (
                 build_replay_query,

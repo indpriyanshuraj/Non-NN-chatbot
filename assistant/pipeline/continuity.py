@@ -422,7 +422,7 @@ def update_discourse_after_turn(
 
     # Update active TopicFrame only when turn carries meaningful substantive output.
     if route_class not in {"social", "ambiguous"} and final_answer.strip():
-        if route_class != "memory" and not primary_kind.startswith(("repair_", "context_status", "symbol_", "deixis_")):
+        if route_class not in {"memory", "composition"} and not primary_kind.startswith(("repair_", "context_status", "symbol_", "deixis_", "draft_")):
             discourse.last_user_query = ir.raw_text.strip()[:300]
             discourse.last_route = route_class
         topic_name = ""
