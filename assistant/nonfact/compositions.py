@@ -163,8 +163,40 @@ def _canon_part(name: str) -> str:
     return aliases.get(n, n)
 
 
+_REF_HEADER_RE = re.compile(
+    r"\[referring to earlier answer:\s*\"?(?:###\s*)?([A-Za-z ]+?):\s*([^\"*\n]+)",
+    re.IGNORECASE,
+)
+_REF_STRIP_RE = re.compile(r"\n*\s*\[referring to earlier answer:.*$", re.IGNORECASE | re.DOTALL)
+
+
 def parse_composition_spec(raw_text: str, *, kind: str | None = None, profile: dict[str, str] | None = None) -> CompositionSpec:
-    resolved_kind = kind or detect_composition_kind(raw_text) or "essay"
+    # Strip UI `[referring to earlier answer: "..."]` blocks BEFORE extracting topic/kind!
+    ref_m = _REF_HEADER_RE.search(raw_text)
+    cleaned_raw = _REF_STRIP_RE.sub("", raw_text).strip() or raw_text
+    inherited_kind: str | None = None
+    inherited_topic = ""
+    if ref_m:
+        hdr_kind = ref_m.group(1).strip().casefold()
+        hdr_topic = re.split(r"\s{2,}|\*\*|\n", ref_m.group(2).strip())[0].strip(" \"'.,")
+        kind_lookup = {
+            "argumentative essay": "argumentative_essay",
+            "descriptive essay": "descriptive_essay",
+            "narrative essay": "narrative_essay",
+            "essay": "essay",
+            "article": "article",
+            "speech": "speech",
+            "report": "report",
+            "email": "email",
+            "letter": "formal_letter",
+            "diary entry": "diary_entry",
+        }
+        inherited_kind = kind_lookup.get(hdr_kind)
+        if hdr_topic and len(hdr_topic) >= 2:
+            inherited_topic = hdr_topic
+
+    resolved_kind = kind or detect_composition_kind(cleaned_raw) or inherited_kind or "essay"
+    raw_text = cleaned_raw
     prof = profile or {}
 
     hdrs = extract_email_headers(raw_text)
@@ -192,10 +224,12 @@ def parse_composition_spec(raw_text: str, *, kind: str | None = None, profile: d
         includes.add("deadline")
     excludes = {_canon_part(m.group(1)) for m in _EXCLUDE_RE.finditer(raw_text)}
 
-    # Topic extraction (strip trailing cc/bcc/reply-to clauses).
+    # Topic extraction (strip trailing cc/bcc/reply-to clauses; prefer inherited `[referring to ...]` topic on length-only follow-ups!).
     topic = ""
     if subj_val:
         topic = subj_val
+    elif inherited_topic and re.search(r"^\s*(?:i\s+want|make|rewrite|expand|put|give)\s+it\s+(?:in|around|about|near)\s+\d+", raw_text, re.IGNORECASE):
+        topic = inherited_topic
     else:
         for m in _TOPIC_RE.finditer(raw_text):
             cand = re.sub(r"\s+\b(?:cc|bcc|reply[\s\-]?to)\b.*$", "", m.group(1), flags=re.IGNORECASE).strip(" ?!.,;:")
@@ -205,6 +239,8 @@ def parse_composition_spec(raw_text: str, *, kind: str | None = None, profile: d
             if cand_words:
                 topic = " ".join(cand_words[:8])
                 break
+    if not topic and inherited_topic:
+        topic = inherited_topic
     if not topic:
         fallback_words = [
             w for w in re.findall(r"[A-Za-z][A-Za-z\-]+", raw_text)

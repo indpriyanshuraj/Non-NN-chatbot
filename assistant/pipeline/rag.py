@@ -99,30 +99,58 @@ def clean_wiki_extract(text: str) -> str:
     return cleaned
 
 
-def order_extractive_sentences(sentences: list[str]) -> list[str]:
-    """Order extracted sentences: Definition -> Origin/History -> Context -> Continuation.
+_YEAR_4_RE = re.compile(r"\b(1[0-9]{3}|20[0-9]{2})\b")
+_BIRTH_DEATH_PARENS_RE = re.compile(r"\([^)]*\b(?:1[0-9]{3}|20[0-9]{2})\s*[–\-—]\s*(?:1[0-9]{3}|20[0-9]{2})\b[^)]*\)")
+_EARLY_LIFE_RE = re.compile(
+    r"\b(?:born|raised|earliest|origin|century|centuries|inscription|founded|established|dynasty|ancient|medieval)\b",
+    re.IGNORECASE,
+)
 
-    Hard rule: never start with a continuation discourse marker ("Besides,", "However,", etc.)
-    when another standalone sentence is available.
+
+def smart_truncate(text: str, max_chars: int = 220) -> str:
+    """Trim snippet cleanly at a sentence or word boundary (never 'resistance to lea')."""
+    clean = re.sub(r"\s+", " ", (text or "")).strip()
+    if len(clean) <= max_chars:
+        return clean
+    window = clean[:max_chars]
+    last_dot = window.rfind(".")
+    if last_dot >= int(max_chars * 0.55):
+        return window[: last_dot + 1].strip()
+    last_sp = window.rfind(" ")
+    if last_sp >= int(max_chars * 0.45):
+        return window[:last_sp].rstrip(" ,;:-") + "…"
+    return window.rstrip(" ,;:-") + "…"
+
+
+def order_extractive_sentences(sentences: list[str]) -> list[str]:
+    """4-bucket chronological ordering (Gemini review):
+      0: Definition / Lead (`is a`/`was a` or birth-death years in parens)
+      1: Early Life / Origin (`born`, `raised`, `earliest`, `origin`, `century`, `founded`)
+      2: Chronological Body (sorted ascending by first 4-digit year, e.g. 1893 -> 1914 -> 1915)
+      3: General / Continuation (`Besides`, `However`, `Moreover`, `Today`, or no-date tail)
     """
     if len(sentences) <= 1:
         return list(sentences)
-    tagged: list[tuple[int, int, str]] = []
+    tagged: list[tuple[int, int, int, str]] = []
     for idx, raw_s in enumerate(sentences):
         s = raw_s.strip()
         if not s:
             continue
-        if _CONTINUATION_START_RE.match(s):
-            role = 3
-        elif _DEFINITION_CUE_RE.search(s) and idx <= 2:
+        ym = _YEAR_4_RE.search(s)
+        year_key = int(ym.group(1)) if ym else 9999
+        if _CONTINUATION_START_RE.match(s) or re.match(r"^\s*today\b", s, re.IGNORECASE):
+            role = 4
+        elif (_DEFINITION_CUE_RE.search(s) and idx <= 3) or _BIRTH_DEATH_PARENS_RE.search(s):
             role = 0
-        elif _HISTORY_CUE_RE.search(s):
+        elif _EARLY_LIFE_RE.search(s):
             role = 1
-        else:
+        elif ym is not None:
             role = 2
-        tagged.append((role, idx, s))
-    tagged.sort(key=lambda t: (t[0], t[1]))
-    return [s for _, _, s in tagged]
+        else:
+            role = 3
+        tagged.append((role, year_key, idx, s))
+    tagged.sort(key=lambda t: (t[0], t[1], t[2]))
+    return [s for _, _, _, s in tagged]
 
 
 def split_wikipedia_sections(extract: str) -> list[tuple[int, str, str]]:

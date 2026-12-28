@@ -13,6 +13,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from assistant.pipeline.rag import smart_truncate
 from assistant.sources.base import HttpSourceClient, SourceError
 from assistant.storage.cache import CacheStore
 from assistant.types import Citation
@@ -92,7 +93,7 @@ class WikipediaClient:
                 source="wikipedia_summary",
                 title=resolved_title,
                 url=page_url,
-                snippet=extract[:220],
+                snippet=smart_truncate(extract, 220),
                 stale=res.stale,
             ),
         }
@@ -140,7 +141,7 @@ class WikipediaClient:
                         source="wikipedia_search",
                         title=title,
                         url=url,
-                        snippet=snippet[:220],
+                        snippet=smart_truncate(snippet, 220),
                         stale=res.stale,
                     ),
                 }
@@ -197,7 +198,7 @@ class WikipediaClient:
                     source="wikipedia_extract",
                     title=resolved_title,
                     url=url,
-                    snippet=body[:220],
+                    snippet=smart_truncate(body, 220),
                     stale=res.stale,
                 ),
             }

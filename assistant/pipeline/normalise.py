@@ -93,14 +93,18 @@ def normalise(raw_text: str, *, long_word_threshold: int = 500) -> NormalisedInp
 
 
 def apply_spell_correction(norm: NormalisedInput, language: str) -> NormalisedInput:
-    """Apply SymSpell strictly when input is English (never mangles Hindi/Gujarati/romanized)."""
+    """Apply spelling + broken-English/shorthand repair strictly for English (norm.raw stays untouched!)."""
     if norm.is_empty or language != "en":
         return norm
+    from assistant.nlp.grammar_repair import repair_broken_english
+
     corrector = get_spell_corrector()
-    corrected_raw, changes = corrector.correct_text(norm.raw.strip())
+    corrected_raw, spell_changes = corrector.correct_text(norm.raw.strip())
+    repaired_raw, gram_changes = repair_broken_english(corrected_raw)
+    changes = spell_changes + gram_changes
     if not changes:
         return norm
-    expanded = corrected_raw
+    expanded = repaired_raw
     for pattern, repl in _CONTRACTIONS:
         expanded = pattern.sub(repl, expanded)
     cleaned = re.sub(r"\s+", " ", expanded.casefold()).strip()

@@ -875,7 +875,7 @@ def understand(
                 confidence=0.84,
             )
 
-    m_how_work = re.match(r"^\s*how\s+(?:does|do)\s+(.+?)\s+work\s*[?.!]*$", working_raw, re.IGNORECASE)
+    m_how_work = re.match(r"^\s*how\s+(?:does|do)\s+(.+?)\s+work\s*[?.!]*$", text_for_match, re.IGNORECASE)
     if m_how_work:
         subj = m_how_work.group(1).strip(" ?.")
         if subj and subj.casefold() not in {"it", "this", "that", "they"}:

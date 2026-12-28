@@ -1059,6 +1059,33 @@ class PipelineEngine:
                     start_p, end_p = pron_m.span(_grp_idx)
                     effective_input = f"{effective_input[:start_p]}{_picked}{effective_input[end_p:]}"
 
+        # Canonical Entity Lock (Gemini review: fixes "Mahatma Gandhi" -> "Gandhi" -> "Rahul Gandhi" drift!).
+        if (
+            not request.attachments
+            and not is_repair_replay
+            and discourse.active_topic
+            and discourse.active_topic.topic
+        ):
+            _canon_ent = discourse.active_topic.topic.split(" — ", 1)[0].strip()
+            _canon_words = _canon_ent.split()
+            if len(_canon_words) >= 2 and all(w[:1].isupper() for w in _canon_words[:2]):
+                _surname = _canon_words[-1]
+                # Rewrite bare surname ONLY when full canonical entity isn't already present
+                # and no other capitalized first name precedes it (e.g. don't rewrite "Rahul Gandhi"!).
+                if (
+                    len(_surname) >= 4
+                    and _canon_ent.casefold() not in effective_input.casefold()
+                    and re.search(rf"\b(?:of|about|for|on|did|was|is)\s+{re.escape(_surname)}\b", effective_input, re.IGNORECASE)
+                    and not re.search(rf"\b[A-Z][a-z]{{2,}}\s+{re.escape(_surname)}\b", effective_input)
+                ):
+                    effective_input = re.sub(
+                        rf"\b{re.escape(_surname)}\b",
+                        _canon_ent,
+                        effective_input,
+                        count=1,
+                        flags=re.IGNORECASE,
+                    )
+
         # P3: Aspect-aware section RAG ("pros of rain", "cons", "mechanism", "tell me more")
         # checks cached article_sections (even offline!) and on-demand Wikipedia parse sections
         # before falling through to generic factoid/weather routes.

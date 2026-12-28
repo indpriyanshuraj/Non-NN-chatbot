@@ -252,10 +252,28 @@ _MOOD_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 _MOOD_RHYME_PAIRS: dict[str, list[tuple[str, str]]] = {
-    "spooky": [("night", "fright"), ("gloom", "room"), ("stone", "alone"), ("cold", "old"), ("deep", "creep"), ("fear", "near"), ("mist", "twist"), ("dark", "spark")],
-    "romantic": [("heart", "part"), ("glow", "flow"), ("moon", "tune"), ("true", "blue"), ("gold", "hold"), ("sweet", "meet"), ("near", "dear"), ("light", "bright")],
-    "melancholic": [("rain", "pain"), ("gray", "stay"), ("slow", "snow"), ("gone", "dawn"), ("sigh", "sky"), ("deep", "weep"), ("alone", "stone"), ("cold", "hold")],
-    "nature_calm": [("light", "night"), ("day", "way"), ("sky", "high"), ("glow", "flow"), ("gold", "hold"), ("time", "chime"), ("sea", "free"), ("deep", "sleep")],
+    "spooky": [
+        ("night", "fright"), ("gloom", "room"), ("stone", "alone"), ("cold", "old"),
+        ("deep", "creep"), ("fear", "near"), ("mist", "twist"), ("dark", "spark"),
+        ("door", "floor"), ("shade", "fade"), ("crypt", "swept"), ("hall", "wall"),
+        ("bell", "fell"), ("chill", "still"), ("gray", "decay"), ("sigh", "by"),
+    ],
+    "romantic": [
+        ("heart", "part"), ("glow", "flow"), ("moon", "tune"), ("true", "blue"),
+        ("gold", "hold"), ("sweet", "meet"), ("near", "dear"), ("light", "bright"),
+        ("grace", "place"), ("dream", "gleam"), ("warm", "charm"), ("song", "long"),
+    ],
+    "melancholic": [
+        ("rain", "pain"), ("gray", "stay"), ("slow", "snow"), ("gone", "dawn"),
+        ("sigh", "sky"), ("deep", "weep"), ("alone", "stone"), ("cold", "hold"),
+        ("lost", "frost"), ("pale", "tale"), ("dim", "brim"), ("night", "flight"),
+    ],
+    "nature_calm": [
+        ("light", "night"), ("day", "way"), ("sky", "high"), ("glow", "flow"),
+        ("gold", "hold"), ("time", "chime"), ("sea", "free"), ("deep", "sleep"),
+        ("breeze", "trees"), ("shore", "more"), ("dawn", "drawn"), ("hill", "still"),
+        ("stream", "dream"), ("bright", "sight"), ("land", "stand"), ("clear", "near"),
+    ],
 }
 
 _BANNED_CUE_WORDS = frozenset(
@@ -264,8 +282,16 @@ _BANNED_CUE_WORDS = frozenset(
         "known", "first", "second", "third", "years", "became", "found", "including",
         "several", "various", "different", "through", "between", "during", "around",
         "using", "being", "having", "deforest", "blouse", "things", "place", "group",
+        "title", "recital", "film", "movie", "drama", "american", "true", "song", "album",
     }
 )
+
+_QUOTED_TITLE_RE = re.compile(r'["“]\s*([^"”]{2,80}?)\s*["”]')
+
+
+def extract_quoted_title(prompt: str) -> str:
+    m = _QUOTED_TITLE_RE.search(prompt or "")
+    return m.group(1).strip() if m else ""
 
 
 def classify_poem_mood(prompt: str, topic: str) -> str:
@@ -413,34 +439,56 @@ def generate_poem(
     stanzas: int = 1,
     use_lm: bool = True,
 ) -> dict[str, object]:
-    """Generate a CMUdict rhyme-verified, mood-routed, POS-filtered multi-stanza poem."""
-    topic = (topic_override or _extract_topic(prompt)).strip().lower() or "morning"
+    """Generate a CMUdict rhyme-verified, mood-routed, POS-filtered multi-stanza poem (up to 32 stanzas!)."""
+    quoted_title = extract_quoted_title(prompt)
+    topic = (quoted_title if quoted_title else (topic_override or _extract_topic(prompt))).strip()
+    if not topic:
+        topic = "morning"
     mood = classify_poem_mood(prompt, topic)
-    tp = format_topic_phrase(topic, facts=facts or ())
+    tp = topic if quoted_title else format_topic_phrase(topic.lower(), facts=facts or ())
     cmu = get_cmudict()
-    n_stanzas = max(1, min(6, stanzas))
+    n_stanzas = max(1, min(32, stanzas))
     rng = random.Random(f"{seed}:{topic}:{mood}:{n_stanzas}")
-    pairs = _pick_mood_rhyme_pairs(topic, mood, rng, count=n_stanzas * 2)
-    cues = _extract_cue_words(topic, facts)
+    pairs = _pick_mood_rhyme_pairs(topic.casefold(), mood, rng, count=max(n_stanzas * 2, 16))
+    cues = _extract_cue_words(topic.casefold(), facts)
     templates = _poem_templates_for_mood(mood)
     rng.shuffle(templates)
 
     all_lines: list[str] = []
     all_rhymes_ok = True
+    used_pairs: set[tuple[str, str]] = set()
+    alt_images = (
+        ("the hollow wind", "that fading lantern", "the silent wall", "the shifting fog", "the sunken stair", "that rusted gate", "the narrow hall", "each passing breath")
+        if mood == "spooky"
+        else ("the quiet hour", "that fleeting scene", "each waking thought", "the shifting light", "the open window", "each gentle echo", "the turning season", "that distant shore")
+    )
+
+    def _next_pair(start_idx: int) -> tuple[str, str]:
+        for off in range(len(pairs)):
+            cand = pairs[(start_idx + off) % len(pairs)]
+            if cand not in used_pairs:
+                used_pairs.add(cand)
+                return cand
+        used_pairs.clear()
+        return pairs[start_idx % len(pairs)]
+
     for si in range(n_stanzas):
-        a1, a2 = pairs[(si * 2) % len(pairs)]
-        b1, b2 = pairs[(si * 2 + 1) % len(pairs)]
+        a1, a2 = _next_pair(si * 2)
+        b1, b2 = _next_pair(si * 2 + 1)
         a_ok = rhyme_key(cmu.get(a1, ())) == rhyme_key(cmu.get(a2, ())) and a1 != a2
         b_ok = rhyme_key(cmu.get(b1, ())) == rhyme_key(cmu.get(b2, ())) and b1 != b2
         all_rhymes_ok = all_rhymes_ok and a_ok and b_ok
 
-        alt_images = (
-            ("the hollow wind", "that fading lantern", "the silent wall", "the shifting fog")
-            if mood == "spooky"
-            else ("the quiet hour", "that fleeting scene", "each waking thought", "the shifting light")
+        focus = (
+            f"**{tp}**"
+            if si == 0
+            else (
+                f"*{cues[(si - 1) % len(cues)]}*"
+                if (cues and si % 2 == 1)
+                else f"*{alt_images[(si - 1) % len(alt_images)]}*"
+            )
         )
-        focus = f"**{tp}**" if si == 0 else (f"*{cues[(si - 1) % len(cues)]}*" if cues else f"*{alt_images[(si - 1) % len(alt_images)]}*")
-        la1, lb1, la2, lb2 = templates[si % len(templates)](focus, a1, a2, b1, b2)
+        la1, lb1, la2, lb2 = templates[(si + (si // max(1, len(templates)))) % len(templates)](focus, a1, a2, b1, b2)
         if scheme.upper() == "AABB":
             all_lines.extend([la1, la2, lb1, lb2])
         else:
@@ -461,6 +509,7 @@ def generate_poem(
         raw_note = f"{cut}…"
     return {
         "kind": "poem",
+        "title": quoted_title,
         "topic": topic,
         "mood": mood,
         "scheme": scheme.upper(),

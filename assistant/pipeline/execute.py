@@ -1282,7 +1282,13 @@ async def _run_single_task(
         avoid_keys = _get_recent_creative(session.session_id, session_store)
         facts: list[str] = []
         cites: list[Citation] = []
-        if sources is not None and sources.wikipedia is not None and topic_guess not in {"morning", "the topic"}:
+        from assistant.nonfact.creative import extract_quoted_title
+
+        quoted_poem_title = extract_quoted_title(frame.target)
+        is_poem_or_haiku = ("poem" in low_q or "haiku" in low_q) and "story" not in low_q
+        # Hard Wikipedia bypass for pure/quoted creative titles (never hijack "I remember, I remember" -> Remember the Titans!).
+        skip_wiki_creative = bool(quoted_poem_title) and is_poem_or_haiku
+        if not skip_wiki_creative and sources is not None and sources.wikipedia is not None and topic_guess not in {"morning", "the topic"}:
             prev_titles = {k[5:] for k in avoid_keys if k.startswith("wiki:")}
             want_more = "story" in low_q and (ls.whole_max_words >= 300 or any(k == f"topic:{topic_guess}" for k in avoid_keys))
             extra_q = [f"{topic_guess} history", f"{topic_guess} culture"] if (want_more and model_prof.search_again) else None
@@ -1293,6 +1299,12 @@ async def _run_single_task(
                 skip_titles=prev_titles if (want_more and prev_titles) else None,
                 extra_queries=extra_q,
             )
+            # Drop unrelated Wikipedia hijacks whose title tokens miss the requested creative topic.
+            if cites and is_poem_or_haiku:
+                t_toks = set(re.findall(r"[a-z]{3,}", topic_guess.casefold()))
+                c_toks = set(re.findall(r"[a-z]{3,}", cites[0].title.casefold()))
+                if c_toks and (len(t_toks & c_toks) / max(1, len(c_toks))) < 0.5:
+                    facts, cites = [], []
             if cites:
                 _record_recent_creative(session.session_id, [f"wiki:{c.title}" for c in cites if c.title], session_store)
         if "haiku" in low_q:
@@ -1325,12 +1337,17 @@ async def _run_single_task(
             value["length_spec"] = ls.to_dict()
             src = "story_grammar+wikipedia" if facts else "story_grammar"
         else:
+            import math as _math
+
             scheme = "AABB" if "aabb" in low_q else "ABAB"
             m_st = re.search(r"\b(\d+)\s+stanzas?\b", normalize_word_numbers(low_q))
             if m_st:
-                stanzas = max(1, min(6, int(m_st.group(1))))
+                stanzas = max(1, min(32, int(m_st.group(1))))
+            elif ls.mode != "auto":
+                target_pw = int(sum(ls.approx_band_words) / 2) if ls.approx_band_words else ls.whole_max_words
+                stanzas = max(1, min(32, _math.ceil(target_pw / 32)))
             else:
-                stanzas = 1 if ls.mode == "auto" else max(1, min(5, round(ls.whole_max_words / 36)))
+                stanzas = 1
             value = generate_poem(
                 frame.target,
                 scheme=scheme,

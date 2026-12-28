@@ -6,16 +6,19 @@ from assistant.pipeline.verify import VerificationResult
 from assistant.types import LanguageInfo, SessionState
 
 _GREETINGS = (
-    "Hello. Ask me a factoid question, check weather for a city, ask the local time or date, or share a profile fact.",
-    "Hi again. Wikipedia, Wikidata, and Open-Meteo adapters are ready alongside session memory and the live trace.",
-    "Hey there. Everything local and online-lookup is ready — try a question or inspect the pipeline trace.",
-    "Hello again. What would you like to look up?",
-    "Hi. Ask me anything about facts, weather, maths or your session.",
+    "Hello! Ask me a factoid question, check weather for a city, ask the local time or date, or share a profile fact.",
+    "Hi again — Wikipedia, Wikidata, Open-Meteo, and the offline dictionary are ready alongside session memory.",
+    "Hey there! Everything local and online-lookup is set — what would you like to explore?",
+    "Welcome back. Ask anything, attach a file with `@filename`, or inspect the live pipeline trace.",
+    "Hi! Facts, weather, maths, definitions, poems, or session notes — just say the word.",
+    "Hello there. Ready whenever you are — try a question, a multi-task request, or a draft.",
 )
 _HOW_ARE_YOU = (
-    "I am running fine — a deterministic pipeline with no neural networks, so there is nothing to get tired.",
-    "All nine stages are up. Ask me about facts, weather, maths or your session.",
-    "Doing well, thanks. Ready for a question.",
+    "I am running smoothly — a deterministic classical-NLP pipeline with no neural networks, so nothing gets tired.",
+    "All nine stages are up and responsive. What would you like to look up or draft?",
+    "Doing well, thanks! Ready for facts, maths, creative writing, or file analysis.",
+    "Running cleanly right here on your device — ask me anything.",
+    "Everything's ticking along nicely. What's on your mind?",
 )
 _IDENTITY = (
     "I am not a human and not an LLM: I am a classical-NLP pipeline — SQLite FTS5 retrieval, templates, SymPy and small statistical models — running locally on this device.",
@@ -36,33 +39,40 @@ _SORRY = (
     "That is fine — go ahead.",
 )
 _THANKS = (
-    "You are welcome.",
+    "You are welcome!",
     "Glad to help.",
     "Happy to help — ask anytime.",
-    "Any time.",
-    "You are welcome — anything else you want to look up?",
+    "Any time — let me know what you want to check next.",
+    "You are welcome — anything else you'd like to explore?",
+    "My pleasure! Feel free to follow up.",
 )
 _GOODBYES = (
-    "Goodbye. Your session stays in the local SQLite store until cleared.",
-    "See you later.",
-    "Bye for now.",
-    "Take care. Say \"new session\" if you want a clean slate next time.",
+    "Goodbye! Your session stays safely in the local SQLite store until cleared.",
+    "See you later!",
+    "Bye for now — come back anytime.",
+    "Take care! Start a new session whenever you want a fresh slate.",
+    "Catch you later.",
 )
 _FACT_OPENERS = (
     "",
     "According to the source: ",
     "Here is what I found: ",
     "From the retrieved entry: ",
+    "Based on available records: ",
+    "",
 )
 _FACT_CLOSERS = (
     "",
-    " Let me know if you want another fact.",
+    " Let me know if you want another angle or follow-up.",
+    "",
+    " Ask if you'd like more depth on this.",
     "",
 )
 _NOT_FOUND = (
     "I could not find a reliable match for `{query}`.",
     "No grounded entry came back for `{query}` — try rephrasing or giving a more specific title.",
-    "Nothing solid matched `{query}`. A more specific name usually helps.",
+    "Nothing solid matched `{query}`. A clearer name or extra context usually helps.",
+    "I came up empty on `{query}` rather than guessing — want to try another wording?",
 )
 
 
@@ -218,8 +228,11 @@ def realise(
         poem_lines = data.get("lines") or []
         scheme = data.get("scheme", "ABAB")
         verified = "rhyme verified" if data.get("rhyme_verified") else "near-rhyme"
+        mood = str(data.get("mood") or "").strip()
+        mood_tag = f" · {mood}" if mood else ""
+        title_hdr = f"### {data['title']}\n\n" if data.get("title") else ""
         grounded = f"\n\n*Topic note: {data['grounded_note']}*" if data.get("grounded_note") else ""
-        return "\n".join(poem_lines) + f"\n\n*({scheme} · {verified})*{grounded}"
+        return title_hdr + "\n".join(poem_lines) + f"\n\n*({scheme}{mood_tag} · {verified})*{grounded}"
     if kind == "story":
         steps = data.get("steps") or []
         wc = sum(len(s.split()) for s in steps)
