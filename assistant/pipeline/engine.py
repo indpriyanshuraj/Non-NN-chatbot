@@ -7,6 +7,7 @@ import time
 from typing import Awaitable, Callable
 
 from assistant.config import Config
+from assistant.nlp.deixis import resolve_deixis
 from assistant.nlp.length_control import compute_length_spec
 from assistant.nlp.slots import split_multi_questions
 from assistant.nlp.symbols import extract_symbols, normalize_math_symbols
@@ -369,6 +370,17 @@ class PipelineEngine:
                 suggestions=sugs,
             )
 
+        deixis = resolve_deixis(
+            request.text,
+            discourse,
+            session,
+            persisted_file_names=sorted(persisted_names),
+        )
+        if deixis.has_pointer:
+            ir.provenance_refs.append(deixis.to_dict())
+            if deixis.resolved_label and not ir.resolved_topic:
+                ir.resolved_topic = deixis.resolved_label
+
         # P0 Shortcut 1: explicit wait / ask-first-supply-later Turn 1 / file-attached-only / cancel.
         if sd.pending_action in {"wait", "clear"}:
             reply_txt, rc, conf = handle_wait_or_cancel(
@@ -388,6 +400,36 @@ class PipelineEngine:
                 primary_kind=sd.input_topology,
                 persist_discourse_update=False,
             )
+
+        # Pointing / Deixis shortcut: ordinal drill-down ("explain the second point", "#2") or ambiguous pointer.
+        if (
+            deixis.has_pointer
+            and not request.attachments
+            and sd.pending_action not in {"wait", "clear", "bind"}
+            and not sd.chip_action
+            and deixis.pointer_kind in {"ordinal", "demonstrative"}
+        ):
+            if deixis.ambiguous:
+                return await finish_shortcut(
+                    deixis.clarification,
+                    "ambiguous",
+                    0.55,
+                    source_tag="deixis_resolver",
+                    decision_tag="deixis_ambiguous",
+                    primary_kind="deixis_clarify",
+                    persist_discourse_update=False,
+                )
+            if deixis.pointer_kind == "ordinal" and deixis.resolved_text:
+                return await finish_shortcut(
+                    f"### Pointing to {deixis.resolved_label.title()}\n\n> {deixis.resolved_text}\n\n"
+                    "*Ask me to simplify it, check sources, or explore pros/cons of this specific point.*",
+                    "memory",
+                    0.92,
+                    source_tag="deixis_resolver",
+                    decision_tag="deixis_resolved",
+                    primary_kind="deixis_ordinal",
+                    persist_discourse_update=False,
+                )
 
         # P1 Shortcut: standalone emoji/emoticon/symbol-only turns (never fall through to empty/unknown).
         if not request.attachments and sym_signals.is_symbol_only:
@@ -594,7 +636,11 @@ class PipelineEngine:
                             decision_tag=f"pending_inline_{aspect.primary}",
                             primary_kind="inline_summary",
                         )
-                sum_txt, sum_conf = handle_inline_summary(sd.payload_text, auto_bound=True)
+                sum_txt, sum_conf = handle_inline_summary(
+                    sd.payload_text,
+                    instruction=sd.instruction_text or (discourse.active_topic.last_answer_type if discourse.active_topic else ""),
+                    auto_bound=True,
+                )
                 return await finish_shortcut(
                     sum_txt,
                     "memory",
@@ -616,7 +662,11 @@ class PipelineEngine:
                         decision_tag=f"inline_{aspect.primary}",
                         primary_kind="inline_summary",
                     )
-            sum_txt, sum_conf = handle_inline_summary(sd.payload_text, auto_bound=False)
+            sum_txt, sum_conf = handle_inline_summary(
+                sd.payload_text,
+                instruction=sd.instruction_text or request.text,
+                auto_bound=False,
+            )
             return await finish_shortcut(
                 sum_txt,
                 "memory",

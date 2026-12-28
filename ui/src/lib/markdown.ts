@@ -4,10 +4,40 @@
 import { $, I, esc } from './utils.js';
 import { pluginGlobal } from '../plugins/registry.js';
 
-/* ---------- markdown (subset) + sanitizer ---------- */
+/* ---------- markdown (subset: LaTeX math, Mermaid label, syntax tokens) + sanitizer ---------- */
+const _UI_TEX_SYM = {
+  alpha:'α', beta:'β', gamma:'γ', delta:'δ', theta:'θ', pi:'π', sigma:'σ', omega:'ω',
+  Delta:'Δ', Sigma:'Σ', Omega:'Ω', times:'×', div:'÷', pm:'±', leq:'≤', geq:'≥', neq:'≠',
+  approx:'≈', infty:'∞', sum:'∑', int:'∫', sqrt:'√', cdot:'·', rightarrow:'→', Rightarrow:'⇒',
+};
+function _uiTexHtml(expr) {
+  let out = esc(expr.trim());
+  out = out.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '<span class="math-frac"><span>$1</span>/<span>$2</span></span>');
+  out = out.replace(/\\sqrt\{([^{}]+)\}/g, '√<span class="math-radicand">$1</span>');
+  out = out.replace(/\\text\{([^{}]+)\}/g, '$1');
+  out = out.replace(/\\([A-Za-z]+)/g, (m, k) => _UI_TEX_SYM[k] || k);
+  out = out.replace(/\^\{([^{}]+)\}|\^([A-Za-z0-9])/g, (m, a, b) => '<sup>' + (a || b) + '</sup>');
+  out = out.replace(/_\{([^{}]+)\}|_([A-Za-z0-9])/g, (m, a, b) => '<sub>' + (a || b) + '</sub>');
+  return out;
+}
+function _uiSyntaxHtml(code, lang) {
+  const safe = esc(code);
+  const kw = /\b(def|class|return|import|from|if|elif|else|for|while|try|except|with|async|await|const|let|var|function|export|true|false|null|None|True|False|SELECT|FROM|WHERE)\b/g;
+  if ((lang || '').toLowerCase() === 'json') {
+    return safe.replace(/(&quot;[^&]*&quot;\s*:)|(&quot;[^&]*&quot;)|\b(true|false|null)\b|(-?\d+(?:\.\d+)?)/g, (m, k, s, b, n) =>
+      k ? '<b>' + k + '</b>' : s ? '<i>' + s + '</i>' : b ? '<b>' + b + '</b>' : '<span>' + n + '</span>'
+    );
+  }
+  return safe.replace(kw, '<b>$1</b>');
+}
 export function mdInline(s) {
   const codes = [];
-  s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push(c); return '\x02' + (codes.length - 1) + '\x02'; });
+  s = s.replace(/`([^`\n]+)`/g, (m, c) => { codes.push('<code>' + esc(c) + '</code>'); return '\x02' + (codes.length - 1) + '\x02'; });
+  s = s.replace(/\\\(([^)\n]+)\\\)|\$(?!\s)(?=[^$\n]*[\\^_A-Za-z+\-*/=<>])[^$\n]{1,100}(?<!\s)\$/g, (m, inner) => {
+    const tex = inner || m.slice(1, -1);
+    codes.push('<span class="math-inline">' + _uiTexHtml(tex) + '</span>');
+    return '\x02' + (codes.length - 1) + '\x02';
+  });
   s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (m, alt, src) => {
     if (!/^(https?:|data:image\/)/i.test(src)) return m;
     return '<img src="' + src + '" alt="' + alt.replace(/"/g, '\u0026quot;') + '" loading="lazy">';
@@ -22,7 +52,7 @@ export function mdInline(s) {
   s = s.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
   s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+)/g, '$1<a href="$2">$2</a>');
-  s = s.replace(/\x02(\d+)\x02/g, (m, i) => '<code>' + esc(codes[+i]) + '</code>');
+  s = s.replace(/\x02(\d+)\x02/g, (m, i) => codes[+i]);
   return s;
 }
 
@@ -36,7 +66,7 @@ export function mdRender(src) {
   }
   const fences = [];
   src = String(src).replace(/```([^\n`]*)\r?\n?([\s\S]*?)(?:```|$)/g, (m, lang, code) => {
-    fences.push({ code: code.replace(/\n$/, '') });
+    fences.push({ lang: (lang || '').trim(), code: code.replace(/\n$/, '') });
     return '\x00F' + (fences.length - 1) + '\x00';
   });
   const lines = src.split(/\r?\n/);
@@ -49,7 +79,17 @@ export function mdRender(src) {
     if (/^\s*$/.test(line)) { flushPara(); flushQuote(); closeLists(0); continue; }
     if (m = line.match(/^\x00F(\d+)\x00\s*$/)) {
       flushPara(); flushQuote(); closeLists(0);
-      out += '<pre><code>' + esc(fences[+m[1]].code) + '</code></pre>'; continue;
+      const f = fences[+m[1]];
+      if ((f.lang || '').toLowerCase() === 'mermaid') {
+        out += '<div><small>MERMAID DIAGRAM</small><pre><code>' + esc(f.code) + '</code></pre></div>';
+      } else {
+        out += '<pre><code>' + _uiSyntaxHtml(f.code, f.lang) + '</code></pre>';
+      }
+      continue;
+    }
+    if (m = line.match(/^\$\$(.+)\$\$$/)) {
+      flushPara(); flushQuote(); closeLists(0);
+      out += '<p>' + _uiTexHtml(m[1]) + '</p>'; continue;
     }
     if (m = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/)) {
       flushPara(); flushQuote(); closeLists(0);

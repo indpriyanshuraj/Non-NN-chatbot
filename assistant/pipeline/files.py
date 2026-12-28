@@ -769,23 +769,25 @@ def try_execute_file_task(
                 if ls.mode == "compulsory"
                 else min(ls.section_max_words, max(20, remaining_words))
             )
-            # Prefer fuller prose sentences when building large summaries so 1000-word requests get rich content.
+            # Fill cleanly toward user's requested word target when source has enough readable words.
             prose_lines = [ln for ln in clean_body.splitlines() if len(ln.split()) >= 5]
             summary_input = "\n".join(prose_lines) if len(prose_lines) >= 3 else clean_body
-            desired_k = max(4, min(60, round(per_file_cap / 14)))
-            top_sents = summarize_text(summary_input, top_k=desired_k)
-            if not top_sents and clean_body:
-                top_sents = [clean_body[:800]]
-            capped_sents: list[str] = []
-            used = 0
-            for s in top_sents:
-                w = len(s.split())
-                if capped_sents and used + w > per_file_cap:
-                    break
-                budget = max(1, per_file_cap - used) if ls.mode == "compulsory" else max(12, per_file_cap - used)
-                capped = cap_text_words(s, budget, hard=(ls.mode == "compulsory"))
-                capped_sents.append(capped)
-                used += len(capped.split())
+            from assistant.nlp.length_control import select_to_word_target
+
+            target_w = (
+                min(per_file_cap, int(sum(ls.approx_band_words) / 2))
+                if ls.approx_band_words
+                else per_file_cap
+            )
+            filled_body, _meta = select_to_word_target(
+                summary_input, target_w, hard_cap=per_file_cap, mode=ls.mode
+            )
+            if filled_body:
+                capped_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", filled_body) if s.strip()]
+                used = len(filled_body.split())
+            else:
+                capped_sents = [clean_body[:800]] if clean_body else []
+                used = len(capped_sents[0].split()) if capped_sents else 0
             remaining_words = max(0, remaining_words - used)
             summaries.append(
                 {

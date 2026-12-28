@@ -1294,3 +1294,77 @@ code {
   color: inherit;
   font-size: 0.85rem;
 }
+
+/* ---------- LaTeX Math, Mermaid SVG, Syntax Highlighting & Tables ---------- */
+.math-inline {
+  font-family: "Cambria Math", "STIX Two Math", Georgia, serif;
+  padding: 0 2px;
+}
+.math-block {
+  font-family: "Cambria Math", "STIX Two Math", Georgia, serif;
+  font-size: 1.08rem;
+  text-align: center;
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--surface-2, rgba(128, 128, 128, 0.1));
+  overflow-x: auto;
+}
+.math-frac {
+  display: inline-flex;
+  flex-direction: column;
+  vertical-align: middle;
+  text-align: center;
+  margin: 0 3px;
+  font-size: 0.9em;
+}
+.math-num { border-bottom: 1px solid currentColor; padding: 0 3px 1px; line-height: 1.1; }
+.math-den { padding: 1px 3px 0; line-height: 1.1; }
+.math-sqrt { display: inline-flex; align-items: baseline; }
+.math-rad { font-size: 1.12em; margin-right: 1px; }
+.math-radicand { border-top: 1px solid currentColor; padding: 0 2px; }
+.math-text { font-family: inherit; font-style: normal; }
+
+.code-block, .mermaid-block {
+  margin: 10px 0;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface-2, rgba(128, 128, 128, 0.08));
+}
+.code-block pre, .mermaid-block pre { margin: 0; border-radius: 0; border: 0; padding: 10px 12px; overflow-x: auto; }
+.code-header {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 10px;
+  opacity: 0.72;
+  border-bottom: 1px solid var(--border, rgba(128, 128, 128, 0.2));
+  background: rgba(128, 128, 128, 0.08);
+}
+.tok-kw { color: #7c3aed; font-weight: 600; }
+.tok-str { color: #0f766e; }
+.tok-num { color: #b45309; }
+.tok-com { opacity: 0.58; font-style: italic; }
+.tok-key { color: #2563eb; font-weight: 600; }
+@media (prefers-color-scheme: dark) {
+  .tok-kw { color: #c4b5fd; }
+  .tok-str { color: #5eead4; }
+  .tok-num { color: #fcd34d; }
+  .tok-key { color: #93c5fd; }
+}
+
+.mermaid-svg { width: 100%; height: auto; display: block; padding: 8px; box-sizing: border-box; }
+.mm-node { fill: var(--surface, #fff); stroke: var(--accent, #4f8cff); stroke-width: 1.6; }
+.mm-node-label { fill: currentColor; font-size: 12px; font-weight: 500; }
+.mm-edge { stroke: currentColor; stroke-opacity: 0.7; stroke-width: 1.5; }
+.mm-edge-label { fill: currentColor; font-size: 11px; opacity: 0.85; }
+.mm-arrow-head { fill: currentColor; opacity: 0.8; }
+.mm-lifeline { stroke: currentColor; stroke-opacity: 0.35; stroke-dasharray: 4 4; }
+@media (prefers-color-scheme: dark) {
+  .mm-node { fill: rgba(30, 36, 48, 0.9); }
+}
+
+.md-table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 0.9rem; overflow-x: auto; display: block; }
+.md-table th, .md-table td { border: 1px solid var(--border, rgba(128, 128, 128, 0.25)); padding: 6px 10px; text-align: left; }
+.md-table th { background: rgba(128, 128, 128, 0.12); font-weight: 600; }

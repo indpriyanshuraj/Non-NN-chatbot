@@ -304,14 +304,32 @@ def handle_inline_aspect(
     return "\n\n".join(parts), 0.88
 
 
-def handle_inline_summary(payload: str, *, auto_bound: bool = False) -> tuple[str, float]:
-    """Summarize supplied inline text directly without letting keywords hijack web/pragmatic routes."""
+def handle_inline_summary(payload: str, *, instruction: str = "", auto_bound: bool = False) -> tuple[str, float]:
+    """Summarize supplied inline text aiming close to the user's requested word target."""
+    from assistant.nlp.length_control import compute_length_spec, select_to_word_target
+
     cleaned = re.sub(r"\s+", " ", payload).strip()
     words = len(cleaned.split())
-    sents = summarize_text(cleaned, top_k=max(2, min(6, round(words / 22))))
-    body = " ".join(sents) if sents else cleaned
+    ls = compute_length_spec(instruction or "", source_words=words)
+    target = (
+        int(sum(ls.approx_band_words) / 2)
+        if ls.approx_band_words
+        else (ls.whole_max_words if ls.mode != "auto" else min(words, max(60, round(words * 0.45))))
+    )
+    body, meta = select_to_word_target(
+        cleaned,
+        target,
+        hard_cap=ls.whole_max_words if ls.mode != "auto" else None,
+        mode=ls.mode,
+    )
+    if not body:
+        body = cleaned
+    short_note = f" · {meta['shortfall_note']}" if meta.get("shortfall_note") else ""
     note = " *(bound to pending request)*" if auto_bound else ""
-    return f"{body}\n\n*(summary · local inline text, {words} words){note}*", 0.91
+    return (
+        f"### Summary\n\n{body}\n\n*(summary · {meta['selected_words']}/{words}w · {ls.mode} target {meta['target_words']}w{short_note})*{note}",
+        0.91,
+    )
 
 
 def handle_symbol_reaction(

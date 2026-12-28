@@ -7,11 +7,13 @@ import re
 from assistant.nlp.length_control import cap_text_words
 
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'“‘*`])")
-_INLINE_SKIP_RE = re.compile(r"(`[^`]+`|\[[^\]]+\]\([^)]+\)|https?://\S+|\*\*[^*]+\*\*|\*[^*]+\*|__[^_]+__)")
+_INLINE_SKIP_RE = re.compile(
+    r"(`[^`]+`|\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\$(?!\s)[^\n$]{1,80}(?<!\s)\$|\[[^\]]+\]\([^)]+\)|https?://\S+|\*\*[^*]+\*\*|\*[^*]+\*|__[^_]+__)"
+)
 _KEY_NUM_RE = re.compile(
     r"(?<![A-Za-z0-9_])([₹$€£¥]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?(?:%|°[CFK])|\d[\d,]*(?:\.\d+)?\s?(?:km/h|m/s|km|meters?|metres?|kg|mg|miles?|million|billion|trillion)\b|\b(?:1[5-9]\d{2}|20\d{2})\b)(?![A-Za-z0-9_])"
 )
-_STRUCTURED_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|@@|\+\+\+|---|\*\()")
+_STRUCTURED_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\||>|@@|\+\+\+|---|\*\(|\$\$|\\\[)")
 
 
 def _emphasize_numbers_safe(paragraph: str, *, max_bold: int = 3) -> str:

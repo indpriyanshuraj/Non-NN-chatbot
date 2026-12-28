@@ -365,3 +365,87 @@ def cap_text_words(text: str, max_words: int, *, hard: bool = False) -> str:
     if last_end >= int(len(clipped) * 0.7):
         return clipped[: last_end + 1]
     return clipped.rstrip(".,;:") + "…"
+
+
+_SENT_SPLIT_TARGET_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def select_to_word_target(
+    source_text: str,
+    target_words: int,
+    *,
+    hard_cap: int | None = None,
+    mode: str = "approx",
+) -> tuple[str, dict[str, object]]:
+    """Select ranked source sentences until reaching ~90–100% of `target_words` without padding.
+
+    Fixes the UX bug where asking for a "100-word summary" returned only ~15 words
+    even when the source had plenty of readable content.
+    """
+    from assistant.nlp.textrank import summarize_text
+
+    cleaned = re.sub(r"\s+", " ", (source_text or "")).strip()
+    if not cleaned:
+        return "", {"source_words": 0, "selected_words": 0, "target_words": target_words, "shortfall_note": ""}
+
+    all_sents = [s.strip() for s in _SENT_SPLIT_TARGET_RE.split(cleaned) if len(s.strip().split()) >= 3]
+    if not all_sents:
+        all_sents = [cleaned]
+    src_words = len(cleaned.split())
+    cap = hard_cap if (hard_cap is not None and hard_cap > 0) else target_words
+    goal = max(12, min(cap, target_words))
+
+    # Rank ALL sentences with TextRank (passing top_k=len(all_sents)) so we never stop early at 2–3 sentences.
+    ranked = summarize_text(cleaned, top_k=max(len(all_sents), 1))
+    # Preserve original ordering indexes so the final summary flows naturally.
+    order_map = {s.casefold(): i for i, s in enumerate(all_sents)}
+    chosen: list[tuple[int, str]] = []
+    seen: set[str] = set()
+    used = 0
+
+    for sent in ranked:
+        s = sent.strip()
+        key = s.casefold()
+        if not s or key in seen:
+            continue
+        wc = len(s.split())
+        if chosen and used + wc > cap:
+            # Skip oversized sentence and keep trying shorter ranked sentences to get closer to target!
+            continue
+        seen.add(key)
+        chosen.append((order_map.get(key, len(all_sents) + len(chosen)), s))
+        used += wc
+        if used >= int(goal * 0.92):
+            break
+
+    # If still well below target (e.g. >20% short) and source has remaining sentences, fill with unpicked sentences.
+    if used < int(goal * 0.85):
+        for idx, s in enumerate(all_sents):
+            key = s.casefold()
+            if key in seen:
+                continue
+            wc = len(s.split())
+            if chosen and used + wc > cap:
+                continue
+            seen.add(key)
+            chosen.append((idx, s))
+            used += wc
+            if used >= int(goal * 0.92):
+                break
+
+    chosen.sort(key=lambda pair: pair[0])
+    body = " ".join(s for _, s in chosen).strip()
+    if mode == "compulsory" and len(body.split()) > cap:
+        body = cap_text_words(body, cap, hard=True)
+    elif len(body.split()) > cap:
+        body = cap_text_words(body, cap, hard=False)
+    sel_words = len(body.split())
+    shortfall = ""
+    if src_words < int(goal * 0.80):
+        shortfall = f"source contains {src_words} readable words, below the requested {goal} words"
+    return body, {
+        "source_words": src_words,
+        "selected_words": sel_words,
+        "target_words": goal,
+        "shortfall_note": shortfall,
+    }

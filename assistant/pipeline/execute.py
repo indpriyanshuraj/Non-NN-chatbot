@@ -10,7 +10,7 @@ from typing import Any
 
 from assistant.lm.loader import load_language_layer
 from assistant.models import resolve_model_profile
-from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec
+from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec, select_to_word_target
 from assistant.nlp.numbers import normalize_word_numbers
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
@@ -1289,8 +1289,16 @@ async def _run_single_task(
                 cleaned_parts.append(_clean_text_for_summary(sp or part))
             clean_prev = "\n".join(p for p in cleaned_parts if p)
             ls = compute_length_spec(frame.target, source_words=len(clean_prev.split()), options=options)
-            sents = summarize_text(clean_prev, top_k=max(3, min(40, round(ls.whole_max_words / 16))))
-            summary_txt = cap_text_words(" ".join(sents) if sents else clean_prev, ls.whole_max_words, hard=(ls.mode == "compulsory"))
+            target_w = (
+                int(sum(ls.approx_band_words) / 2)
+                if ls.approx_band_words
+                else ls.whole_max_words
+            )
+            summary_txt, _meta = select_to_word_target(
+                clean_prev, target_w, hard_cap=ls.whole_max_words, mode=ls.mode
+            )
+            if not summary_txt:
+                summary_txt = clean_prev
             value = {"kind": "inline_summary", "summary": summary_txt, "source_words": len(clean_prev.split()), "length_spec": ls.to_dict()}
             conf, src = 0.90, "local_textrank"
     elif intent == "summarize_inline":
@@ -1308,8 +1316,16 @@ async def _run_single_task(
         ).strip()
         clean_src = _clean_text_for_summary(stripped_src)
         ls = compute_length_spec(frame.target, source_words=len(clean_src.split()), options=options)
-        sents = summarize_text(clean_src, top_k=max(2, ls.target_sentences))
-        summary_txt = cap_text_words(" ".join(sents) if sents else clean_src, ls.whole_max_words, hard=(ls.mode == "compulsory"))
+        target_w = (
+            int(sum(ls.approx_band_words) / 2)
+            if ls.approx_band_words
+            else ls.whole_max_words
+        )
+        summary_txt, _meta = select_to_word_target(
+            clean_src, target_w, hard_cap=ls.whole_max_words, mode=ls.mode
+        )
+        if not summary_txt:
+            summary_txt = clean_src
         value = {
             "kind": "inline_summary",
             "summary": summary_txt,
