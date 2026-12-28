@@ -318,6 +318,10 @@ async def _rank_wiki_passage(
         if ext and ext.get("extract") and len(str(ext["extract"])) > len(passage):
             best_passage = str(ext["extract"])
 
+    # Clean MediaWiki artifacts (`== Heading ==`, `__TOC__`, `[1]`, trailing `...`) before sentence ranking!
+    from assistant.pipeline.rag import clean_wiki_extract, order_extractive_sentences
+
+    best_passage = clean_wiki_extract(best_passage)
     ranked_text, eval_multi, f2 = rank_multi_sentences(
         raw_query,
         best_passage,
@@ -329,6 +333,10 @@ async def _rank_wiki_passage(
     )
     flagged = flagged or f2
     if ranked_text:
+        ordered_sents = order_extractive_sentences(
+            [s.strip() for s in re.split(r"(?<=[.!?])\s+", ranked_text) if s.strip()]
+        )
+        ranked_text = " ".join(ordered_sents)
         return ranked_text, _serialize_candidates(eval_multi or evaluated), flagged
     scan = sanitize_external_text(best_passage)
     fallback_text = cap_text_words(re.sub(r"\s+", " ", scan.sanitized).strip(), spec.whole_max_words)

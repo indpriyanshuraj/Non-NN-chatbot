@@ -67,6 +67,64 @@ def sentence_hash(text: str) -> str:
     return hashlib.blake2b(norm.encode("utf-8"), digest_size=6).hexdigest()
 
 
+_WIKI_HEADING_LINE_RE = re.compile(r"^\s*={2,6}[^=\n]+={2,6}\s*$", re.MULTILINE)
+_WIKI_MAGIC_RE = re.compile(r"__[A-Z_]{3,20}__")
+_WIKI_FOOTNOTE_RE = re.compile(r"\[\d+\]")
+_CONTINUATION_START_RE = re.compile(
+    r"^\s*(?:besides|however|moreover|furthermore|additionally|also|therefore|consequently|nevertheless|thus|meanwhile|instead|similarly)\b[,;]?",
+    re.IGNORECASE,
+)
+_DEFINITION_CUE_RE = re.compile(
+    r"\b(?:is|are|was|were)\s+(?:an?|the)\s+|\brefers?\s+to\b|\bdefined\s+as\b",
+    re.IGNORECASE,
+)
+_HISTORY_CUE_RE = re.compile(
+    r"\b(?:1\d{3}|20\d{2})\b|\b(?:earliest|century|centuries|inscription|founded|established|born|origin|dynasty|ancient|medieval)\b",
+    re.IGNORECASE,
+)
+
+
+def clean_wiki_extract(text: str) -> str:
+    """Strip MediaWiki headings (`== ==`), magic words (`__TOC__`), `[1]`, empty `()`, and truncated `...` tails."""
+    cleaned = _WIKI_HEADING_LINE_RE.sub(" ", text or "")
+    cleaned = re.sub(r"={2,6}\s*[^=\n]{1,60}\s*={2,6}", " ", cleaned)
+    cleaned = _WIKI_MAGIC_RE.sub(" ", cleaned)
+    cleaned = _WIKI_FOOTNOTE_RE.sub("", cleaned)
+    cleaned = re.sub(r"\(\s*[;,:\s]*\)", "", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if cleaned.endswith(("...", "…")) and "." in cleaned[:-3]:
+        last_dot = cleaned.rfind(".", 0, len(cleaned) - 3)
+        if last_dot >= 25:
+            cleaned = cleaned[: last_dot + 1].strip()
+    return cleaned
+
+
+def order_extractive_sentences(sentences: list[str]) -> list[str]:
+    """Order extracted sentences: Definition -> Origin/History -> Context -> Continuation.
+
+    Hard rule: never start with a continuation discourse marker ("Besides,", "However,", etc.)
+    when another standalone sentence is available.
+    """
+    if len(sentences) <= 1:
+        return list(sentences)
+    tagged: list[tuple[int, int, str]] = []
+    for idx, raw_s in enumerate(sentences):
+        s = raw_s.strip()
+        if not s:
+            continue
+        if _CONTINUATION_START_RE.match(s):
+            role = 3
+        elif _DEFINITION_CUE_RE.search(s) and idx <= 2:
+            role = 0
+        elif _HISTORY_CUE_RE.search(s):
+            role = 1
+        else:
+            role = 2
+        tagged.append((role, idx, s))
+    tagged.sort(key=lambda t: (t[0], t[1]))
+    return [s for _, _, s in tagged]
+
+
 def split_wikipedia_sections(extract: str) -> list[tuple[int, str, str]]:
     """Split MediaWiki `explaintext=1` text into `(section_idx, heading, body)` tuples."""
     raw = (extract or "").strip()

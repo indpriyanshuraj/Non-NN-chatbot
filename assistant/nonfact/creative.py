@@ -245,37 +245,137 @@ def _pick_rhyme_pairs(topic: str, rng: random.Random, *, count: int = 2) -> list
     return chosen[: max(2, count)]
 
 
+_MOOD_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "spooky": ("ghost", "haunt", "haunted", "shadow", "dark", "spooky", "horror", "eerie", "midnight", "grave", "crypt", "witch", "raven", "phantom", "fog", "curse", "creep", "creepy", "scary", "monster", "vampire", "nightmare", "cemetery", "skull", "lantern", "ruin"),
+    "romantic": ("love", "heart", "beloved", "kiss", "romance", "romantic", "passion", "rose", "embrace", "darling", "devotion", "sweet", "tender", "adore"),
+    "melancholic": ("sad", "grief", "loss", "lonely", "loneliness", "sorrow", "tear", "tears", "farewell", "goodbye", "regret", "fading", "empty", "winter", "melancholy", "miss", "memory"),
+}
+
+_MOOD_RHYME_PAIRS: dict[str, list[tuple[str, str]]] = {
+    "spooky": [("night", "fright"), ("gloom", "room"), ("stone", "alone"), ("cold", "old"), ("deep", "creep"), ("fear", "near"), ("mist", "twist"), ("dark", "spark")],
+    "romantic": [("heart", "part"), ("glow", "flow"), ("moon", "tune"), ("true", "blue"), ("gold", "hold"), ("sweet", "meet"), ("near", "dear"), ("light", "bright")],
+    "melancholic": [("rain", "pain"), ("gray", "stay"), ("slow", "snow"), ("gone", "dawn"), ("sigh", "sky"), ("deep", "weep"), ("alone", "stone"), ("cold", "hold")],
+    "nature_calm": [("light", "night"), ("day", "way"), ("sky", "high"), ("glow", "flow"), ("gold", "hold"), ("time", "chime"), ("sea", "free"), ("deep", "sleep")],
+}
+
+_BANNED_CUE_WORDS = frozenset(
+    {
+        "other", "part", "parts", "many", "much", "building", "buildings", "called",
+        "known", "first", "second", "third", "years", "became", "found", "including",
+        "several", "various", "different", "through", "between", "during", "around",
+        "using", "being", "having", "deforest", "blouse", "things", "place", "group",
+    }
+)
+
+
+def classify_poem_mood(prompt: str, topic: str) -> str:
+    """Route poetry to matching mood banks instead of one sunny template for everything."""
+    hay = f"{prompt} {topic}".casefold()
+    best_mood = "nature_calm"
+    best_hits = 0
+    for mood, kws in _MOOD_KEYWORDS.items():
+        hits = sum(1 for kw in kws if re.search(rf"\b{re.escape(kw)}\b", hay))
+        if hits > best_hits:
+            best_hits = hits
+            best_mood = mood
+    return best_mood
+
+
+def _pick_mood_rhyme_pairs(topic: str, mood: str, rng: random.Random, *, count: int = 2) -> list[tuple[str, str]]:
+    from assistant.nlp.lexicon import lookup_pos
+
+    pool: list[tuple[str, str]] = list(_MOOD_RHYME_PAIRS.get(mood, _MOOD_RHYME_PAIRS["nature_calm"]))
+    for key, pairs in _RHYME_PAIR_POOLS.items():
+        if key in topic and mood == "nature_calm":
+            pool = list(pairs) + pool
+    # Only add dynamic rhyme for topic noun/adjective when its rhyme partner is POS-valid & non-banned!
+    for tok in reversed(topic.split()):
+        t_pos = lookup_pos(tok)
+        if t_pos not in {"noun", "adjective", "unknown"} or tok in _BANNED_CUE_WORDS:
+            continue
+        dyn = [
+            r for r in find_rhymes(tok, limit=8)
+            if r not in _BANNED_CUE_WORDS and lookup_pos(r) in {"noun", "adjective", "adverb"}
+        ]
+        if dyn and get_spell_corrector().is_common_word(tok, min_count=4):
+            pair = (tok, dyn[0])
+            if pair not in pool:
+                pool.insert(0, pair)
+                break
+    rng.shuffle(pool)
+    return pool[: max(2, count)]
+
+
 def _extract_cue_words(topic: str, facts: list[str] | None) -> list[str]:
+    from assistant.nlp.lexicon import lookup_pos
+
     cues: list[str] = []
     for f in (facts or []):
-        for w in re.findall(r"[a-z]{5,}", f.casefold()):
-            if w not in _NOISE_TOPIC_WORDS and w not in topic and w not in cues:
-                cues.append(w)
+        for w in re.findall(r"[a-z]{4,}", f.casefold()):
+            if w in _NOISE_TOPIC_WORDS or w in _BANNED_CUE_WORDS or w in topic or w in cues:
+                continue
+            # Strict POS filter: only clean nouns/adjectives allowed into poetic image slots!
+            if lookup_pos(w) not in {"noun", "adjective"}:
+                continue
+            cues.append(w)
             if len(cues) >= 6:
                 return cues
     return cues
 
 
-def generate_poem(
-    prompt: str,
-    *,
-    scheme: str = "ABAB",
-    seed: int = 7,
-    topic_override: str | None = None,
-    facts: list[str] | None = None,
-    stanzas: int = 1,
-    use_lm: bool = True,
-) -> dict[str, object]:
-    """Generate a CMUdict rhyme-verified, multi-stanza poem with natural phrasing & Markdown emphasis."""
-    topic = (topic_override or _extract_topic(prompt)).strip().lower() or "morning"
-    tp = format_topic_phrase(topic)
-    cmu = get_cmudict()
-    n_stanzas = max(1, min(6, stanzas))
-    rng = random.Random(f"{seed}:{topic}:{n_stanzas}")
-    pairs = _pick_rhyme_pairs(topic, rng, count=n_stanzas * 2)
-    cues = _extract_cue_words(topic, facts)
-
-    templates = [
+def _poem_templates_for_mood(mood: str) -> list:
+    if mood == "spooky":
+        return [
+            lambda w, a1, a2, b1, b2: (
+                f"Beneath the hollow hush of {w}, creeps the *{a1}*",
+                f"Where iron rafters shiver in the {b1}",
+                f"Each creaking board awakens sudden *{a2}*",
+                f"And draws a colder shadow round the {b2}",
+            ),
+            lambda w, a1, a2, b1, b2: (
+                f"Beyond the fog-bound gates of {w}, waits the *{a1}*",
+                f"A pale wick flickers dimly through the {b1}",
+                f"Old footsteps echo softly past the *{a2}*",
+                f"Till midnight swallows whisper in the {b2}",
+            ),
+            lambda w, a1, a2, b1, b2: (
+                f"No lantern lingers long beside {w}, under *{a1}*",
+                f"As tangled ivy climbs the weathered {b1}",
+                f"A shiver runs through silence in the *{a2}*",
+                f"And every watching doorway stands {b2}",
+            ),
+        ]
+    if mood == "romantic":
+        return [
+            lambda w, a1, a2, b1, b2: (
+                f"Inside the tender warmth of {w}, beats my *{a1}*",
+                f"As evening holds us softly in its {b1}",
+                f"No distance pulls two quiet souls *{a2}*",
+                f"While gentle starlight keeps our promise {b2}",
+            ),
+            lambda w, a1, a2, b1, b2: (
+                f"Beside the silver hush of {w}, shines the *{a1}*",
+                f"And hums a quiet, unforgettable {b1}",
+                f"Your laughter lingers bright and steady, *{a2}*",
+                f"Across a velvet sky of midnight {b2}",
+            ),
+        ]
+    if mood == "melancholic":
+        return [
+            lambda w, a1, a2, b1, b2: (
+                f"Through quiet hours weighed with {w}, falls the *{a1}*",
+                f"Across the faded window painted {b1}",
+                f"We carry every echo of old *{a2}*",
+                f"And wish the passing evening still would {b2}",
+            ),
+            lambda w, a1, a2, b1, b2: (
+                f"Along the empty street of {w}, shadows drift *{a1}*",
+                f"Like footprints softening beneath the {b1}",
+                f"A hush remembers what is softly *{a2}*",
+                f"Until pale stillness greets the distant {b2}",
+            ),
+        ]
+    return [
         lambda w, a1, a2, b1, b2: (
             f"Beneath the quiet hush of {w}, we glimpse the *{a1}*",
             f"As shifting clouds drift softly past the {b1}",
@@ -300,19 +400,29 @@ def generate_poem(
             f"Old memories return to meet the *{a2}*",
             f"Until the restless hour settles {b2}",
         ),
-        lambda w, a1, a2, b1, b2: (
-            f"Through every quiet street beneath {w}, drifts the *{a1}*",
-            f"While patient rhythms gather in the {b1}",
-            f"We hear a gentle promise in the *{a2}*",
-            f"And hold its quiet silver glow to {b2}",
-        ),
-        lambda w, a1, a2, b1, b2: (
-            f"When dusk leans softly over {w}, rises the *{a1}*",
-            f"And paints a calm horizon near the {b1}",
-            f"We keep the simple truth inside the *{a2}*",
-            f"As lantern shadows linger calm and {b2}",
-        ),
     ]
+
+
+def generate_poem(
+    prompt: str,
+    *,
+    scheme: str = "ABAB",
+    seed: int = 7,
+    topic_override: str | None = None,
+    facts: list[str] | None = None,
+    stanzas: int = 1,
+    use_lm: bool = True,
+) -> dict[str, object]:
+    """Generate a CMUdict rhyme-verified, mood-routed, POS-filtered multi-stanza poem."""
+    topic = (topic_override or _extract_topic(prompt)).strip().lower() or "morning"
+    mood = classify_poem_mood(prompt, topic)
+    tp = format_topic_phrase(topic, facts=facts or ())
+    cmu = get_cmudict()
+    n_stanzas = max(1, min(6, stanzas))
+    rng = random.Random(f"{seed}:{topic}:{mood}:{n_stanzas}")
+    pairs = _pick_mood_rhyme_pairs(topic, mood, rng, count=n_stanzas * 2)
+    cues = _extract_cue_words(topic, facts)
+    templates = _poem_templates_for_mood(mood)
     rng.shuffle(templates)
 
     all_lines: list[str] = []
@@ -324,7 +434,11 @@ def generate_poem(
         b_ok = rhyme_key(cmu.get(b1, ())) == rhyme_key(cmu.get(b2, ())) and b1 != b2
         all_rhymes_ok = all_rhymes_ok and a_ok and b_ok
 
-        alt_images = ("the quiet hour", "that fleeting scene", "each waking thought", "the shifting light")
+        alt_images = (
+            ("the hollow wind", "that fading lantern", "the silent wall", "the shifting fog")
+            if mood == "spooky"
+            else ("the quiet hour", "that fleeting scene", "each waking thought", "the shifting light")
+        )
         focus = f"**{tp}**" if si == 0 else (f"*{cues[(si - 1) % len(cues)]}*" if cues else f"*{alt_images[(si - 1) % len(alt_images)]}*")
         la1, lb1, la2, lb2 = templates[si % len(templates)](focus, a1, a2, b1, b2)
         if scheme.upper() == "AABB":
@@ -348,6 +462,7 @@ def generate_poem(
     return {
         "kind": "poem",
         "topic": topic,
+        "mood": mood,
         "scheme": scheme.upper(),
         "stanzas": n_stanzas,
         "lines": all_lines,

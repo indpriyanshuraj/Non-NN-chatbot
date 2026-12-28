@@ -325,6 +325,53 @@ async def fetch_topic_facts(
     return facts, citations
 
 
+_ESSAY_DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "philosophy": ("philosophy", "ethics", "moral", "religion", "spiritual", "belief", "truth", "justice", "freedom", "virtue", "meaning of life", "karma", "dharma", "soul", "consciousness", "mind"),
+    "history": ("history", "historical", "dynasty", "empire", "war", "revolution", "ancient", "medieval", "century", "king", "queen", "rajput", "independence", "colonial", "heritage"),
+    "policy_tech": ("policy", "technology", "ai", "software", "internet", "privacy", "security", "economy", "tax", "budget", "regulation", "education", "healthcare", "transport", "energy", "solar", "climate"),
+}
+
+_DOMAIN_BEATS: dict[str, tuple[tuple[str, str], ...]] = {
+    "philosophy": (
+        ("Core Claim", "At the center of **{topic}** sits a question about values and responsibility—how principles guide judgment when easy answers fall short."),
+        ("Reasoning & Counterpoint", "Thoughtful defenders of *{topic}* emphasize consistency and human dignity, while skeptics test where abstract ideals collide with lived complexity."),
+        ("Ethical Implications", "Examined through everyday choices, **{topic}** asks people to weigh intent against actual consequences before treating any belief as settled."),
+        ("Enduring Relevance", "Even as societies change, discussions around *{topic}* stay vital because each generation re-examines what fairness and purpose require."),
+    ),
+    "history": (
+        ("Origins & Early Context", "To understand **{topic}** accurately, it helps to trace the social, geographic, and political conditions out of which it first emerged."),
+        ("Key Turning Points", "Across successive eras, shifting alliances, trade routes, and documented events reshaped the trajectory of *{topic}* in lasting ways."),
+        ("Historical Evidence", "Historians evaluate **{topic}** by comparing primary accounts, inscriptions, and regional records rather than relying on a single narrative."),
+        ("Legacy Today", "Long after those early chapters closed, traces of *{topic}* remain visible in modern culture, institutions, and collective memory."),
+    ),
+    "policy_tech": (
+        ("Context & Stakes", "Public debate over **{topic}** focuses on balancing measurable opportunity against practical risks affecting daily life."),
+        ("Trade-offs & Evidence", "Evaluating *{topic}* realistically requires looking at real costs, operational constraints, and long-term maintenance alongside headline benefits."),
+        ("Safeguards & Governance", "Clear standards, transparent review, and room for local adaptation help ensure **{topic}** serves broad needs rather than narrow assumptions."),
+        ("Practical Outlook", "Moving forward responsibly means measuring outcomes honestly and adjusting policy around *{topic}* as stronger evidence arrives."),
+    ),
+    "science_nature": (
+        ("Underlying Mechanism", "Scientific study of **{topic}** begins by describing the observable patterns and physical processes that govern how it behaves."),
+        ("Evidence & Observation", "Controlled measurements and repeated observation let researchers refine models of *{topic}* and distinguish steady cause from coincidence."),
+        ("Broader Impact", "Understanding **{topic}** informs practical applications, environmental awareness, and related questions across neighboring fields."),
+        ("Open Questions", "Like most areas of inquiry, *{topic}* still rewards careful testing wherever edge cases challenge simpler explanations."),
+    ),
+}
+
+
+def classify_essay_domain(topic: str, prompt: str = "", facts: list[str] | None = None) -> str:
+    """Route essays to domain-specific outlines instead of one public-policy template."""
+    hay = f"{topic} {prompt} {' '.join((facts or [])[:2])}".casefold()
+    best_d = "science_nature"
+    best_h = 0
+    for dom, kws in _ESSAY_DOMAIN_KEYWORDS.items():
+        h = sum(1 for kw in kws if re.search(rf"\b{re.escape(kw)}\b", hay))
+        if h > best_h:
+            best_h = h
+            best_d = dom
+    return best_d
+
+
 def _expand_to_target(
     paragraphs: list[str],
     topic: str,
@@ -334,15 +381,16 @@ def _expand_to_target(
     tone: str,
     kind: str,
     use_lm: bool = True,
+    domain: str | None = None,
 ) -> list[str]:
-    """Expand thoughtfully using unique facts + genre fragment bank + LM ranker (zero exact repeats!)."""
+    """Expand thoughtfully via domain-matched outline beats + unique facts + LM/coherence ranker."""
     import random as _rnd
 
     cur_words = sum(len(p.split()) for p in paragraphs)
     if cur_words >= target_words:
         return paragraphs
 
-    tp = format_topic_phrase(topic)
+    tp = format_topic_phrase(topic, facts=facts)
     bank_key = (
         kind
         if kind in COMP_EXPANSION_BANK
@@ -355,19 +403,31 @@ def _expand_to_target(
     for p in paragraphs:
         used_bigrams.update(_bigrams(p))
 
+    out = list(paragraphs)
+    # Dynamic section/beat loop for longer essays (e.g. 350–1000 words) using domain-matched beats!
+    if kind in {"essay", "descriptive_essay", "narrative_essay", "argumentative_essay", "article", "report"} and target_words >= 300:
+        eff_domain = domain or classify_essay_domain(topic, facts=facts)
+        for sec_title, sec_tpl in _DOMAIN_BEATS.get(eff_domain, _DOMAIN_BEATS["science_nature"]):
+            if cur_words + 20 >= target_words:
+                break
+            beat_txt = f"#### {sec_title}\n\n" + sec_tpl.format(topic=topic, tp=tp)
+            insert_at = max(1, len(out) - 1) if len(out) >= 2 else len(out)
+            out.insert(insert_at, beat_txt)
+            cur_words += len(beat_txt.split())
+            used_tokens.append(_content_tokens(beat_txt))
+            used_bigrams.update(_bigrams(beat_txt))
+
     cands: list[tuple[str, str]] = []
     for i, fact in enumerate(facts):
-        if all(fact not in p for p in paragraphs):
+        if all(fact not in p for p in out):
             cands.append((f"fact_{i}", fact))
     for i, tpl in enumerate(COMP_EXPANSION_BANK[bank_key]):
         cands.append((f"bank_{i}", tpl.format(topic=topic, tp=tp, tone=tone)))
 
-    rng = _rnd.Random(f"{kind}:{topic}:{len(paragraphs)}")
-    out = list(paragraphs)
+    rng = _rnd.Random(f"{kind}:{topic}:{len(out)}")
     from assistant.nonfact.coherence import rank_by_coherence
 
     while cur_words + 14 < target_words:
-        # Gently boost entity-grid coherence with the preceding paragraph alongside LM fluency!
         ordered_cands = cands
         if out:
             fresh_pool = [(cid, txt) for cid, txt in cands if cid not in used_ids]
@@ -387,14 +447,12 @@ def _expand_to_target(
             fresh = [(cid, txt) for cid, txt in cands if cid not in used_ids]
             pick = fresh[0] if fresh else None
         if pick is None:
-            # Stop cleanly instead of repeating exact sentences verbatim!
             break
         cid, sent = pick
         used_ids.add(cid)
         used_tokens.append(_content_tokens(sent))
         used_bigrams.update(_bigrams(sent))
-        # Append as balanced prose paragraphs instead of creating one giant wall of text.
-        if len(out) >= 2 and len(out[-2].split()) < 65:
+        if len(out) >= 2 and not out[-2].startswith("#### ") and len(out[-2].split()) < 65:
             out[-2] = f"{out[-2]} {sent}"
         else:
             insert_at = max(1, len(out) - 1) if len(out) >= 2 else len(out)
@@ -650,7 +708,8 @@ async def build_composition(
                     f"In the end, *{spec.topic}* rewards curiosity backed by clear evidence. "
                     "Whether approached practically or reflectively, staying grounded in facts keeps our conclusions __honest and useful__."
                 )
-        body = _expand_to_target(body, spec.topic, facts, max(120, target_words - 20), tone=spec.tone, kind=spec.kind, use_lm=use_lm)
+        essay_dom = classify_essay_domain(spec.topic, raw_text, facts)
+        body = _expand_to_target(body, spec.topic, facts, max(120, target_words - 20), tone=spec.tone, kind=spec.kind, use_lm=use_lm, domain=essay_dom)
         body = highlight_prose_md(body, topic=spec.topic)
         if spec.kind == "speech" and "signature" not in exc:
             body.append("Thank you for listening.")

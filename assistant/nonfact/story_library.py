@@ -123,8 +123,44 @@ def char_pronouns(chars: Sequence[str]) -> Pronouns:
     return Pronouns("they", "them", "their", "themselves", verb_s=False)
 
 
-def format_topic_phrase(topic: str) -> str:
-    """Attach a natural article only to singular common nouns (never names/verbs/adjectives/phrases!)."""
+_KNOWN_SURNAMES_PERSON_CUES = frozenset(
+    {
+        "modi", "gandhi", "nehru", "tagore", "patel", "sharma", "verma", "singh",
+        "gupta", "khan", "kapoor", "einstein", "newton", "darwin", "tesla", "curie",
+        "shakespeare", "turing", "lovelace", "raman", "bose", "kalam", "angelou",
+    }
+)
+
+
+def classify_entity_type(topic: str, facts: Sequence[str] = ()) -> str:
+    """Lightweight non-NN entity classifier (`person`, `place`, `concept`, `object`)."""
+    t = (topic or "").strip()
+    if not t:
+        return "concept"
+    raw_words = t.split()
+    low_words = [w.casefold().strip(".,!?") for w in raw_words]
+    joined_facts = " ".join(facts or ()).casefold()
+
+    if (
+        _lex_is_name_token(raw_words[0])
+        or low_words[0] in _FEMALE_NAMES
+        or low_words[0] in _MALE_NAMES
+        or any(w in _KNOWN_SURNAMES_PERSON_CUES for w in low_words)
+        or re.search(r"\b(?:was born|is an? (?:indian |american |british )?(?:politician|author|poet|scientist|actor|leader|prime minister|president|inventor|composer)|born\s+\d{1,2}\s+\w+\s+\d{4})\b", joined_facts)
+    ):
+        if not (len(raw_words) == 1 and raw_words[0][:1].islower() and _lex_lookup_pos(raw_words[0]) in {"noun", "adjective", "verb", "adverb"} and low_words[0] not in _KNOWN_SURNAMES_PERSON_CUES):
+            return "person"
+    if re.search(r"\b(?:is a (?:city|town|country|state|river|mountain|continent|village|capital|district)|located in)\b", joined_facts):
+        return "place"
+    if len(raw_words) >= 2 and sum(1 for w in raw_words if w[:1].isupper()) >= 2:
+        return "person" if any(w in _KNOWN_SURNAMES_PERSON_CUES for w in low_words) else "concept"
+    if len(raw_words) == 1 and _lex_lookup_pos(low_words[0]) in {"adjective", "adverb", "verb", "pronoun"}:
+        return "concept"
+    return "object"
+
+
+def format_topic_phrase(topic: str, *, facts: Sequence[str] = ()) -> str:
+    """Attach a natural article only to singular common nouns (never PERSON/PLACE/verbs/adjectives/phrases!)."""
     t = topic.strip()
     if not t:
         return "an unexpected discovery"
@@ -133,13 +169,14 @@ def format_topic_phrase(topic: str) -> str:
         return t
     raw_words = t.split()
     words = low.split()
-    # Never prepend "a"/"an" to multi-word capitalized proper nouns (e.g. "Maya Angelou")
-    # or unambiguous person names from the expanded 300+ name pool.
+    ent_type = classify_entity_type(t, facts)
+    if ent_type in {"person", "place"}:
+        return t
+    # Never prepend "a"/"an" to multi-word capitalized proper nouns (e.g. "Maya Angelou", "Tomar Rajput").
     if (
         len(raw_words) >= 2
         and sum(1 for w in raw_words if w[:1].isupper()) >= 2
     ) or _lex_is_name_token(raw_words[0]) or (words[0] in _FEMALE_NAMES or words[0] in _MALE_NAMES):
-        # Allow lowercase common-word collisions like "lily", "robin", "sky", "grace", "harsh".
         if not (len(raw_words) == 1 and raw_words[0][:1].islower() and _lex_lookup_pos(raw_words[0]) in {"noun", "adjective", "verb", "adverb"}):
             return t
     # Never prepend "a"/"an" to phrases, pronouns, verbs, adjectives, or adverbs.
