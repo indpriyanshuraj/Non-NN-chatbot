@@ -165,14 +165,33 @@ class CacheStore:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS article_sections (
+              title       TEXT NOT NULL,
+              section_idx INTEGER NOT NULL,
+              heading     TEXT NOT NULL,
+              url         TEXT NOT NULL DEFAULT '',
+              body        TEXT NOT NULL,
+              updated_at  INTEGER NOT NULL,
+              last_access INTEGER NOT NULL,
+              PRIMARY KEY (title, section_idx)
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_article_sections_access ON article_sections(last_access)"
+        )
         conn.commit()
         self._conn = conn
+        self._sections_fts_initialized = False
 
     def close(self) -> None:
         if self._conn is not None:
             self._conn.close()
             self._conn = None
             self._fts_initialized = False
+            self._sections_fts_initialized = False
 
     def _require_conn(self) -> sqlite3.Connection:
         if self._conn is None:
@@ -284,14 +303,47 @@ class CacheStore:
         return int(row["total"]) if row is not None else 0
 
     def evict_if_needed(self, *, now: int | None = None) -> int:
-        """Enforce hard byte cap using LRU by last_access; expired entries evicted first."""
+        """Enforce hard byte cap using LRU; evict stale section bodies before lead cache summaries."""
         conn = self._require_conn()
-        current_bytes = self.total_payload_bytes()
+        sec_row = conn.execute(
+            "SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) AS b FROM article_sections"
+        ).fetchone()
+        section_bytes = int(sec_row["b"]) if sec_row else 0
+        current_bytes = self.total_payload_bytes() + section_bytes
         if current_bytes <= self.max_bytes:
             return 0
 
         ts = int(self._clock()) if now is None else now
         evicted = 0
+
+        # Priority 0: evict oldest article_sections first so lead cache summaries stay warm.
+        sec_rows = conn.execute(
+            """
+            SELECT title, section_idx, LENGTH(CAST(body AS BLOB)) AS sz
+            FROM article_sections
+            ORDER BY last_access ASC, updated_at ASC
+            """
+        ).fetchall()
+        sec_to_delete: list[tuple[str, int]] = []
+        for srow in sec_rows:
+            if current_bytes <= self.max_bytes:
+                break
+            sec_to_delete.append((str(srow["title"]), int(srow["section_idx"])))
+            current_bytes -= int(srow["sz"])
+            evicted += 1
+        if sec_to_delete:
+            conn.executemany(
+                "DELETE FROM article_sections WHERE title = ? AND section_idx = ?",
+                sec_to_delete,
+            )
+            if self._sections_fts_initialized:
+                conn.executemany(
+                    "DELETE FROM article_sections_fts WHERE title = ? AND section_idx = ?",
+                    [(t, str(idx)) for t, idx in sec_to_delete],
+                )
+            conn.commit()
+        if current_bytes <= self.max_bytes:
+            return evicted
 
         # Priority buckets (build-plan §7.2):
         # 0: past ttl + stale_ttl (completely dead)
@@ -327,6 +379,167 @@ class CacheStore:
             )
             conn.commit()
         return evicted
+
+    def ensure_sections_fts(self) -> None:
+        if getattr(self, "_sections_fts_initialized", False):
+            return
+        conn = self._require_conn()
+        conn.execute(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS article_sections_fts USING fts5(
+              title UNINDEXED,
+              section_idx UNINDEXED,
+              heading,
+              body,
+              tokenize = 'porter unicode61'
+            )
+            """
+        )
+        conn.commit()
+        self._sections_fts_initialized = True
+
+    def index_article_sections(
+        self,
+        title: str,
+        sections: list[tuple[int, str, str]],
+        *,
+        url: str = "",
+    ) -> int:
+        """Persist and FTS5-index article sections [(section_idx, heading, body)]."""
+        clean_title = title.strip()
+        if not clean_title or not sections:
+            return 0
+        self.ensure_sections_fts()
+        conn = self._require_conn()
+        now = int(self._clock())
+        written = 0
+        for idx, heading, body in sections:
+            clean_body = (body or "").strip()
+            clean_head = (heading or "Overview").strip()[:160]
+            if not clean_body:
+                continue
+            conn.execute(
+                """
+                INSERT INTO article_sections (title, section_idx, heading, url, body, updated_at, last_access)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(title, section_idx) DO UPDATE SET
+                  heading = excluded.heading,
+                  url = CASE WHEN excluded.url != '' THEN excluded.url ELSE article_sections.url END,
+                  body = excluded.body,
+                  updated_at = excluded.updated_at,
+                  last_access = excluded.last_access
+                """,
+                (clean_title, int(idx), clean_head, url, clean_body, now, now),
+            )
+            conn.execute(
+                "DELETE FROM article_sections_fts WHERE title = ? AND section_idx = ?",
+                (clean_title, str(int(idx))),
+            )
+            conn.execute(
+                "INSERT INTO article_sections_fts (title, section_idx, heading, body) VALUES (?, ?, ?, ?)",
+                (clean_title, str(int(idx)), clean_head, clean_body),
+            )
+            written += 1
+        conn.commit()
+        return written
+
+    def list_article_headings(self, title: str) -> list[str]:
+        conn = self._require_conn()
+        rows = conn.execute(
+            "SELECT heading FROM article_sections WHERE LOWER(title) = LOWER(?) ORDER BY section_idx ASC",
+            (title.strip(),),
+        ).fetchall()
+        return [str(r["heading"]) for r in rows]
+
+    def search_article_sections(
+        self,
+        query: str,
+        *,
+        title: str | None = None,
+        headings: list[str] | None = None,
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """BM25 search across cached article_sections, optionally scoped to title/headings."""
+        conn = self._require_conn()
+        now = int(self._clock())
+        self.ensure_sections_fts()
+        if title and headings:
+            lower_heads = [h.strip().casefold() for h in headings if h.strip()]
+            placeholders = ", ".join("?" for _ in lower_heads)
+            rows = conn.execute(
+                f"""
+                SELECT title, section_idx, heading, url, body
+                FROM article_sections
+                WHERE LOWER(title) = LOWER(?) AND LOWER(heading) IN ({placeholders})
+                ORDER BY section_idx ASC
+                LIMIT ?
+                """,
+                [title.strip(), *lower_heads, max(1, limit)],
+            ).fetchall()
+            if rows:
+                for r in rows:
+                    conn.execute(
+                        "UPDATE article_sections SET last_access = ? WHERE title = ? AND section_idx = ?",
+                        (now, r["title"], r["section_idx"]),
+                    )
+                conn.commit()
+                return [
+                    {
+                        "title": str(r["title"]),
+                        "section_idx": int(r["section_idx"]),
+                        "heading": str(r["heading"]),
+                        "url": str(r["url"] or ""),
+                        "body": str(r["body"]),
+                        "bm25": -10.0,
+                    }
+                    for r in rows
+                ]
+
+        tokens = [t for t in re.findall(r"[^\W_]+", query, re.UNICODE) if len(t) >= 2]
+        if not tokens:
+            return []
+        fts_query = " OR ".join(f'"{t}"' for t in tokens[:16])
+        params: list[Any] = [fts_query]
+        title_clause = ""
+        if title:
+            title_clause = "AND LOWER(f.title) = LOWER(?)"
+            params.append(title.strip())
+        params.append(max(1, min(20, limit)))
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT s.title, s.section_idx, s.heading, s.url, s.body,
+                       bm25(article_sections_fts) AS rank
+                FROM article_sections_fts f
+                JOIN article_sections s
+                  ON s.title = f.title AND CAST(s.section_idx AS TEXT) = f.section_idx
+                WHERE article_sections_fts MATCH ?
+                  {title_clause}
+                ORDER BY rank ASC
+                LIMIT ?
+                """,
+                params,
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        for r in rows:
+            conn.execute(
+                "UPDATE article_sections SET last_access = ? WHERE title = ? AND section_idx = ?",
+                (now, r["title"], r["section_idx"]),
+            )
+        if rows:
+            conn.commit()
+        return [
+            {
+                "title": str(r["title"]),
+                "section_idx": int(r["section_idx"]),
+                "heading": str(r["heading"]),
+                "url": str(r["url"] or ""),
+                "body": str(r["body"]),
+                "bm25": float(r["rank"]),
+            }
+            for r in rows
+        ]
 
     def index_article(self, title: str, body: str) -> None:
         self.ensure_fts()

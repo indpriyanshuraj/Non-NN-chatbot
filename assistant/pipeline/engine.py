@@ -484,6 +484,63 @@ class PipelineEngine:
                     primary_kind=f"memory_{first_op.op}",
                 )
 
+        # P3: Aspect-aware section RAG ("pros of rain", "cons", "mechanism", "tell me more")
+        # checks cached article_sections (even offline!) and on-demand Wikipedia parse sections
+        # before falling through to generic factoid/weather routes.
+        if (
+            self.cache is not None
+            and not request.attachments
+            and sd.input_topology in {"plain_query", "reference_previous_source"}
+            and not sd.chip_action
+            and aspect.primary in {"pros", "cons", "pros_and_cons", "mechanism", "examples", "history", "cost_scale", "expand"}
+        ):
+            from assistant.pipeline.rag import retrieve_aspect_answer
+
+            active_topic_name = discourse.active_topic.topic if discourse.active_topic else ""
+            seen_h = set(discourse.active_topic.unread_sentence_hashes) if discourse.active_topic else set()
+            rag_res = await retrieve_aspect_answer(
+                request.text,
+                aspect,
+                cache=self.cache,
+                sources=None if model_profile.offline_only else self.sources,
+                active_topic=active_topic_name,
+                seen_hashes=seen_h if aspect.primary == "expand" else None,
+            )
+            if rag_res is not None:
+                if discourse.active_topic is not None and discourse.active_topic.topic.casefold() == rag_res.topic.casefold():
+                    discourse.active_topic.available_headings = list(dict.fromkeys(
+                        discourse.active_topic.available_headings + rag_res.available_headings
+                    ))[:24]
+                    discourse.active_topic.covered_sections = list(dict.fromkeys(
+                        discourse.active_topic.covered_sections + rag_res.matched_headings
+                    ))[:24]
+                    discourse.active_topic.unread_sentence_hashes = list(dict.fromkeys(
+                        discourse.active_topic.unread_sentence_hashes + rag_res.used_sentence_hashes
+                    ))[-120:]
+                else:
+                    from assistant.types import TopicFrame
+
+                    discourse.active_topic = TopicFrame(
+                        topic=rag_res.topic,
+                        source_title=rag_res.topic,
+                        available_headings=rag_res.available_headings[:24],
+                        covered_sections=rag_res.matched_headings[:24],
+                        unread_sentence_hashes=rag_res.used_sentence_hashes[-120:],
+                        last_answer_type=rag_res.aspect,
+                        last_citations=[c.to_dict() for c in rag_res.citations[:6]],
+                    )
+                ir.resolved_topic = rag_res.topic
+                self.session_store.save_discourse(request.session_id, discourse)
+                return await finish_shortcut(
+                    rag_res.answer,
+                    "factoid",
+                    rag_res.confidence,
+                    source_tag=rag_res.source,
+                    decision_tag=f"aspect_rag_{rag_res.aspect}",
+                    citations=rag_res.citations,
+                    primary_kind=f"aspect_rag_{rag_res.aspect}",
+                )
+
         # P0 Binding: Turn 2 fulfilled a pending waiting task (ask-first/paste-later or file-first/ask-later).
         if sd.pending_action == "bind":
             discourse.pending = None

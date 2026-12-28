@@ -249,10 +249,11 @@ flowchart LR
   - Refactored [assistant/pipeline/engine.py](assistant/pipeline/engine.py) into a bounded loop (`max_hops=3`, `visited_routes`, `deadline_ms`, `back_route` trace events)
   - Wired `understand → understand` (pending merge), live `_run_multi` sub-task dispatch forwarding `attachments` & `on_trace`, `verify → understand` (safe generic ellipsis retry), and `verify → plan` (aspect-expanded fallback guarded against weather hijacking)
   - Added [tests/test_backroute_p2.py](tests/test_backroute_p2.py) (4/4 passing)
-- [ ] **P3 — Section-Aware Aspect RAG & Unified Corpus**
-  - Add `== Heading ==` splitter + on-demand `action=parse&prop=sections` & `section=N` in [wikipedia.py](assistant/sources/wikipedia.py)
-  - Add `article_sections` + lazy `article_sections_fts` inside the 100 MB LRU cap in [cache.py](assistant/storage/cache.py)
-  - Implement `assistant/pipeline/rag.py` with `RAGChunk` unifying Wikipedia sections + `session_chunks_fts` + inline text blocks, `AspectSpec` alias map (`pros`/`cons`/`mechanism`/`examples`/`history`/`cost_scale`/`steps`), BM25 + TextRank + MMR, unread-sentence cursor, and multi-stage fallback chain
+- [x] **P3 — Section-Aware Aspect RAG & Unified Corpus**
+  - Added `== Heading ==` splitter + on-demand `action=parse&prop=sections` & `section=N` in [assistant/sources/wikipedia.py](assistant/sources/wikipedia.py)
+  - Added `article_sections` + lazy `article_sections_fts` inside the 100 MB LRU cap in [assistant/storage/cache.py](assistant/storage/cache.py) (evicts section bodies before lead summaries)
+  - Implemented [assistant/pipeline/rag.py](assistant/pipeline/rag.py) with `RAGChunk`, aspect alias map (`pros`/`cons`/`pros_and_cons`/`mechanism`/`examples`/`history`/`cost_scale`/`expand`), lexical MMR, unread-sentence cursor, and multi-stage fallback chain wired into [assistant/pipeline/engine.py](assistant/pipeline/engine.py) & [assistant/pipeline/continuity.py](assistant/pipeline/continuity.py)
+  - Added [tests/test_aspect_rag_p3.py](tests/test_aspect_rag_p3.py) (5/5 passing; `"pros of rain"` / `"and its disadvantages?"` / `"how does it work?"` verified offline without weather hijacking)
 - [ ] **P4 — Heading-Driven Question Planner, Feedback Log & Optimizations**
   - Upgrade [suggestions.py](assistant/pipeline/suggestions.py) to MMR-diverse heading-driven follow-ups skipping covered sections
   - Add local `feedback_log` table + eval-gated bandit/ranker weight tuning

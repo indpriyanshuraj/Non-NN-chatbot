@@ -179,9 +179,14 @@ class WikipediaClient:
                 return None
             resolved_title = str(page.get("title") or clean).strip()
             body = str(page.get("extract") or "").strip()
+            url = f"https://en.wikipedia.org/wiki/{quote(resolved_title.replace(' ', '_'), safe='')}"
             if body:
                 self.cache.index_article(resolved_title, body)
-            url = f"https://en.wikipedia.org/wiki/{quote(resolved_title.replace(' ', '_'), safe='')}"
+                from assistant.pipeline.rag import split_wikipedia_sections
+
+                secs = split_wikipedia_sections(body)
+                if secs:
+                    self.cache.index_article_sections(resolved_title, secs, url=url)
             return {
                 "title": resolved_title,
                 "extract": body,
@@ -197,3 +202,94 @@ class WikipediaClient:
                 ),
             }
         return None
+
+    async def sections(self, title: str) -> list[dict[str, Any]]:
+        """Fetch section table of contents via MediaWiki action=parse&prop=sections."""
+        clean = title.strip()
+        if not clean:
+            return []
+        params = {
+            "action": "parse",
+            "page": clean,
+            "prop": "sections",
+            "redirects": "1",
+            "format": "json",
+            "utf8": "1",
+        }
+        res = await self.http.fetch_json(
+            "wikipedia_sections",
+            self.action_url,
+            cache_query=f"sections:{clean}",
+            locale=self.locale,
+            params=params,
+        )
+        data = res.data
+        if not isinstance(data, dict):
+            return []
+        parse_obj = data.get("parse") or {}
+        raw_secs = parse_obj.get("sections") or []
+        out: list[dict[str, Any]] = []
+        for s in raw_secs:
+            if not isinstance(s, dict):
+                continue
+            try:
+                idx = int(s.get("index"))
+            except (TypeError, ValueError):
+                continue
+            line = _strip_html(str(s.get("line") or ""))
+            if line:
+                out.append({"index": idx, "line": line, "level": str(s.get("level") or "2")})
+        return out
+
+    async def fetch_section(
+        self,
+        title: str,
+        section_index: int,
+        *,
+        heading: str = "",
+    ) -> dict[str, Any] | None:
+        """Fetch a single Wikipedia section on demand and cache it inside article_sections."""
+        clean = title.strip()
+        if not clean:
+            return None
+        params = {
+            "action": "parse",
+            "page": clean,
+            "prop": "text",
+            "section": str(int(section_index)),
+            "redirects": "1",
+            "format": "json",
+            "utf8": "1",
+        }
+        res = await self.http.fetch_json(
+            "wikipedia_section",
+            self.action_url,
+            cache_query=f"section:{section_index}:{clean}",
+            locale=self.locale,
+            params=params,
+        )
+        data = res.data
+        if not isinstance(data, dict):
+            return None
+        parse_obj = data.get("parse") or {}
+        resolved_title = str(parse_obj.get("title") or clean).strip()
+        text_obj = parse_obj.get("text") or {}
+        raw_html = str(text_obj.get("*") or "") if isinstance(text_obj, dict) else ""
+        # Strip <style>, <script>, reference tags, and HTML tags safely.
+        cleaned = re.sub(r"<(style|script)\b[^>]*>.*?</\1>", " ", raw_html, flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(r"<sup\b[^>]*>.*?</sup>", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(r"<span\s+class=\"mw-editsection\"[^>]*>.*?</span>", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+        body = re.sub(r"\s+", " ", _strip_html(cleaned)).strip()
+        if not body:
+            return None
+        url = f"https://en.wikipedia.org/wiki/{quote(resolved_title.replace(' ', '_'), safe='')}"
+        sec_heading = heading or f"Section {section_index}"
+        self.cache.index_article_sections(resolved_title, [(int(section_index), sec_heading, body)], url=url)
+        return {
+            "title": resolved_title,
+            "section_idx": int(section_index),
+            "heading": sec_heading,
+            "body": body,
+            "url": url,
+            "stale": res.stale,
+        }

@@ -400,7 +400,9 @@ def update_discourse_after_turn(
     # Update active TopicFrame only when turn carries meaningful substantive output.
     if route_class not in {"social", "ambiguous"} and final_answer.strip():
         topic_name = ""
-        if session.last_entities:
+        if primary_kind.startswith("aspect_rag_") and ir.resolved_topic:
+            topic_name = ir.resolved_topic
+        if not topic_name and session.last_entities:
             topic_name = str(session.last_entities[0].get("name") or "").strip()
         if not topic_name and citations:
             topic_name = str(citations[0].title or "").strip()
