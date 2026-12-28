@@ -31,7 +31,7 @@ _SPEECH_ACT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("invite", re.compile(r"\b(?:invit(?:e|ation|ing)|join\s+us|birthday|party|wedding|meetup|event|celebrat(?:e|ion))\b", re.IGNORECASE)),
     ("thank", re.compile(r"\b(?:thank(?:s|ing|\s+you)|grateful|appreciat(?:e|ion)|kindness|support)\b", re.IGNORECASE)),
     ("complaint", re.compile(r"\b(?:complaint|complain|broken|defective|issue|problem|refund|damaged|poor\s+service|leak|pothole)\b", re.IGNORECASE)),
-    ("reminder", re.compile(r"\b(?:remind(?:er)?|don'?t\s+forget|due\s+date|upcoming|tomorrow|deadline\s+is)\b", re.IGNORECASE)),
+    ("reminder", re.compile(r"\b(?:remind(?:er|ing|ed|s)?|don'?t\s+forget|due\s+date|upcoming|tomorrow|deadline\s+is)\b", re.IGNORECASE)),
     ("follow_up", re.compile(r"\b(?:follow[\s\-]?up|checking\s+in|any\s+update|status\s+update|waiting\s+for|reply\s+pending)\b", re.IGNORECASE)),
     ("congratulate", re.compile(r"\b(?:congrat(?:s|ulations?)|proud\s+of|promotion|won\b|passed|achievement)\b", re.IGNORECASE)),
     ("request", re.compile(r"\b(?:request|asking|permission|approve|approval|send\s+me|share|need\s+your|help\s+with|apply|application)\b", re.IGNORECASE)),
@@ -147,21 +147,43 @@ def detect_speech_act(raw_text: str, kind: str, topic: str) -> str:
     return "general_update"
 
 
+def clean_interpersonal_topic(topic: str) -> str:
+    """Strip redundant speech-act verbs ('reminding for pending KYC' -> 'pending KYC')."""
+    t = topic.strip(" .,;:")
+    t = re.sub(
+        r"^(?:reminding|reminder|asking|requesting|thanking|apologizing|apologising|"
+        r"informing|updating|following\s+up|inviting|complaining)\s+(?:you\s+)?(?:for|about|of|on|regarding)\s+",
+        "",
+        t,
+        flags=re.IGNORECASE,
+    ).strip(" .,;:")
+    return t or topic.strip(" .,;:")
+
+
+def _format_email_greeting(to_label: str) -> str:
+    if "@" not in to_label:
+        return to_label.strip(" .,")
+    local = to_label.split("@", 1)[0].strip(" ._-+")
+    local = re.sub(r"[._\-+]+", " ", local).strip()
+    return local.title() if local else "there"
+
+
 def build_contextual_subject(topic: str, goal: str) -> str:
-    t = topic.strip(" .").capitalize() or "Quick Update"
+    t = clean_interpersonal_topic(topic)
+    t_cap = (t[:1].upper() + t[1:]) if t else "Quick Update"
     prefix_map = {
-        "leave": f"Leave Request — {t}",
-        "apology": f"Apologies Regarding {t}",
-        "delay_update": f"Schedule Update: {t}",
-        "invite": f"Invitation: {t}",
-        "thank": f"Thank You — {t}",
-        "complaint": f"Concern Regarding {t}",
-        "reminder": f"Reminder: {t}",
-        "follow_up": f"Follow-Up: {t}",
-        "congratulate": f"Congratulations on {t}!",
-        "request": f"Request Regarding {t}",
+        "leave": f"Leave Request — {t_cap}",
+        "apology": f"Apologies Regarding {t_cap}",
+        "delay_update": f"Schedule Update: {t_cap}",
+        "invite": f"Invitation: {t_cap}",
+        "thank": f"Thank You — {t_cap}",
+        "complaint": f"Concern Regarding {t_cap}",
+        "reminder": f"Reminder: {t_cap}",
+        "follow_up": f"Follow-Up: {t_cap}",
+        "congratulate": f"Congratulations on {t_cap}!",
+        "request": f"Request Regarding {t_cap}",
     }
-    return prefix_map.get(goal, f"Update on {t}")
+    return prefix_map.get(goal, f"Update on {t_cap}")
 
 
 def compose_interpersonal_body(
@@ -175,7 +197,7 @@ def compose_interpersonal_body(
     rng: random.Random,
 ) -> list[str]:
     """Generate pragmatic, situation-aware paragraphs without Wikipedia definition dumps."""
-    t_low = topic.strip().rstrip(".") or "this matter"
+    t_low = clean_interpersonal_topic(topic).rstrip(".") or "this matter"
     if goal == "leave":
         t_low = re.sub(r"^(?:leave|absent)\s+(?:due\s+to|because\s+of|for|on)\s+", "", t_low, flags=re.IGNORECASE).strip() or t_low
     elif goal == "delay_update":
@@ -351,7 +373,7 @@ def render_draft(draft: DraftArtifact) -> str:
         if "date" in inc and "date" not in exc:
             parts.append(f"**Date:** {draft.date}")
         if "salutation" not in exc:
-            greet = to_label if "@" not in to_label else to_label.split("@", 1)[0].replace(".", " ").title()
+            greet = _format_email_greeting(to_label)
             parts.append(f"Dear {greet},")
         parts.extend(draft.body_paragraphs)
         if "signature" not in exc:

@@ -938,6 +938,108 @@ class PipelineEngine:
                         persist_discourse_update=False,
                     )
 
+        # Continuity fix 1: Missing `@filename` mentions (e.g. `@elements.json` not uploaded in this session).
+        # Never strip `@` and fall through to Wikipedia ("JSONP"!).
+        if not is_repair_replay:
+            from assistant.pipeline.files import extract_file_mentions
+
+            known_all = {a.name for a in request.attachments} | set(persisted_names)
+            raw_mentions = extract_file_mentions(request.text, known_all)
+            missing_files = [
+                m for m in raw_mentions
+                if m.casefold() not in {k.casefold() for k in known_all}
+            ]
+            if missing_files and not request.attachments:
+                miss_str = ", ".join(f"`@{m}`" for m in missing_files[:4])
+                return await finish_shortcut(
+                    f"I couldn't find {miss_str} in this session's uploaded files, so I didn't search Wikipedia for it.\n\n"
+                    "Please attach or upload the file first, then re-send your question.",
+                    "files",
+                    0.2,
+                    source_tag="session_files_missing",
+                    decision_tag="missing_file_mention",
+                    primary_kind="missing_file_mention",
+                    persist_discourse_update=False,
+                )
+
+        # Continuity fix 2: "Another one" / "One more" / "Give me another" right after a creative,
+        # composition, or joke turn — replay a fresh variant instead of Wikipedia's "Another One" album!
+        if (
+            not request.attachments
+            and not is_repair_replay
+            and re.match(
+                r"^\s*(?:another\s+one|one\s+more|give\s+me\s+another|write\s+another|make\s+another|try\s+another)(?:\s+one)?\s*[.!?]*\s*$",
+                request.text,
+                re.IGNORECASE,
+            )
+        ):
+            prev_route = discourse.last_route or (discourse.active_topic.last_answer_type if discourse.active_topic else "")
+            if prev_route in {"creative", "composition", "social"} and discourse.last_user_query:
+                replay = await self.run(
+                    AnswerRequest(
+                        session_id=request.session_id,
+                        text=discourse.last_user_query,
+                        options={**(request.options or {}), "_repair_replay": True},
+                    )
+                )
+                return AnswerResponse(
+                    answer=replay.answer,
+                    trace=trace + replay.trace,
+                    citations=replay.citations,
+                    confidence=replay.confidence,
+                    language=replay.language,
+                    session_id=request.session_id,
+                    elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                    route_class=replay.route_class,
+                    thinking=build_thinking(trace + replay.trace),
+                    model=model_profile.id,
+                    suggestions=replay.suggestions,
+                )
+            if discourse.active_draft is not None:
+                prev_d = discourse.active_draft
+                re_prompt = f"write a {prev_d.kind.replace('_', ' ')} about {prev_d.topic}"
+                if prev_d.to:
+                    re_prompt += f" to {', '.join(prev_d.to)}"
+                replay = await self.run(
+                    AnswerRequest(
+                        session_id=request.session_id,
+                        text=re_prompt,
+                        options={**(request.options or {}), "_repair_replay": True},
+                    )
+                )
+                return AnswerResponse(
+                    answer=replay.answer,
+                    trace=trace + replay.trace,
+                    citations=replay.citations,
+                    confidence=replay.confidence,
+                    language=replay.language,
+                    session_id=request.session_id,
+                    elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                    route_class=replay.route_class,
+                    thinking=build_thinking(trace + replay.trace),
+                    model=model_profile.id,
+                    suggestions=replay.suggestions,
+                )
+
+        # Continuity fix 3: Resolve bare pronoun follow-ups ("Tell more about her", "What if she would alive")
+        # against the active entity/topic before P3 Aspect RAG, counterfactuals, or Wikipedia!
+        if (
+            not request.attachments
+            and not is_repair_replay
+            and discourse.active_topic
+            and discourse.active_topic.topic
+            and discourse.active_topic.topic.casefold() not in {"her", "him", "she", "he", "it", "they", "them"}
+        ):
+            _at = discourse.active_topic.topic.split(" — ", 1)[0].strip()
+            if re.search(r"\b(?:tell\s+(?:me\s+)?more\s+about|about|what\s+if|if|did|was|is)\s+(?:her|him|them|she|he)\b", effective_input, re.IGNORECASE):
+                effective_input = re.sub(
+                    r"\b(?:her|him|them|she|he)\b",
+                    _at,
+                    effective_input,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+
         # P3: Aspect-aware section RAG ("pros of rain", "cons", "mechanism", "tell me more")
         # checks cached article_sections (even offline!) and on-demand Wikipedia parse sections
         # before falling through to generic factoid/weather routes.
@@ -953,7 +1055,7 @@ class PipelineEngine:
             active_topic_name = discourse.active_topic.topic if discourse.active_topic else ""
             seen_h = set(discourse.active_topic.unread_sentence_hashes) if discourse.active_topic else set()
             rag_res = await retrieve_aspect_answer(
-                request.text,
+                effective_input,
                 aspect,
                 cache=self.cache,
                 sources=None if model_profile.offline_only else self.sources,

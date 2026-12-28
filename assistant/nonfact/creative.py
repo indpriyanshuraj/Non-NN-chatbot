@@ -277,40 +277,40 @@ def generate_poem(
 
     templates = [
         lambda w, a1, a2, b1, b2: (
-            f"Beneath the quiet hush of {w}, lingers the *{a1}*",
-            f"While shifting clouds unwind toward the {b1}",
-            f"Each fleeting moment opens soft and *{a2}*",
-            f"And leaves a gentle echo floating {b2}",
+            f"Beneath the quiet hush of {w}, we glimpse the *{a1}*",
+            f"As shifting clouds drift softly past the {b1}",
+            f"Each fleeting moment opens calm and *{a2}*",
+            f"And leaves a gentle echo lingering {b2}",
         ),
         lambda w, a1, a2, b1, b2: (
             f"Where evening brushes softly past {w}, shines the *{a1}*",
-            f"A steady murmur keeps the heart in {b1}",
+            f"A steady murmur keeps the world in {b1}",
             f"No hurry dims the cadence of the *{a2}*",
-            f"As golden shadows curve around the {b2}",
+            f"While golden shadows curve around the {b2}",
         ),
         lambda w, a1, a2, b1, b2: (
             f"I pause beside the stillness of {w}, drawn to the *{a1}*",
-            f"With open hands to meet the turning {b1}",
+            f"With quiet hands to greet the turning {b1}",
             f"Small sparks of wonder gather in the *{a2}*",
-            f"And guide our quiet footsteps gently {b2}",
+            f"And guide our steady footsteps gently {b2}",
         ),
         lambda w, a1, a2, b1, b2: (
-            f"Across the open air of {w}, wakes the *{a1}*",
+            f"Across the open hush of {w}, wakes the *{a1}*",
             f"A silver ribbon drifting past the {b1}",
             f"Old memories return to meet the *{a2}*",
-            f"Until the restless hour rests at {b2}",
+            f"Until the restless hour settles {b2}",
         ),
         lambda w, a1, a2, b1, b2: (
-            f"Through every quiet corner touching {w}, glows the *{a1}*",
-            f"While patient rhythms hum beneath the {b1}",
-            f"We trace the faintest promise in the *{a2}*",
-            f"And carry half its quiet music {b2}",
+            f"Through every quiet street beneath {w}, drifts the *{a1}*",
+            f"While patient rhythms gather in the {b1}",
+            f"We hear a gentle promise in the *{a2}*",
+            f"And hold its quiet silver glow to {b2}",
         ),
         lambda w, a1, a2, b1, b2: (
             f"When dusk leans softly over {w}, rises the *{a1}*",
-            f"And paints a calm horizon in the {b1}",
-            f"We hold the simple truth inside the *{a2}*",
-            f"As lantern whispers drift away so {b2}",
+            f"And paints a calm horizon near the {b1}",
+            f"We keep the simple truth inside the *{a2}*",
+            f"As lantern shadows linger calm and {b2}",
         ),
     ]
     rng.shuffle(templates)
@@ -340,6 +340,11 @@ def generate_poem(
         if ln
     ]
     rendered = "\n".join(all_lines)
+    raw_note = re.sub(r"\s*\(\s*[;,:\s]*\)\s*", " ", facts[0]).strip() if facts else ""
+    raw_note = re.sub(r"\s+", " ", raw_note)
+    if len(raw_note) > 155:
+        cut = raw_note[:155].rsplit(" ", 1)[0].rstrip(" ,;:-")
+        raw_note = f"{cut}…"
     return {
         "kind": "poem",
         "topic": topic,
@@ -348,7 +353,7 @@ def generate_poem(
         "lines": all_lines,
         "rhyme_verified": bool(all_rhymes_ok),
         "syllables_per_line": syllables,
-        "grounded_note": facts[0][:140] if facts else "",
+        "grounded_note": raw_note,
         "quality": measure_creative_quality(rendered) if use_lm else {},
     }
 
@@ -407,11 +412,48 @@ def generate_story(
     """
     chars = characters or _extract_characters(prompt)
     topic = (topic_override or _extract_topic(prompt)).strip()
+    # Preserve original proper-noun capitalization from prompt (e.g. "Maya Angelou", not "maya angelou").
+    if topic and topic.islower():
+        m_cap = re.search(rf"\b({re.escape(topic)})\b", prompt, re.IGNORECASE)
+        if m_cap and any(ch.isupper() for ch in m_cap.group(1)):
+            topic = m_cap.group(1)
     if chars:
         topic_tokens = [w for w in topic.split() if w.casefold() not in {c.casefold() for c in chars}]
         topic = " ".join(topic_tokens).strip() or "a forgotten map"
     avoid = set(avoid_keys or set())
     rng = random.Random(f"{seed}:{topic}:{len(avoid)}")
+
+    # Biographical narrative mode: never treat a real person ("Maya Angelou") as a physical object!
+    joined_facts = " ".join(facts or ()).casefold()
+    is_bio_fact = bool(
+        re.search(r"\b(?:was an?|is an?|born\b|published\b|activist|poet|author|memoirist|scientist|inventor|composer|painter|president|philosopher)\b", joined_facts)
+    )
+    is_person_topic = (
+        bool(topic)
+        and len(topic.split()) in (2, 3)
+        and all(w[:1].isupper() and w[1:].islower() for w in topic.split())
+    )
+    if is_bio_fact and is_person_topic and facts:
+        clean_bio = [re.sub(r"\(\s*[;,:\s]*\)", "", f).strip() for f in facts if len(f.strip()) >= 20]
+        clean_bio = [re.sub(r"\s{2,}", " ", f) for f in clean_bio]
+        bio_paras: list[str] = [
+            f"Long before the applause ever found **{topic}**, ordinary rooms and stubborn persistence shaped a voice the world would not soon forget."
+        ]
+        for idx_f in range(0, min(len(clean_bio), 6), 2):
+            bio_paras.append(" ".join(clean_bio[idx_f : idx_f + 2]))
+        bio_paras.append(
+            f"Years later, readers still return to the story of **{topic}**—not only for the milestones remembered in books, *but for the quiet courage woven through every chapter*."
+        )
+        return {
+            "kind": "story",
+            "topic": topic,
+            "archetype": "biographical_narrative",
+            "setting": "historical biography",
+            "characters": [topic],
+            "steps": bio_paras,
+            "used_keys": ["arch:bio", f"char:{topic}"],
+            "quality": measure_creative_quality("\n\n".join(bio_paras)) if use_lm else {},
+        }
 
     if not chars:
         recent_char_names = [k[5:] for k in avoid if k.startswith("char:")]

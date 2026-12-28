@@ -276,7 +276,7 @@ def select_mmr_sentences(
 
 def _extract_topic_hint(raw_question: str, active_topic: str) -> str:
     q = raw_question.strip().rstrip("?.! ")
-    if re.search(r"^(?:and\s+|what\s+about\s+)?(?:its|their)\b", q, re.IGNORECASE):
+    if re.search(r"^(?:and\s+|what\s+about\s+)?(?:its|their|her|his)\b", q, re.IGNORECASE):
         return active_topic.strip()
     cleaned = re.sub(
         r"^(?:(?:what\s+are\s+(?:the\s+)?|show\s+(?:me\s+)?(?:the\s+)?|give\s+(?:me\s+)?(?:the\s+)?|"
@@ -293,7 +293,7 @@ def _extract_topic_hint(raw_question: str, active_topic: str) -> str:
     cleaned = re.sub(r"^(?:heavy|excessive|light|strong|modern|basic|common|general)\s+", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"^(?:how\s+(?:does|do)\s+)", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bwork\s*$", "", cleaned, flags=re.IGNORECASE).strip()
-    if cleaned.casefold() in {"it", "this", "that", "them", "its", "their", ""}:
+    if cleaned.casefold() in {"it", "this", "that", "them", "its", "their", "her", "him", "she", "he", ""}:
         return active_topic.strip()
     return cleaned or active_topic.strip()
 

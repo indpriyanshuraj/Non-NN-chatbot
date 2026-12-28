@@ -243,7 +243,7 @@ _SUGGEST_RE = re.compile(
 )
 _FACTOID_RE = re.compile(
     r"\b(?:who|what|when|where|which|capital of|population of|invented|discovered|"
-    r"explain|describe|go deep on|tell me about|teach me about|"
+    r"explain|describe|go deep on|tell (?:me )?about|tell (?:me )?more about|want to know about|teach me about|find (?:out )?about|"
     r"created|wrote|painted|chemical symbol|atomic number|most abundant|"
     r"tallest|largest|speed of light|tell me about|founded|designed|developed|"
     r"composed|directed|proposed|how tall|how high|how many people)\b",
@@ -297,7 +297,7 @@ _SUBJECT_STRIP_RE = re.compile(
     r"^(?:who (?:is|was|invented|discovered|created|wrote|painted|developed|formulated|proposed|improved|introduced|authored|captured)|"
     r"what (?:is|was|are|were|process do|molecule carries|protocol suite)|"
     r"when (?:did|was|is)|where (?:is|was)|which (?:state is|wild cat is|planet is|river|continent|mathematician|indian city is|city is)|"
-    r"in which (?:indian )?city is|tell me (?:about|the))\s+(?:the\s+)?",
+    r"in which (?:indian )?city is|(?:i\s+)?want\s+to\s+know\s+(?:more\s+)?about|tell\s+(?:me\s+)?(?:more\s+)?about|find\s+(?:out\s+)?about|teach\s+me\s+about|go\s+deep\s+on|tell me the)\s+(?:the\s+)?",
     re.IGNORECASE,
 )
 _SUBJECT_TAIL_RE = re.compile(

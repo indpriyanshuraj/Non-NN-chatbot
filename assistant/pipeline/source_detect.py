@@ -135,7 +135,7 @@ _ASPECT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("examples", re.compile(r"\b(?:examples?\s+of|give\s+(?:me\s+)?an?\s+example|types\s+of|instances?\s+of)\b", re.IGNORECASE)),
     ("history", re.compile(r"\b(?:history\s+of|origin\s+of|etymology|when\s+was\s+.+?\s+(?:invented|created|discovered|founded))\b", re.IGNORECASE)),
     ("cost_scale", re.compile(r"\b(?:cost|price|economics|efficiency|scale|capacity)\b", re.IGNORECASE)),
-    ("expand", re.compile(r"\b(?:tell\s+me\s+more|more\s+details?|go\s+deeper|elaborate|continue|keep\s+going)\b", re.IGNORECASE)),
+    ("expand", re.compile(r"\b(?:tell\s+(?:me\s+)?more|more\s+(?:details?|about\s+(?:it|her|him|them|this|that))|go\s+deeper|elaborate|continue|keep\s+going)\b", re.IGNORECASE)),
 )
 
 # Memory mutations: correction/supersede, temporary turn scope, selective forget, keep-except, grouped recall.

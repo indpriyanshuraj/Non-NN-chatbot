@@ -415,13 +415,13 @@ async def build_composition(
     ls: LengthSpec = compute_length_spec(raw_text, default_max_words=380, options=options)
     # Default target word budget per composition type when user didn't specify one.
     default_targets = {
-        "message_sms": 45,
-        "notice": 110,
-        "invitation": 95,
-        "email": 160,
-        "formal_letter": 200,
-        "informal_letter": 190,
-        "diary_entry": 200,
+        "message_sms": 40,
+        "notice": 100,
+        "invitation": 85,
+        "email": 95,
+        "formal_letter": 160,
+        "informal_letter": 150,
+        "diary_entry": 170,
         "descriptive_essay": 320,
         "narrative_essay": 320,
         "argumentative_essay": 360,

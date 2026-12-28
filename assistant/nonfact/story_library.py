@@ -98,14 +98,21 @@ def char_pronouns(chars: Sequence[str]) -> Pronouns:
 
 
 def format_topic_phrase(topic: str) -> str:
-    """Attach a natural article when a singular concrete noun topic lacks one."""
+    """Attach a natural article only to singular common nouns (never proper names!)."""
     t = topic.strip()
     if not t:
         return "an unexpected discovery"
     low = t.casefold()
     if low.startswith(("a ", "an ", "the ", "my ", "our ", "his ", "her ", "their ", "this ", "that ")):
         return t
+    raw_words = t.split()
     words = low.split()
+    # Never prepend "a"/"an" to person names or multi-word capitalized proper nouns (e.g. "Maya Angelou").
+    if (
+        len(raw_words) >= 2
+        and sum(1 for w in raw_words if w[:1].isupper()) >= 2
+    ) or (words[0] in _FEMALE_NAMES or words[0] in _MALE_NAMES):
+        return t
     if words[-1].endswith("s") and not words[-1].endswith("ss"):
         return t
     # Abstract / uncountable nouns typically take no indefinite article.
@@ -366,10 +373,9 @@ COMP_EXPANSION_BANK: dict[str, tuple[str, ...]] = {
         "Funny how certain weeks fly by until something like {topic} makes you stop and appreciate the people around you.",
     ),
     "email": (
-        "I kept this brief so the main decision points around {topic} are easy to scan during a busy day.",
-        "If you spot any gaps or prefer a different sequence, let me know and I will revise it before the next check-in.",
-        "Sharing early feedback now will save unnecessary rework later in the week.",
-        "Happy to hop on a quick five-minute call if walking through {topic} live feels faster than email.",
+        "Please let me know if you need any additional details or would like to confirm next steps.",
+        "I will follow up promptly as soon as there is an update from my side.",
+        "Feel free to reply directly to this email if any change is needed.",
     ),
 }
 
