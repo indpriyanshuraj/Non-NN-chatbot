@@ -979,3 +979,18 @@ html[data-orientation="portrait"] #btnMenu{display:grid}
   border:1px solid var(--border2);color:var(--dim);border-radius:7px;padding:4px 9px;cursor:pointer;min-width:74px;text-align:center}
 .sc-key:hover{color:var(--text);border-color:var(--accent-dim)}
 .sc-key.waiting{border-color:var(--accent);color:var(--accent-text)}
+
+/* ---------- thinking, trace graph, retry ---------- */
+.thinking { margin: 6px 0 8px; font-size: 0.86em; opacity: 0.9; }
+.thinking summary { cursor: pointer; font-weight: 600; opacity: 0.75; }
+.thinking-list { margin: 6px 0 0 18px; padding: 0; display: grid; gap: 3px; }
+.thinking-list li { line-height: 1.35; opacity: 0.85; }
+.trace-btn { margin-top: 6px; }
+.trace-modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: grid; place-items: center; z-index: 999; }
+.trace-box { background: var(--surface, #16171d); color: inherit; border-radius: 14px; padding: 12px; max-width: 92vw; max-height: 86vh; overflow: auto; box-shadow: 0 18px 50px rgba(0,0,0,.5); }
+.trace-head { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-bottom: 8px; }
+.trace-node { fill: var(--surface-2, rgba(255,255,255,.06)); stroke: var(--accent, #7c5cff); stroke-width: 1.2; }
+.trace-label { fill: currentColor; font-size: 13px; font-weight: 600; }
+.trace-sub { fill: currentColor; font-size: 11px; opacity: .7; }
+.trace-edge { stroke: var(--accent, #7c5cff); stroke-width: 1.6; marker-end: url(#none); opacity: .8; }
+.retry-note { display: flex; gap: 8px; align-items: center; }

@@ -83,36 +83,55 @@ export function extractChatFacts(chat, text) {
     if (m) add(m[1].trim(), m[2].trim());
   } catch (e) { }
 }
-/* Ask the Non-NN Assistant daemon (Settings -> Backend -> server URL) for the answer.
-   The local rule engine stays the fallback when no server URL is configured. */
-async function askServer(base, text, chat, refs) {
-  try {
-    const resp = await fetch(base + '/answer', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ session_id: chat.id, text, options: {} }),
-    });
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    const data = await resp.json();
-    return {
-      md: String(data.answer || '(no answer)'),
-      conf: typeof data.confidence === 'number' ? data.confidence : null,
-      intent: data.route_class || 'server',
-      sources: (data.citations || []).map((c) => ({ title: c.title || c.source || 'source', url: c.url })),
-      trace: {
-        server: true,
-        ms: data.elapsed_ms,
-        thinking: data.thinking || [],
-        stages: (data.trace || []).map((t) => t.stage),
-      },
-    };
-  } catch (e) {
-    return {
-      md: '⚠️ Could not reach the Non-NN server at `' + base + '` (' + String((e && e.message) || e) + '). Start the daemon, or clear the server URL in Settings → Backend to use the local engine.',
-      conf: 0.1,
-      intent: 'error',
-    };
+/* Ask the Non-NN Assistant daemon (Settings -> Model capabilities -> server URL).
+   Retries with backoff when the server is unreachable, and stops on demand. */
+let retryStopped = false;
+export function stopRetrying() { retryStopped = true; }
+
+async function askServer(base, text, chat, refs, onStatus) {
+  const caps = (state.settings && state.settings.caps) || {};
+  const maxRetries = Math.max(0, Number(caps.maxRetries ?? 2));
+  retryStopped = false;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const resp = await fetch(base + '/answer', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ session_id: chat.id, text, options: {} }),
+      });
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const data = await resp.json();
+      if (onStatus) onStatus(null);
+      return {
+        md: String(data.answer || '(no answer)'),
+        conf: typeof data.confidence === 'number' ? data.confidence : null,
+        intent: data.route_class || 'server',
+        sources: caps.citations === false ? [] : (data.citations || []).map((c) => ({ title: c.title || c.source || 'source', url: c.url })),
+        thinking: caps.thinking === false ? [] : (data.thinking || []),
+        traceStages: caps.trace === false ? [] : (data.trace || []).map((t) => ({
+          stage: t.stage, decision: t.decision, score: t.score, ms: t.elapsed_ms,
+        })),
+      };
+    } catch (e) {
+      const last = attempt >= maxRetries || retryStopped;
+      if (last) {
+        if (onStatus) onStatus(null);
+        return {
+          md: '⚠️ Could not reach the Non-NN server at `' + base + '` (' + String((e && e.message) || e) + '). Start the daemon, or clear the server URL in Settings → Backend to use the local engine.',
+          conf: 0.1,
+          intent: 'error',
+        };
+      }
+      const wait = 800 * Math.pow(2, attempt);
+      if (onStatus) onStatus({ attempt: attempt + 1, of: maxRetries, waitMs: wait });
+      await new Promise((r) => setTimeout(r, wait));
+      if (retryStopped) {
+        if (onStatus) onStatus(null);
+        return { md: '⏹️ Stopped retrying. Start the server and send the message again when ready.', conf: 0.1, intent: 'error' };
+      }
+    }
   }
+  return { md: '⚠️ Server unreachable.', conf: 0.1, intent: 'error' };
 }
 
 export async function botRespond(chat, opts) {
@@ -195,7 +214,16 @@ export async function botRespond(chat, opts) {
   } else {
     const serverBase = String((state.settings && state.settings.serverBase) || '').trim().replace(/\/+$/, '');
     if (serverBase) {
-      res = await askServer(serverBase, text, chat, ctxRefs);
+      res = await askServer(serverBase, text, chat, ctxRefs, (note) => {
+        if (!note) { typing.innerHTML = '<div class="avatar">' + ICON.bot + '</div><div class="bubble"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>'; return; }
+        typing.innerHTML = '';
+        const bubble = el('div', 'bubble retry-note');
+        bubble.textContent = 'Server unreachable — retrying in ' + Math.round(note.waitMs / 100) / 10 + 's (attempt ' + note.attempt + '/' + note.of + ') ';
+        const stop = el('button', 'btn', 'Stop retrying');
+        stop.onclick = () => { stopRetrying(); };
+        bubble.appendChild(stop);
+        typing.appendChild(bubble);
+      });
     } else {
       try {
         BotEngine.setDocs(state.knowledge || []);
@@ -223,6 +251,8 @@ export async function botRespond(chat, opts) {
     if (res.route) botMsg.route = res.route;
     if (res.sources && res.sources.length) botMsg.sources = res.sources;
     if (res.trace) botMsg.trace = res.trace;
+    if (res.thinking && res.thinking.length) botMsg.thinking = res.thinking;
+    if (res.traceStages && res.traceStages.length) botMsg.traceStages = res.traceStages;
     attachSibling(liveChat, parentMsgId, botMsg);   // inline branch sibling; becomes active endpoint
     if (res.clarify) { liveChat.pending = res.clarify; }
     if (res.verify) { liveChat.verify = res.verify; }

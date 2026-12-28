@@ -1,3 +1,4 @@
+import { enhanceRich } from '../lib/rich.js';
 // aira · src/ui/render.ts
 // (auto-split from the single-file build; edit freely)
 
@@ -257,9 +258,33 @@ export function messageEl(m, chat) {
   }
   if (m.role === 'tool' && m.tool) bub.appendChild(toolCard(m));
   else {
+    if (m.role === 'bot' && Array.isArray(m.thinking) && m.thinking.length) {
+      const det = document.createElement('details');
+      det.className = 'thinking';
+      const sum = document.createElement('summary');
+      sum.textContent = 'Thinking';
+      det.appendChild(sum);
+      const ol = document.createElement('ol');
+      ol.className = 'thinking-list';
+      for (const line of m.thinking) {
+        const li = document.createElement('li');
+        li.textContent = String(line);
+        ol.appendChild(li);
+      }
+      det.appendChild(ol);
+      bub.appendChild(det);
+    }
     const content = el('div', 'content');
     content.innerHTML = renderRefChips(mdRender(m.content));
+    try { enhanceRich(content); } catch (e) { /* plain markdown still shows */ }
     bub.appendChild(content);
+    if (m.role === 'bot' && Array.isArray(m.traceStages) && m.traceStages.length) {
+      const tr = el('button', 'bq-btn trace-btn', 'Trace');
+      tr.title = 'Show the pipeline trace as a graph';
+      tr.setAttribute('aria-label', 'Show the pipeline trace graph');
+      tr.onclick = () => showTraceGraph(m.traceStages);
+      bub.appendChild(tr);
+    }
   }
   if (chat && m.parentId !== undefined) {
     const sibs = siblingGroup(chat, m);
@@ -472,3 +497,54 @@ export function initScroll() {
 
 const saveScroll = debounce((chatId, top) => { try { setScroll(chatId, top); } catch (e) { } }, 300);
 
+
+
+/* ---------- pipeline trace graph ---------- */
+function showTraceGraph(stages: any[]) {
+  const overlay = el('div', 'trace-modal');
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-label', 'Pipeline trace');
+  const box = el('div', 'trace-box');
+  const head = el('div', 'trace-head');
+  head.textContent = 'Pipeline trace — ' + stages.length + ' stages';
+  const close = el('button', 'icon-btn', '×');
+  close.setAttribute('aria-label', 'Close trace');
+  close.onclick = () => overlay.remove();
+  head.appendChild(close);
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const rowH = 64, pad = 16, w = 420;
+  svg.setAttribute('width', String(w));
+  svg.setAttribute('height', String(pad * 2 + stages.length * rowH));
+  svg.setAttribute('viewBox', '0 0 ' + w + ' ' + (pad * 2 + stages.length * rowH));
+  stages.forEach((st, i) => {
+    const y = pad + i * rowH;
+    const rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '10'); rect.setAttribute('y', String(y));
+    rect.setAttribute('width', String(w - 20)); rect.setAttribute('height', '44');
+    rect.setAttribute('rx', '10');
+    rect.setAttribute('class', 'trace-node');
+    svg.appendChild(rect);
+    const label = document.createElementNS(ns, 'text');
+    label.setAttribute('x', '24'); label.setAttribute('y', String(y + 19));
+    label.setAttribute('class', 'trace-label');
+    label.textContent = String(st.stage || '');
+    svg.appendChild(label);
+    const sub = document.createElementNS(ns, 'text');
+    sub.setAttribute('x', '24'); sub.setAttribute('y', String(y + 35));
+    sub.setAttribute('class', 'trace-sub');
+    sub.textContent = String(st.decision || '') + (st.score != null ? ' · ' + Math.round(Number(st.score) * 100) + '%' : '') + (st.ms != null ? ' · ' + Number(st.ms).toFixed(1) + ' ms' : '');
+    svg.appendChild(sub);
+    if (i < stages.length - 1) {
+      const line = document.createElementNS(ns, 'line');
+      line.setAttribute('x1', String(w / 2)); line.setAttribute('y1', String(y + 44));
+      line.setAttribute('x2', String(w / 2)); line.setAttribute('y2', String(y + rowH));
+      line.setAttribute('class', 'trace-edge');
+      svg.appendChild(line);
+    }
+  });
+  box.append(head, svg);
+  overlay.appendChild(box);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  document.body.appendChild(overlay);
+}

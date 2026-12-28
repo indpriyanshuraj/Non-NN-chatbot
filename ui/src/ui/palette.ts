@@ -32,7 +32,7 @@ function appActions(): Item[] {
     { kind: 'app', label: 'Help', hint: 'how to use Aira', run: () => openHelp() },
     { kind: 'app', label: 'Show me around', hint: 'guided tour of the interface', run: () => startTour() },
     { kind: 'app', label: 'Settings', hint: 'uploads, drafts, export / import, reset', run: () => openSettings() },
-    { kind: 'app', label: 'Bot engine', hint: 'pattern strength, verbosity, creativity', run: () => ($('#btnParams') as HTMLElement).click() },
+    { kind: 'app', label: 'Model capabilities', hint: 'server answers, thinking, citations, trace', run: () => ($('#btnParams') as HTMLElement).click() },
     { kind: 'app', label: 'Toggle sidebar', hint: 'show or hide the chat list', run: () => $('#sidebar').classList.toggle('open') },
   ];
 }

@@ -207,38 +207,53 @@ export const PRESETS = {
 };
 export function fmtParam(k, v) { return k === 'hedge' ? Math.round(v * 100) + '%' : String(v); }
 export function initParamsUI() {
-  const b = state.settings.bot = Object.assign({}, BOT_DEFAULTS, state.settings.bot || {});
+  // Model capabilities: what the assistant can do with the Non-NN server.
+  const caps = state.settings.caps = Object.assign(
+    { thinking: true, citations: true, trace: true, autoRetry: true, maxRetries: 2 },
+    state.settings.caps || {},
+  );
   const sw = $('#paramSliders');
   sw.innerHTML = '';
-  for (const [key, label, min, max, step] of PARAM_DEFS) {
-    const lab = el('label', 'p-lab', esc(label) + ' <span data-val="' + key + '"></span>');
-    const inp = document.createElement('input');
-    inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step; inp.value = b[key];
-    inp.addEventListener('input', () => {
-      b[key] = parseFloat(inp.value);
-      lab.querySelector('[data-val]').textContent = fmtParam(key, b[key]);
-      save();
-    });
-    lab.querySelector('[data-val]').textContent = fmtParam(key, b[key]);
-    sw.append(lab, inp);
-  }
-  document.querySelectorAll('#params .chip').forEach(ch => {
-    ch.onclick = () => {
-      Object.assign(b, PRESETS[ch.dataset.preset]);
-      save(); initParamsUI();
-      toast('Preset applied: ' + ch.textContent, 'ok');
-    };
+  const urlRow = el('label', 'p-lab', 'Non-NN server URL <span></span>');
+  const urlInput = document.createElement('input');
+  urlInput.type = 'url';
+  urlInput.placeholder = 'http://127.0.0.1:8080';
+  urlInput.value = state.settings.serverBase || '';
+  urlInput.style.width = '100%';
+  urlInput.addEventListener('change', () => {
+    state.settings.serverBase = urlInput.value.trim().replace(/\/+$/, '');
+    save();
+    toast(state.settings.serverBase ? 'Answers from ' + state.settings.serverBase : 'Using the local engine', 'ok');
   });
+  sw.append(urlRow, urlInput);
+
   const tw = $('#paramToggles');
   tw.innerHTML = '';
-  for (const [key, label] of PARAM_TOGGLES) {
+  const rows: [string, string][] = [
+    ['thinking', 'Show thinking statements'],
+    ['citations', 'Show sources'],
+    ['trace', 'Show trace graph button'],
+    ['autoRetry', 'Retry automatically when the server is down'],
+  ];
+  for (const [key, label] of rows) {
     const row = el('label', 'p-tog');
     const inp = document.createElement('input');
-    inp.type = 'checkbox'; inp.checked = !!b[key];
-    inp.addEventListener('change', () => { b[key] = inp.checked; save(); });
-    row.append(inp, el('span', null, esc(label)));
+    inp.type = 'checkbox';
+    inp.checked = !!caps[key];
+    inp.addEventListener('change', () => { caps[key] = inp.checked; save(); });
+    row.append(inp, el('span', null, label));
     tw.appendChild(row);
   }
+  const retryRow = el('label', 'p-lab', 'Max retries <span data-val="r"></span>');
+  const retry = document.createElement('input');
+  retry.type = 'range'; retry.min = '0'; retry.max = '5'; retry.step = '1'; retry.value = String(caps.maxRetries);
+  retryRow.querySelector('[data-val]')!.textContent = String(caps.maxRetries);
+  retry.addEventListener('input', () => {
+    caps.maxRetries = parseInt(retry.value, 10);
+    retryRow.querySelector('[data-val]')!.textContent = String(caps.maxRetries);
+    save();
+  });
+  tw.append(retryRow, retry);
   updateKBStat();
 }
 export function updateKBStat() {
@@ -359,9 +374,6 @@ export async function startApp(profile, doc) {
   await loadRegistry();
   const profile = activeProfile();
   const doc = profile ? await loadProfileDoc(profile.id) : null;
-  if (profile && needsUnlock(profile)) {
-    mountLockScreen((p, d) => { startApp(p, d); });   // locked: the lock screen calls back in
-    return;
-  }
+  // Single-user build: there is no lock screen, the app always starts directly.
   await startApp(profile, doc);
 })();

@@ -63,7 +63,6 @@ export function openProfileMenu() {
   items.push({ label: 'Manage profiles…', icon: ICON.gear, fn: () => openSettings('profile') });
   items.push({ label: 'Memory…', icon: ICON.file, fn: () => openSettings('memory') });
   items.push({ sep: true });
-  items.push({ label: 'Lock now', icon: ICON.info, fn: () => { lock(); reload(); } });
   items.push({ label: 'Delete this profile', icon: ICON.trash, danger: true, fn: async () => {
     const p = activeProfile();
     if (!p) return;
@@ -192,17 +191,7 @@ export function mountLockScreen(onUnlocked: (profile: any, doc: any) => void) {
 
 
 export function initSessionWatch() {
-  let last = Date.now();
-  const activity = () => { last = Date.now(); touch(); };
-  ['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(ev => document.addEventListener(ev, activity, { passive: true }));
-  setInterval(async () => {
-    const p = activeProfile();
-    if (!p || !p.auth || p.auth.mode === 'none') return;
-    const m = await import('../app/profiles.js');
-    if (m.isLockedNow()) { m.lock(); reload(); return; }
-    const mins = p.auth.timeoutMinutes || 5;
-    if (Date.now() - last > mins * 60000) { m.lock(); reload(); }
-  }, 10000);
+  // Single-user build: no idle auto-lock.
 }
 
 export { needsUnlock, sessionRemaining };

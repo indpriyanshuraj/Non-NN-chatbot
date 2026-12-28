@@ -1,7 +1,7 @@
 {
   "name": "aira",
   "version": "1.26.0",
-  "description": "Aira \u2014 frontend-only, offline-capable assistant. Local tools, inline branches, a zero-training rule engine, and nothing leaving your browser.",
+  "description": "Aira — frontend-only, offline-capable assistant. Local tools, inline branches, a zero-training rule engine, and nothing leaving your browser.",
   "type": "module",
   "license": "MIT",
   "scripts": {
@@ -55,6 +55,8 @@
     "workbox-window": "^7.4.1"
   },
   "dependencies": {
+    "katex": "^0.19.4",
+    "mermaid": "^13.0.0",
     "qrcode-generator": "^2.0.4"
   }
 }
