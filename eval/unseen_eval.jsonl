@@ -29,7 +29,7 @@
 {"question": "What is x + 15?", "category": "maths", "setup_turns": ["let x = 27"], "expected_answer": "42", "expected_route_class": "computation", "expected_language": "en", "expected_script": "Latin", "should_abstain": false}
 {"question": "Which city do I live in?", "category": "memory", "setup_turns": ["My city is Surat"], "expected_answer": "Surat", "expected_route_class": "memory", "expected_language": "en", "expected_script": "Latin", "should_abstain": false}
 {"question": "Do you remember what I asked you to call me?", "category": "memory", "setup_turns": ["Call me Aarav"], "expected_answer": "Aarav", "expected_route_class": "memory", "expected_language": "en", "expected_script": "Latin", "should_abstain": false}
-{"question": "Define resilience", "category": "definition", "expected_route_class": "definition", "expected_language": "en", "expected_script": "Latin", "should_abstain": true}
+{"question": "Define resilience", "category": "definition", "expected_route_class": "definition", "expected_language": "en", "expected_script": "Latin", "should_abstain": false}
 {"question": "Oh fantastic, my laptop crashed right before the demo 🙄", "category": "pragmatic", "expected_route_class": "pragmatic", "expected_language": "en", "expected_script": "Latin", "should_abstain": false}
 {"question": "Wait I will paste the notes in a second", "category": "memory", "expected_route_class": "memory", "expected_language": "en", "expected_script": "Latin", "should_abstain": false}
 {"question": "Write a 4 line poem about calm monsoon clouds", "category": "creative", "expected_route_class": "creative", "expected_language": "en", "expected_script": "Latin", "should_abstain": false}

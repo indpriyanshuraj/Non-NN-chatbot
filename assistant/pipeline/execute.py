@@ -11,6 +11,7 @@ from typing import Any
 from assistant.lm.loader import load_language_layer
 from assistant.models import resolve_model_profile
 from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec, select_to_word_target
+from assistant.nlp.lexicon import describe_word_usage, lookup_local_dict
 from assistant.nlp.numbers import normalize_word_numbers
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
@@ -651,7 +652,7 @@ async def _execute_definition(
     sources: SourceRegistry | None,
     started: float,
 ) -> TaskResult:
-    """Fallback order (build-plan §8.7): Wiktionary -> WordNet subset -> spell-correct + Wiktionary."""
+    """Fallback order: Free Dictionary API -> Wiktionary -> built-in mini dictionary -> WordNet -> spell-correct retry."""
     term = str(frame.constraint.get("term") or "").strip()
     if not term:
         return TaskResult(
@@ -664,7 +665,88 @@ async def _execute_definition(
 
     had_error = False
     last_error = ""
-    # 1. Wiktionary direct lookup
+
+    def _dict_result(payload: dict[str, Any], *, corrected_from: str = "") -> TaskResult:
+        entries = list(payload.get("entries") or [])
+        cleaned_entries: list[dict[str, str]] = []
+        for ent in entries[:4]:
+            pos_e = str(ent.get("pos") or "unknown")
+            def_e = sanitize_external_text(str(ent.get("definition") or "")).sanitized
+            ex_e = sanitize_external_text(str(ent.get("example") or "")).sanitized if ent.get("example") else ""
+            if def_e:
+                cleaned_entries.append({"pos": pos_e, "definition": def_e, "example": ex_e})
+        primary_pos = str(payload.get("primary_pos") or (cleaned_entries[0]["pos"] if cleaned_entries else "unknown"))
+        resolved_w = str(payload.get("word") or term)
+        val: dict[str, Any] = {
+            "kind": "definition_dictionary",
+            "word": resolved_w,
+            "phonetic": str(payload.get("phonetic") or ""),
+            "primary_pos": primary_pos,
+            "entries": cleaned_entries,
+            "synonyms": list(payload.get("synonyms") or [])[:6],
+            "antonyms": list(payload.get("antonyms") or [])[:6],
+            "usage_hint": describe_word_usage(resolved_w, primary_pos),
+            "stale": bool(payload.get("stale")),
+            "offline": False,
+        }
+        if corrected_from:
+            val["corrected_from"] = corrected_from
+        src_name = "spell_correct->dictionary_api" if corrected_from else "dictionary_api"
+        conf = 0.76 if corrected_from else (0.78 if val["stale"] else 0.93)
+        return TaskResult(
+            task_id=task_id,
+            value=val,
+            confidence=conf,
+            source=src_name,
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            citations=[payload["citation"]],
+        )
+
+    def _local_dict_result(word_q: str, *, corrected_from: str = "") -> TaskResult | None:
+        local = lookup_local_dict(word_q)
+        if local is None:
+            return None
+        val: dict[str, Any] = {
+            "kind": "definition_dictionary",
+            "word": local.word,
+            "phonetic": "",
+            "primary_pos": local.pos,
+            "entries": [{"pos": local.pos, "definition": local.definition, "example": ""}],
+            "synonyms": [],
+            "antonyms": [],
+            "usage_hint": describe_word_usage(local.word, local.pos),
+            "stale": False,
+            "offline": True,
+        }
+        if corrected_from:
+            val["corrected_from"] = corrected_from
+        return TaskResult(
+            task_id=task_id,
+            value=val,
+            confidence=0.76 if corrected_from else 0.85,
+            source="spell_correct->builtin_dictionary" if corrected_from else "builtin_dictionary",
+            elapsed_ms=(time.perf_counter() - started) * 1000.0,
+            citations=[
+                Citation(
+                    source="builtin_dictionary",
+                    title=f"WebsterMini:{local.word}",
+                    snippet=f"({local.pos}) {local.definition}"[:220],
+                )
+            ],
+        )
+
+    # 1. Free Dictionary API (rich online definitions, POS, phonetic, examples, synonyms/antonyms)
+    if sources is not None and sources.dictionary is not None:
+        try:
+            fd = await sources.dictionary.define(term)
+        except SourceError as exc:
+            had_error = True
+            last_error = str(exc)
+            fd = None
+        if fd is not None:
+            return _dict_result(fd)
+
+    # 2. Wiktionary direct lookup (online backup)
     if sources is not None and sources.wiktionary is not None:
         try:
             wk = await sources.wiktionary.define(term)
@@ -689,7 +771,7 @@ async def _execute_definition(
                 citations=[wk["citation"]],
             )
 
-    # 2. Local WordNet subset with Lesk WSD
+    # 3. Local curated modern WordNet subset with Lesk WSD (beats archaic 1913 entries when present)
     senses = lookup_senses(term)
     if senses:
         chosen, conf = lesk_disambiguate(term, frame.target, senses)
@@ -703,6 +785,7 @@ async def _execute_definition(
                     "gloss": chosen.gloss,
                     "synonyms": list(chosen.synonyms),
                     "sense_id": chosen.sense_id,
+                    "usage_hint": describe_word_usage(term, chosen.pos),
                 },
                 confidence=max(0.75, conf),
                 source="wordnet_lite",
@@ -716,36 +799,54 @@ async def _execute_definition(
                 ],
             )
 
-    # 3. Spell-correct then retry Wiktionary
+    # 4. Built-in offline mini dictionary (Webster's 1913 compact 16k + phrases)
+    local_hit = _local_dict_result(term)
+    if local_hit is not None:
+        return local_hit
+
+    # 5. Spell-correct then retry Free Dictionary API -> Wiktionary -> built-in mini dictionary
     fixed = get_spell_corrector().correct_word(term)
-    if fixed != term and sources is not None and sources.wiktionary is not None:
-        try:
-            wk2 = await sources.wiktionary.define(fixed)
-        except SourceError as exc:
-            had_error = True
-            last_error = str(exc)
-            wk2 = None
-        if wk2 is not None:
-            return TaskResult(
-                task_id=task_id,
-                value={
-                    "kind": "definition_wiktionary",
-                    "word": wk2["word"],
-                    "senses": [sanitize_external_text(s).sanitized for s in wk2["senses"][:3]],
-                    "stale": wk2["stale"],
-                    "corrected_from": term,
-                },
-                confidence=0.74,
-                source="spell_correct->wiktionary",
-                elapsed_ms=(time.perf_counter() - started) * 1000.0,
-                citations=[wk2["citation"]],
-            )
+    if fixed != term:
+        if sources is not None and sources.dictionary is not None:
+            try:
+                fd2 = await sources.dictionary.define(fixed)
+            except SourceError as exc:
+                had_error = True
+                last_error = str(exc)
+                fd2 = None
+            if fd2 is not None:
+                return _dict_result(fd2, corrected_from=term)
+        if sources is not None and sources.wiktionary is not None:
+            try:
+                wk2 = await sources.wiktionary.define(fixed)
+            except SourceError as exc:
+                had_error = True
+                last_error = str(exc)
+                wk2 = None
+            if wk2 is not None:
+                return TaskResult(
+                    task_id=task_id,
+                    value={
+                        "kind": "definition_wiktionary",
+                        "word": wk2["word"],
+                        "senses": [sanitize_external_text(s).sanitized for s in wk2["senses"][:3]],
+                        "stale": wk2["stale"],
+                        "corrected_from": term,
+                    },
+                    confidence=0.74,
+                    source="spell_correct->wiktionary",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                    citations=[wk2["citation"]],
+                )
+        local_hit2 = _local_dict_result(fixed, corrected_from=term)
+        if local_hit2 is not None:
+            return local_hit2
 
     elapsed = (time.perf_counter() - started) * 1000.0
     if had_error:
         return TaskResult(
             task_id=task_id,
-            value={"kind": "source_unavailable", "source": "wiktionary", "reason": last_error},
+            value={"kind": "source_unavailable", "source": "dictionary", "reason": last_error},
             confidence=0.0,
             source="source_error",
             elapsed_ms=elapsed,
@@ -1415,11 +1516,11 @@ async def _run_single_task(
         }
         conf, src = 0.0, "pending:wikipedia"
     elif intent == "definition":
-        # WordNet subset works offline too, while Wiktionary is queried first when wired.
-        if sources is not None and sources.wiktionary is not None:
+        # Free Dictionary API, Wiktionary, built-in 16k mini dictionary, and WordNet all work here.
+        if sources is not None and (sources.dictionary is not None or sources.wiktionary is not None):
             return await _execute_definition(task_id, frame, sources, started)
         term = str(frame.constraint.get("term") or "").strip()
-        if term and lookup_senses(term):
+        if term and (lookup_local_dict(term) or lookup_senses(term)):
             return await _execute_definition(task_id, frame, sources, started)
         value = {
             "kind": "not_wired",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from assistant.sources.dictionary import FreeDictionaryClient
 from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
 from assistant.sources.keyless import KeylessClient
@@ -26,6 +27,7 @@ class SourceRegistry:
     wikidata: WikidataClient | None = None
     open_meteo: OpenMeteoClient | None = None
     wiktionary: WiktionaryClient | None = None
+    dictionary: FreeDictionaryClient | None = None
     nominatim: NominatimClient | None = None
     overpass: OverpassClient | None = None
     osrm: OsrmClient | None = None
@@ -43,6 +45,7 @@ class SourceRegistry:
             "wikidata": self.wikidata is not None,
             "open_meteo": self.open_meteo is not None,
             "wiktionary": self.wiktionary is not None,
+            "dictionary": self.dictionary is not None,
             "nominatim": self.nominatim is not None,
             "overpass": self.overpass is not None,
             "osrm": self.osrm is not None,

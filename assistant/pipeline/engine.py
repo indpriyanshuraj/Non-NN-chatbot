@@ -1022,23 +1022,36 @@ class PipelineEngine:
                 )
 
         # Continuity fix 3: Resolve bare pronoun follow-ups ("Tell more about her", "What if she would alive")
-        # against the active entity/topic before P3 Aspect RAG, counterfactuals, or Wikipedia!
+        # using built-in pronoun person/number/gender rules + 300+ name gender lexicon across active topic & stack!
         if (
             not request.attachments
             and not is_repair_replay
-            and discourse.active_topic
-            and discourse.active_topic.topic
-            and discourse.active_topic.topic.casefold() not in {"her", "him", "she", "he", "it", "they", "them"}
+            and (discourse.active_topic or discourse.topic_stack)
         ):
-            _at = discourse.active_topic.topic.split(" — ", 1)[0].strip()
-            if re.search(r"\b(?:tell\s+(?:me\s+)?more\s+about|about|what\s+if|if|did|was|is)\s+(?:her|him|them|she|he)\b", effective_input, re.IGNORECASE):
-                effective_input = re.sub(
-                    r"\b(?:her|him|them|she|he)\b",
-                    _at,
-                    effective_input,
-                    count=1,
-                    flags=re.IGNORECASE,
-                )
+            pron_m = re.search(
+                r"\b(?:tell\s+(?:me\s+)?more\s+about|about|what\s+if|if|did|was|is)\s+(her|him|them|she|he)\b"
+                r"|\b(?:tell\s+(?:me\s+)?more\s+about|about|explain)\s+(it)\b",
+                effective_input,
+                re.IGNORECASE,
+            )
+            if pron_m:
+                from assistant.nlp.lexicon import resolve_pronoun_candidate
+
+                _grp_idx = 1 if pron_m.group(1) else 2
+                _bad = {"her", "him", "she", "he", "it", "its", "they", "them"}
+                _cands: list[str] = []
+                if discourse.active_topic and discourse.active_topic.topic:
+                    _t0 = discourse.active_topic.topic.split(" — ", 1)[0].strip()
+                    if _t0 and _t0.casefold() not in _bad:
+                        _cands.append(_t0)
+                for _tf in reversed(discourse.topic_stack):
+                    _tk = _tf.topic.split(" — ", 1)[0].strip()
+                    if _tk and _tk.casefold() not in _bad and _tk not in _cands:
+                        _cands.append(_tk)
+                _picked = resolve_pronoun_candidate(pron_m.group(_grp_idx), _cands)
+                if _picked:
+                    start_p, end_p = pron_m.span(_grp_idx)
+                    effective_input = f"{effective_input[:start_p]}{_picked}{effective_input[end_p:]}"
 
         # P3: Aspect-aware section RAG ("pros of rain", "cons", "mechanism", "tell me more")
         # checks cached article_sections (even offline!) and on-demand Wikipedia parse sections

@@ -18,6 +18,12 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from assistant.lm.loader import LanguageLayerBundle, load_language_layer
+from assistant.nlp.lexicon import (
+    all_names as _lex_all_names,
+    is_name_token as _lex_is_name_token,
+    lookup_pos as _lex_lookup_pos,
+    name_gender as _lex_name_gender,
+)
 
 _STOP_WORDS = frozenset(
     {
@@ -31,14 +37,14 @@ _STOP_WORDS = frozenset(
     }
 )
 
-_FEMALE_NAMES = frozenset(
+_FALLBACK_FEMALE_NAMES = frozenset(
     {
         "asha", "maya", "meera", "riya", "ananya", "tina", "sita", "priya", "diya",
         "kavya", "nina", "elena", "sara", "clara", "lena", "tara", "radha", "neha",
         "isha", "aditi", "pooja", "nisha", "hana", "sofia", "miriam", "zoya",
     }
 )
-_MALE_NAMES = frozenset(
+_FALLBACK_MALE_NAMES = frozenset(
     {
         "rohan", "aarav", "kiran", "sam", "arjun", "vikram", "raj", "dev", "kabir",
         "omar", "leo", "noah", "amir", "adi", "rahul", "yash", "kunal", "mohan",
@@ -46,7 +52,7 @@ _MALE_NAMES = frozenset(
     }
 )
 
-CHARACTER_NAME_POOL: tuple[str, ...] = (
+_FALLBACK_NAME_POOL: tuple[str, ...] = (
     "Asha", "Maya", "Meera", "Ananya", "Priya", "Diya", "Kavya", "Isha",
     "Aditi", "Nisha", "Radha", "Neha", "Elena", "Clara", "Lena", "Tara",
     "Hana", "Sofia", "Zoya", "Miriam",
@@ -55,6 +61,25 @@ CHARACTER_NAME_POOL: tuple[str, ...] = (
     "Mateo", "Ethan", "Pratik", "Vihaan",
 )
 
+_FEMALE_NAMES = _FALLBACK_FEMALE_NAMES
+_MALE_NAMES = _FALLBACK_MALE_NAMES
+CHARACTER_NAME_POOL: tuple[str, ...] = _FALLBACK_NAME_POOL
+
+
+def get_character_name_pool() -> tuple[str, ...]:
+    """Return expanded 300+ built-in lexicon names merged with fallback pool (lazy)."""
+    extra = _lex_all_names()
+    if not extra:
+        return _FALLBACK_NAME_POOL
+    seen: set[str] = set()
+    merged: list[str] = []
+    for n in (*extra, *_FALLBACK_NAME_POOL):
+        k = n.casefold()
+        if k not in seen:
+            seen.add(k)
+            merged.append(n)
+    return tuple(merged)
+
 
 def pick_fresh_name(
     rng: random.Random,
@@ -62,13 +87,13 @@ def pick_fresh_name(
     avoid: Sequence[str] = (),
     exclude_set: set[str] | None = None,
 ) -> str:
-    """Select a character name not recently used in this session (40-name LRU pool)."""
+    """Select a character name not recently used in this session (300+ name LRU pool)."""
+    pool = get_character_name_pool()
     blocked = {n.casefold() for n in avoid} | {n.casefold() for n in (exclude_set or ())}
-    fresh = [n for n in CHARACTER_NAME_POOL if n.casefold() not in blocked]
+    fresh = [n for n in pool if n.casefold() not in blocked]
     if not fresh:
-        # Cycle oldest-first if all 40 names were already used.
-        oldest = [n for n in CHARACTER_NAME_POOL if n.casefold() not in {x.casefold() for x in avoid[-12:]}]
-        fresh = oldest or list(CHARACTER_NAME_POOL)
+        oldest = [n for n in pool if n.casefold() not in {x.casefold() for x in avoid[-24:]}]
+        fresh = oldest or list(pool)
     return rng.choice(fresh)
 
 _BEAT_LABEL_RE = re.compile(
@@ -90,15 +115,16 @@ def char_pronouns(chars: Sequence[str]) -> Pronouns:
     if len(chars) >= 2:
         return Pronouns("they", "them", "their", "themselves", verb_s=False)
     name = chars[0].casefold() if chars else ""
-    if name in _FEMALE_NAMES:
+    g = _lex_name_gender(name)
+    if g == "female" or name in _FEMALE_NAMES:
         return Pronouns("she", "her", "her", "herself", verb_s=True)
-    if name in _MALE_NAMES:
+    if g == "male" or name in _MALE_NAMES:
         return Pronouns("he", "him", "his", "himself", verb_s=True)
     return Pronouns("they", "them", "their", "themselves", verb_s=False)
 
 
 def format_topic_phrase(topic: str) -> str:
-    """Attach a natural article only to singular common nouns (never proper names!)."""
+    """Attach a natural article only to singular common nouns (never names/verbs/adjectives/phrases!)."""
     t = topic.strip()
     if not t:
         return "an unexpected discovery"
@@ -107,11 +133,19 @@ def format_topic_phrase(topic: str) -> str:
         return t
     raw_words = t.split()
     words = low.split()
-    # Never prepend "a"/"an" to person names or multi-word capitalized proper nouns (e.g. "Maya Angelou").
+    # Never prepend "a"/"an" to multi-word capitalized proper nouns (e.g. "Maya Angelou")
+    # or unambiguous person names from the expanded 300+ name pool.
     if (
         len(raw_words) >= 2
         and sum(1 for w in raw_words if w[:1].isupper()) >= 2
-    ) or (words[0] in _FEMALE_NAMES or words[0] in _MALE_NAMES):
+    ) or _lex_is_name_token(raw_words[0]) or (words[0] in _FEMALE_NAMES or words[0] in _MALE_NAMES):
+        # Allow lowercase common-word collisions like "lily", "robin", "sky", "grace", "harsh".
+        if not (len(raw_words) == 1 and raw_words[0][:1].islower() and _lex_lookup_pos(raw_words[0]) in {"noun", "adjective", "verb", "adverb"}):
+            return t
+    # Never prepend "a"/"an" to phrases, pronouns, verbs, adjectives, or adverbs.
+    if _lex_lookup_pos(t) == "phrase":
+        return t
+    if len(raw_words) == 1 and _lex_lookup_pos(raw_words[0]) in {"verb", "adjective", "adverb", "pronoun", "phrase"}:
         return t
     if words[-1].endswith("s") and not words[-1].endswith("ss"):
         return t

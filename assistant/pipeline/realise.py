@@ -379,6 +379,43 @@ def realise(
         if title:
             return f"### {title}\n\n{summary}{footer}"
         return f"{summary}{footer}"
+    if kind == "definition_dictionary":
+        word = str(data.get("word") or "")
+        phon = f" *({data['phonetic']})*" if data.get("phonetic") else ""
+        pos_lbl = str(data.get("primary_pos") or "unknown")
+        entries = data.get("entries") or []
+        parts = [f"### {word}{phon}", f"**Part of speech:** `{pos_lbl}`"]
+        if len(entries) == 1:
+            e = entries[0]
+            line = str(e.get("definition") or "")
+            if e.get("example"):
+                line += f"\n- *Example:* \"{e['example']}\""
+            parts.append(line)
+        elif entries:
+            entry_lines: list[str] = []
+            for i, e in enumerate(entries, start=1):
+                epos = f"*({e['pos']})* " if e.get("pos") else ""
+                ex = f" — *e.g., \"{e['example']}\"" + "*" if e.get("example") else ""
+                entry_lines.append(f"{i}. {epos}{e.get('definition', '')}{ex}")
+            parts.append("\n".join(entry_lines))
+        syns = data.get("synonyms") or []
+        ants = data.get("antonyms") or []
+        if syns:
+            parts.append("**Synonyms:** " + ", ".join(f"*{s}*" for s in syns[:6]))
+        if ants:
+            parts.append("**Antonyms:** " + ", ".join(f"*{a}*" for a in ants[:6]))
+        if data.get("usage_hint"):
+            parts.append(f"**How to use it:** {data['usage_hint']}")
+        notes = []
+        if data.get("corrected_from"):
+            notes.append(f"matched from `{data['corrected_from']}`")
+        if data.get("offline"):
+            notes.append("built-in offline dictionary")
+        if data.get("stale"):
+            notes.append("stale cache")
+        if notes:
+            parts.append(f"*({'; '.join(notes)})*")
+        return "\n\n".join(parts)
     if kind == "definition_wiktionary":
         senses = data.get("senses") or []
         corr = f" *(matched from `{data['corrected_from']}`)*" if data.get("corrected_from") else ""
@@ -390,7 +427,8 @@ def realise(
     if kind == "definition_wordnet":
         syns = ", ".join(data.get("synonyms") or [])
         syn_note = f"\n\n**Related:** *{syns}*" if syns else ""
-        return f"### {data['word']}\n\n*({data['pos']})* {data['gloss']}.{syn_note}"
+        usage_note = f"\n\n**How to use it:** {data['usage_hint']}" if data.get("usage_hint") else ""
+        return f"### {data['word']}\n\n*({data['pos']})* {data['gloss']}.{syn_note}{usage_note}"
     if kind == "place_route":
         stale_note = " *(stale cache)*" if data.get("stale") else ""
         return (

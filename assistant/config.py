@@ -83,6 +83,14 @@ def default_source_policies() -> dict[str, SourcePolicy]:
             stale_ttl_seconds=30 * day,
             requires_user_agent=True,
         ),
+        "dictionary_api": SourcePolicy(
+            name="dictionary_api",
+            rate_per_sec=1.0,
+            burst=2,
+            max_concurrent=2,
+            ttl_seconds=30 * day,
+            stale_ttl_seconds=30 * day,
+        ),
         "open_meteo": SourcePolicy(
             name="open_meteo",
             rate_per_sec=1.0,

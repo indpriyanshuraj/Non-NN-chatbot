@@ -31,6 +31,7 @@ from assistant.lm.loader import load_language_layer
 from assistant.pipeline.engine import PipelineEngine
 from assistant.profiles import ProfileStore
 from assistant.sources.base import HttpSourceClient
+from assistant.sources.dictionary import FreeDictionaryClient
 from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
 from assistant.sources.keyless import KeylessClient
@@ -134,6 +135,7 @@ class AssistantApp:
                 wikidata=WikidataClient(self.http_client),
                 open_meteo=OpenMeteoClient(self.http_client),
                 wiktionary=WiktionaryClient(self.http_client),
+                dictionary=FreeDictionaryClient(self.http_client),
                 nominatim=NominatimClient(self.http_client),
                 overpass=OverpassClient(self.http_client),
                 osrm=OsrmClient(self.http_client),
