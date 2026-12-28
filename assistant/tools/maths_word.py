@@ -1,4 +1,4 @@
-"""ICSE Class 3 (Grade 3) Maths, Word-Problem Solver & Customizable Methods/Steps.
+"""Structured Maths, Word-Problem Solver & Customizable Methods/Steps.
 
 Covers:
 1. Place value, face value, expanded/standard form, number words, successor/predecessor,
@@ -65,7 +65,7 @@ class MethodPrefs:
 
 
 @dataclass(frozen=True)
-class IcseResult:
+class MathsResult:
     ok: bool
     kind: str
     value: Any
@@ -273,8 +273,8 @@ def _fmt_clock(total_mins: int) -> str:
     return f"{h12}:{m:02d} {ap}"
 
 
-def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
-    """Attempt ICSE Class 3 chapter & word-problem match; return None to fall through."""
+def try_maths_word(text: str, prefs: MethodPrefs) -> MathsResult | None:
+    """Attempt structured maths & word-problem match; return None to fall through."""
     raw = text.strip()
     norm = normalize_word_numbers(raw)
     low = norm.casefold()
@@ -284,9 +284,9 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
     if m_pv:
         kind_pv, digit, num_s = m_pv.group(1), m_pv.group(2), m_pv.group(3).replace(",", "")
         if digit not in num_s:
-            return IcseResult(True, "maths", {"digit": digit}, f"Digit `{digit}` does not appear in `{num_s}`.", [f"Digits of `{num_s}` are {', '.join(num_s)}."], "place_value")
+            return MathsResult(True, "maths", {"digit": digit}, f"Digit `{digit}` does not appear in `{num_s}`.", [f"Digits of `{num_s}` are {', '.join(num_s)}."], "place_value")
         if kind_pv == "face":
-            return IcseResult(True, "maths", {"result": digit}, f"The **face value** of `{digit}` in `{num_s}` is **`{digit}`**.", ["Face value is always the digit itself, regardless of position."], "face_value")
+            return MathsResult(True, "maths", {"result": digit}, f"The **face value** of `{digit}` in `{num_s}` is **`{digit}`**.", ["Face value is always the digit itself, regardless of position."], "face_value")
         # Report all occurrences if digit repeats.
         places_names = ("ones", "tens", "hundreds", "thousands", "ten-thousands", "lakhs")
         vals = []
@@ -299,7 +299,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
                 vals.append(pv)
                 steps.append(f"`{digit}` is in the **{pname}** place → `{digit} × {10**idx}` = **`{pv}`**.")
         ans = ", ".join(f"**{v}**" for v in vals)
-        return IcseResult(True, "maths", {"result": str(vals[0])}, f"The **place value** of `{digit}` in `{num_s}` is {ans}.", steps, "place_value")
+        return MathsResult(True, "maths", {"result": str(vals[0])}, f"The **place value** of `{digit}` in `{num_s}` is {ans}.", steps, "place_value")
 
     # 2. Expanded form / standard form / number in words
     m_exp = re.search(r"\bexpanded\s+form\s+of\s+(\d[\d,]*)", low)
@@ -307,19 +307,19 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         num_s = m_exp.group(1).replace(",", "")
         parts = [int(ch) * (10 ** (len(num_s) - 1 - i)) for i, ch in enumerate(num_s) if ch != "0"]
         exp_str = " + ".join(str(p) for p in parts) or "0"
-        return IcseResult(True, "maths", {"result": exp_str}, f"Expanded form of **`{num_s}`** = **`{exp_str}`**.", [f"Write each non-zero digit multiplied by its place value: `{exp_str}`."], "place_value")
+        return MathsResult(True, "maths", {"result": exp_str}, f"Expanded form of **`{num_s}`** = **`{exp_str}`**.", [f"Write each non-zero digit multiplied by its place value: `{exp_str}`."], "place_value")
 
     m_std = re.search(r"\b(?:standard|short|compact)\s+form\s+(?:of\s+)?((?:\d+\s*\+\s*)+\d+)", low)
     if m_std:
         terms = [int(t.strip()) for t in m_std.group(1).split("+")]
         tot = sum(terms)
-        return IcseResult(True, "maths", {"result": str(tot)}, f"Standard form = **`{tot}`**.", [f"Add the place values: `{' + '.join(map(str, terms))}` = **`{tot}`**."], "place_value")
+        return MathsResult(True, "maths", {"result": str(tot)}, f"Standard form = **`{tot}`**.", [f"Add the place values: `{' + '.join(map(str, terms))}` = **`{tot}`**."], "place_value")
 
     m_words = re.search(r"\b(?:write\s+)?(\d[\d,]*)\s+in\s+(?:number\s+)?words\b|\bnumber\s+name\s+(?:of|for)\s+(\d[\d,]*)", low)
     if m_words:
         num_i = int((m_words.group(1) or m_words.group(2)).replace(",", ""))
         w = number_to_words(num_i)
-        return IcseResult(True, "maths", {"result": w}, f"`{num_i}` in words is **`{w.capitalize()}`**.", [f"Read from highest place value down: `{num_i}` → `{w}`."], "place_value")
+        return MathsResult(True, "maths", {"result": w}, f"`{num_i}` in words is **`{w.capitalize()}`**.", [f"Read from highest place value down: `{num_i}` → `{w}`."], "place_value")
 
     # 3. Successor / predecessor / odd or even / rounding
     m_sp = re.search(r"\b(successor|predecessor)\s+(?:of\s+)?([+-]?\d[\d,]*)", low)
@@ -327,13 +327,13 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         which, n = m_sp.group(1), int(m_sp.group(2).replace(",", ""))
         res = n + 1 if which == "successor" else n - 1
         op = "+ 1" if which == "successor" else "- 1"
-        return IcseResult(True, "maths", {"result": str(res)}, f"The **{which}** of `{n}` is **`{res}`**.", [f"`{n} {op}` = **`{res}`**."], "number_sense")
+        return MathsResult(True, "maths", {"result": str(res)}, f"The **{which}** of `{n}` is **`{res}`**.", [f"`{n} {op}` = **`{res}`**."], "number_sense")
 
     m_oe = re.search(r"\bis\s+([+-]?\d[\d,]*)\s+(?:odd\s+or\s+even|even\s+or\s+odd|even|odd)\b", low)
     if m_oe:
         n = int(m_oe.group(1).replace(",", ""))
         parity = "even" if n % 2 == 0 else "odd"
-        return IcseResult(True, "maths", {"result": parity}, f"**`{n}`** is **`{parity}`**.", [f"`{n} ÷ 2` leaves remainder `{n % 2}` → {parity}."], "number_sense")
+        return MathsResult(True, "maths", {"result": parity}, f"**`{n}`** is **`{parity}`**.", [f"`{n} ÷ 2` leaves remainder `{n % 2}` → {parity}."], "number_sense")
 
     m_rnd = re.search(r"\bround\s+(?:off\s+)?([+-]?\d[\d,]*)\s+to\s+(?:the\s+)?nearest\s+(10|100|1000)\b", low)
     if m_rnd:
@@ -342,14 +342,14 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         half = base // 2
         res = (abs(n) - rem + (base if rem >= half else 0)) * (-1 if n < 0 else 1)
         direction = f"≥ {half} → round **up**" if rem >= half else f"< {half} → round **down**"
-        return IcseResult(True, "maths", {"result": str(res)}, f"`{n}` rounded to the nearest **{base}** is **`{res}`**.", [f"Remainder mod `{base}` is `{rem}` ({direction})."], "rounding")
+        return MathsResult(True, "maths", {"result": str(res)}, f"`{n}` rounded to the nearest **{base}** is **`{res}`**.", [f"Remainder mod `{base}` is `{rem}` ({direction})."], "rounding")
 
     # 4. Skip counting & ordering & largest/smallest number from digits
     m_skip = re.search(r"\bskip\s+count(?:ing)?\s+by\s+(\d+)\s+(?:starting\s+)?from\s+(\d+)", low)
     if m_skip:
         step, start = int(m_skip.group(1)), int(m_skip.group(2))
         seq = [start + i * step for i in range(6)]
-        return IcseResult(True, "maths", {"result": ", ".join(map(str, seq))}, f"Skip counting by **{step}** from **{start}**: `{', '.join(map(str, seq))}`", [f"Keep adding `{step}` to the previous number."], "pattern")
+        return MathsResult(True, "maths", {"result": ", ".join(map(str, seq))}, f"Skip counting by **{step}** from **{start}**: `{', '.join(map(str, seq))}`", [f"Keep adding `{step}` to the previous number."], "pattern")
 
     m_ord = re.search(r"\b(?:arrange|sort|order)\s+([0-9,\s]+(?:and\s+\d+)?)\s+(?:in\s+)?(ascending|descending)(?:\s+order)?", low)
     if m_ord:
@@ -357,7 +357,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         direction = m_ord.group(2)
         if len(nums) >= 2:
             s_nums = sorted(nums, reverse=(direction == "descending"))
-            return IcseResult(True, "maths", {"result": ", ".join(map(str, s_nums))}, f"**{direction.title()} order:** `{', '.join(map(str, s_nums))}`", [f"Original: `{nums}` → sorted {direction} (`{' < ' if direction=='ascending' else ' > '}` comparison)."], "comparison")
+            return MathsResult(True, "maths", {"result": ", ".join(map(str, s_nums))}, f"**{direction.title()} order:** `{', '.join(map(str, s_nums))}`", [f"Original: `{nums}` → sorted {direction} (`{' < ' if direction=='ascending' else ' > '}` comparison)."], "comparison")
 
     m_digits = re.search(r"\b(largest|greatest|biggest|smallest)\s+(?:\d+[\s\-]*digit\s+)?number\s+(?:using|from|with)\s+(?:digits?\s+)?([0-9,\s]+(?:and\s+\d)?)", low)
     if m_digits:
@@ -375,7 +375,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
             else:
                 ans = "".join(sorted(digs, reverse=True))
                 step = "Sort digits descending from highest place value to ones."  # type: ignore[assignment]
-            return IcseResult(True, "maths", {"result": ans}, f"The **{which}** number using digits `{', '.join(digs)}` is **`{ans}`**.", [step], "place_value")  # type: ignore[list-item]
+            return MathsResult(True, "maths", {"result": ans}, f"The **{which}** number using digits `{', '.join(digs)}` is **`{ans}`**.", [step], "place_value")  # type: ignore[list-item]
 
     # 5. Roman numerals
     m_r_add = re.search(r"\b([IVXLCDM]{1,12})\s*([+\-])\s*([IVXLCDM]{1,12})(?:\s+in\s+roman)?\b", raw)
@@ -385,35 +385,35 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
             op = m_r_add.group(2)
             res = v1 + v2 if op == "+" else v1 - v2
             r_res = int_to_roman(res) if 1 <= res <= 3999 else str(res)
-            return IcseResult(True, "maths", {"result": r_res, "arabic": str(res)}, f"`{m_r_add.group(1)} {op} {m_r_add.group(3)}` = **`{r_res}`** (**{res}**).", [f"`{m_r_add.group(1)}` = `{v1}`, `{m_r_add.group(3)}` = `{v2}`", f"`{v1} {op} {v2}` = `{res}` → **`{r_res}`**"], "roman")
+            return MathsResult(True, "maths", {"result": r_res, "arabic": str(res)}, f"`{m_r_add.group(1)} {op} {m_r_add.group(3)}` = **`{r_res}`** (**{res}**).", [f"`{m_r_add.group(1)}` = `{v1}`, `{m_r_add.group(3)}` = `{v2}`", f"`{v1} {op} {v2}` = `{res}` → **`{r_res}`**"], "roman")
 
     m_to_r = re.search(r"\b(?:roman\s+(?:numeral\s+)?(?:for|of)\s+(\d+)|(\d+)\s+(?:in|to)\s+roman(?:\s+numerals?)?)\b", low)
     if m_to_r:
         n = int(m_to_r.group(1) or m_to_r.group(2))
         if 1 <= n <= 3999:
             rn = int_to_roman(n)
-            return IcseResult(True, "maths", {"result": rn}, f"`{n}` in Roman numerals is **`{rn}`**.", [f"Decompose `{n}` greedily using M, CM, D, CD, C, XC, L, XL, X, IX, V, IV, I → **`{rn}`**."], "roman")
+            return MathsResult(True, "maths", {"result": rn}, f"`{n}` in Roman numerals is **`{rn}`**.", [f"Decompose `{n}` greedily using M, CM, D, CD, C, XC, L, XL, X, IX, V, IV, I → **`{rn}`**."], "roman")
 
     m_from_r = re.search(r"\b([IVXLCDM]{1,12})\s+(?:to|in)\s+(?:number|arabic|hindu[\s\-]?arabic|decimal|integer)\b|\bvalue\s+of\s+roman\s+([IVXLCDM]{1,12})\b", raw, re.IGNORECASE)
     if m_from_r:
         tok = (m_from_r.group(1) or m_from_r.group(2)).upper()
         val = roman_to_int(tok)
         if val is not None:
-            return IcseResult(True, "maths", {"result": str(val)}, f"Roman numeral `{tok}` = **`{val}`**.", [f"Evaluate left-to-right (subtracting when a smaller symbol precedes a larger one) → **`{val}`**."], "roman")
+            return MathsResult(True, "maths", {"result": str(val)}, f"Roman numeral `{tok}` = **`{val}`**.", [f"Evaluate left-to-right (subtracting when a smaller symbol precedes a larger one) → **`{val}`**."], "roman")
 
     # 6. Fractions (compare, simplify, equivalent, numerator/denominator, fraction of N, add/sub)
     m_f_nd = re.search(r"\bnumerator\s+and\s+denominator\s+of\s+(\d+)\s*/\s*(\d+)", low)
     if m_f_nd:
         num, den = m_f_nd.group(1), m_f_nd.group(2)
-        return IcseResult(True, "maths", {"numerator": num, "denominator": den}, f"In **`{num}/{den}`**: **numerator** = `{num}`, **denominator** = `{den}`.", ["Top number = numerator (parts taken); bottom number = denominator (equal parts total)."], "fractions")
+        return MathsResult(True, "maths", {"numerator": num, "denominator": den}, f"In **`{num}/{den}`**: **numerator** = `{num}`, **denominator** = `{den}`.", ["Top number = numerator (parts taken); bottom number = denominator (equal parts total)."], "fractions")
 
     m_f_simp = re.search(r"\b(?:simplify|reduce|lowest\s+term(?:s)?\s+of)\s+(\d+)\s*/\s*(\d+)", low)
     if m_f_simp:
         a, b = int(m_f_simp.group(1)), int(m_f_simp.group(2))
         if b == 0:
-            return IcseResult(False, "division_by_zero", None, "Denominator cannot be zero.", [], "fractions", recomputed_ok=False)
+            return MathsResult(False, "division_by_zero", None, "Denominator cannot be zero.", [], "fractions", recomputed_ok=False)
         g = math.gcd(a, b)
-        return IcseResult(True, "maths", {"result": f"{a//g}/{b//g}"}, f"Simplified **`{a}/{b}`** = **`{a//g}/{b//g}`**.", [f"`GCD({a}, {b}) = {g}`", f"Divide top & bottom by `{g}`: `{a}÷{g} / {b}÷{g}` = **`{a//g}/{b//g}`**."], "fractions")
+        return MathsResult(True, "maths", {"result": f"{a//g}/{b//g}"}, f"Simplified **`{a}/{b}`** = **`{a//g}/{b//g}`**.", [f"`GCD({a}, {b}) = {g}`", f"Divide top & bottom by `{g}`: `{a}÷{g} / {b}÷{g}` = **`{a//g}/{b//g}`**."], "fractions")
 
     m_f_of = re.search(r"\b(\d+)\s*/\s*(\d+)\s+of\s+(\d+(?:\.\d+)?)", low)
     if m_f_of:
@@ -422,7 +422,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         if b != 0:
             res = Fraction(a, b) * total  # type: ignore[assignment]
             fv = str(int(res)) if res.denominator == 1 else f"{float(res):.4f}".rstrip("0").rstrip(".")
-            return IcseResult(True, "maths", {"result": fv}, f"`{a}/{b}` of `{total}` = **`{fv}`**.", [f"Divide `{total}` by `{b}` = `{float(total/b):g}`", f"Multiply by `{a}` → **`{fv}`**."], "fractions")
+            return MathsResult(True, "maths", {"result": fv}, f"`{a}/{b}` of `{total}` = **`{fv}`**.", [f"Divide `{total}` by `{b}` = `{float(total/b):g}`", f"Multiply by `{a}` → **`{fv}`**."], "fractions")
 
     m_f_cmp = re.search(r"\b(?:compare|which\s+(?:fraction\s+)?is\s+(?:bigger|larger|greater|smaller)|is)\s+(\d+)\s*/\s*(\d+)\s+(?:and|or|greater\s+than|bigger\s+than|smaller\s+than|less\s+than)\s+(\d+)\s*/\s*(\d+)", low)
     if m_f_cmp:
@@ -440,7 +440,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
                 mname = "lcm"
             winner = f"{a}/{b}" if f1 > f2 else (f"{c}/{d}" if f2 > f1 else "equal")
             ans = f"**`{a}/{b} {sym} {c}/{d}`**" + (f" (**`{winner}`** is bigger)." if winner != "equal" else " (both are equal).")
-            return IcseResult(True, "maths", {"result": winner}, ans, steps, mname)
+            return MathsResult(True, "maths", {"result": winner}, ans, steps, mname)
 
     m_f_op = re.search(r"^\s*(?:(?:add|sum\s+of)\s+(\d+)\s*/\s*(\d+)\s+(?:and|\+)\s+(\d+)\s*/\s*(\d+)|(?:subtract|take\s+away)\s+(\d+)\s*/\s*(\d+)\s+from\s+(\d+)\s*/\s*(\d+)|multiply\s+(\d+)\s*/\s*(\d+)\s+(?:by|and|\*)\s+(\d+)\s*/\s*(\d+)|(?:calculate|solve)?\s*(\d+)\s*/\s*(\d+)\s*([+\-*])\s*(\d+)\s*/\s*(\d+))\s*[?.!]*$", low)
     if m_f_op:
@@ -454,7 +454,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         else:
             a, b, op, c, d = int(m_f_op.group(13)), int(m_f_op.group(14)), m_f_op.group(15), int(m_f_op.group(16)), int(m_f_op.group(17))
         if b == 0 or d == 0:
-            return IcseResult(False, "division_by_zero", None, "Denominator cannot be zero.", [], "fractions", recomputed_ok=False)
+            return MathsResult(False, "division_by_zero", None, "Denominator cannot be zero.", [], "fractions", recomputed_ok=False)
         f1, f2 = Fraction(a, b), Fraction(c, d)
         res = f1 + f2 if op == "+" else (f1 - f2 if op == "-" else f1 * f2)  # type: ignore[assignment]
         lc = math.lcm(b, d)
@@ -464,7 +464,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
             steps = [f"`LCM({b}, {d}) = {lc}`", f"`{a}/{b} = {na}/{lc}`, `{c}/{d} = {nc}/{lc}`", f"`({na} {op} {nc}) / {lc}` = `{nr}/{lc}` = **`{res}`**"]
         else:
             steps = [f"Multiply numerators & denominators: `({a}×{c})/({b}×{d}) = {a*c}/{b*d}` = **`{res}`**"]
-        return IcseResult(True, "maths", {"result": str(res)}, f"`{a}/{b} {op} {c}/{d}` = **`{res}`**.", steps, "lcm" if op in "+-" else "formula")
+        return MathsResult(True, "maths", {"result": str(res)}, f"`{a}/{b} {op} {c}/{d}` = **`{res}`**.", steps, "lcm" if op in "+-" else "formula")
 
     # 7. Number pattern ("2, 5, 8, 11, ?" or "20, 17, 14, ?")
     m_pat = re.search(r"((?:-?\d+\s*,\s*){2,}-?\d+)\s*,\s*\?", low)
@@ -474,12 +474,12 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         if len(set(diffs)) == 1:
             d = diffs[0]
             nxt = nums[-1] + d
-            return IcseResult(True, "maths", {"result": str(nxt)}, f"Next number in the pattern is **`{nxt}`**.", [f"Constant difference between terms: `{d:+d}`.", f"`{nums[-1]} + ({d})` = **`{nxt}`**."], "pattern")
+            return MathsResult(True, "maths", {"result": str(nxt)}, f"Next number in the pattern is **`{nxt}`**.", [f"Constant difference between terms: `{d:+d}`.", f"`{nums[-1]} + ({d})` = **`{nxt}`**."], "pattern")
         ratios = [nums[i + 1] / nums[i] for i in range(len(nums) - 1) if nums[i] != 0]
         if len(ratios) == len(nums) - 1 and len(set(ratios)) == 1:
             r = ratios[0]
             nxt = int(round(nums[-1] * r))
-            return IcseResult(True, "maths", {"result": str(nxt)}, f"Next number in the pattern is **`{nxt}`**.", [f"Constant multiplier: `× {r:g}`.", f"`{nums[-1]} × {r:g}` = **`{nxt}`**."], "pattern")
+            return MathsResult(True, "maths", {"result": str(nxt)}, f"Next number in the pattern is **`{nxt}`**.", [f"Constant multiplier: `× {r:g}`.", f"`{nums[-1]} × {r:g}` = **`{nxt}`**."], "pattern")
 
     # 7b. Multiplication table ("table of 7") & missing geometry (perimeter of rectangle, area of square)
     m_tbl = re.search(r"\b(?:multiplication\s+)?table\s+(?:of|for)\s+(\d+)(?:\s+up\s+to\s+(\d+))?\b", low)
@@ -487,56 +487,56 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         n = int(m_tbl.group(1))
         upto = min(int(m_tbl.group(2) or 10), 20)
         lines = [f"`{n} × {i} = {n * i}`" for i in range(1, upto + 1)]
-        return IcseResult(True, "maths", {"result": str(n * upto)}, f"**Table of {n}:** " + ", ".join(lines), lines, "formula")
+        return MathsResult(True, "maths", {"result": str(n * upto)}, f"**Table of {n}:** " + ", ".join(lines), lines, "formula")
 
     m_prect = re.search(r"\bperimeter\s+of\s+(?:a\s+)?rectangle\s+(?:(?:with\s+)?length\s+)?([+-]?\d+(?:\.\d+)?)\s+(?:by|x|\*|and\s+(?:breadth|width))\s+([+-]?\d+(?:\.\d+)?)", low)
     if m_prect:
         l_v, w_v = Fraction(m_prect.group(1)), Fraction(m_prect.group(2))
         per = 2 * (l_v + w_v)
         pv = str(int(per)) if per.denominator == 1 else f"{float(per):g}"
-        return IcseResult(True, "maths", {"result": pv}, f"Perimeter of rectangle (`{float(l_v):g} × {float(w_v):g}`) = **`{pv}`**.", [f"Formula: `2 × (length + breadth)` = `2 × ({float(l_v):g} + {float(w_v):g})` = **`{pv}`**."], "formula")
+        return MathsResult(True, "maths", {"result": pv}, f"Perimeter of rectangle (`{float(l_v):g} × {float(w_v):g}`) = **`{pv}`**.", [f"Formula: `2 × (length + breadth)` = `2 × ({float(l_v):g} + {float(w_v):g})` = **`{pv}`**."], "formula")
 
     m_asq = re.search(r"\barea\s+of\s+(?:a\s+)?square\s+(?:with\s+side|of\s+side|side)\s+([+-]?\d+(?:\.\d+)?)", low)
     if m_asq:
         s_v = Fraction(m_asq.group(1))
         ar = s_v * s_v
         av = str(int(ar)) if ar.denominator == 1 else f"{float(ar):g}"
-        return IcseResult(True, "maths", {"result": av}, f"Area of square (side `{float(s_v):g}`) = **`{av}`**.", [f"Formula: `side × side` = `{float(s_v):g} × {float(s_v):g}` = **`{av}`**."], "formula")
+        return MathsResult(True, "maths", {"result": av}, f"Area of square (side `{float(s_v):g}`) = **`{av}`**.", [f"Formula: `side × side` = `{float(s_v):g} × {float(s_v):g}` = **`{av}`**."], "formula")
 
     # 8. 2D & 3D Shapes
     for shape, info in _SHAPES_2D.items():
         if re.search(rf"\b(?:sides|corners|vertices)\b.*\b{shape}\b|\b{shape}\b.*\b(?:sides|corners|vertices)\b", low):
-            return IcseResult(True, "maths", {"sides": info["sides"], "corners": info["corners"]}, f"A **{shape}** has **{info['sides']}** sides and **{info['corners']}** corners.", [str(info["note"])], "geometry")
+            return MathsResult(True, "maths", {"sides": info["sides"], "corners": info["corners"]}, f"A **{shape}** has **{info['sides']}** sides and **{info['corners']}** corners.", [str(info["note"])], "geometry")
     for shape, info in _SHAPES_3D.items():  # type: ignore[assignment]
         if re.search(rf"\b(?:faces|edges|vertices|corners)\b.*\b{shape}\b|\b{shape}\b.*\b(?:faces|edges|vertices|corners)\b", low):
-            return IcseResult(True, "maths", dict(info), f"A **{shape}** has **{info['faces']} faces**, **{info['edges']} edges**, and **{info['vertices']} vertices**.", ["Count flat/curved surfaces (faces), line segments (edges), and corner points (vertices)."], "geometry")
+            return MathsResult(True, "maths", dict(info), f"A **{shape}** has **{info['faces']} faces**, **{info['edges']} edges**, and **{info['vertices']} vertices**.", ["Count flat/curved surfaces (faces), line segments (edges), and corner points (vertices)."], "geometry")
 
     # 9. Money (rupees/paise conversion, compound money, add/sub ₹, change left)
     m_crp = re.search(r"\b(?:convert\s+)?(\d+)\s*(?:rupees?|rs\.?)\s+(?:and\s+)?(\d+)\s*paise\s+(?:to|in|into)\s+paise\b", low)
     if m_crp:
         rs_i, p_i = int(m_crp.group(1)), int(m_crp.group(2))
         tot_p = rs_i * 100 + p_i
-        return IcseResult(True, "maths", {"result": str(tot_p)}, f"**₹{rs_i}.{p_i:02d}** = **`{tot_p}` paise**.", [f"`{rs_i} × 100 = {rs_i*100}` paise, plus `{p_i}` paise = **`{tot_p}` paise**."], "formula")
+        return MathsResult(True, "maths", {"result": str(tot_p)}, f"**₹{rs_i}.{p_i:02d}** = **`{tot_p}` paise**.", [f"`{rs_i} × 100 = {rs_i*100}` paise, plus `{p_i}` paise = **`{tot_p}` paise**."], "formula")
     m_rp = re.search(r"\b(?:convert\s+)?(\d+(?:\.\d+)?)\s*(?:rupees?|rs\.?|₹)\s+(?:to|in|into)\s+paise\b", low)
     if m_rp:
         rs = Fraction(m_rp.group(1))
         paise = int(round(float(rs * 100)))
-        return IcseResult(True, "maths", {"result": str(paise)}, f"**₹{rs}** = **`{paise}` paise**.", [f"`1 rupee = 100 paise` → `{rs} × 100 = {paise}` paise."], "formula")
+        return MathsResult(True, "maths", {"result": str(paise)}, f"**₹{rs}** = **`{paise}` paise**.", [f"`1 rupee = 100 paise` → `{rs} × 100 = {paise}` paise."], "formula")
     m_pr = re.search(r"\b(?:convert\s+)?(\d+)\s+paise\s+(?:to|in|into)\s+(?:rupees?|rs\.?)\b", low)
     if m_pr:
         p = int(m_pr.group(1))
-        return IcseResult(True, "maths", {"result": f"{p/100:.2f}"}, f"**`{p}` paise** = **`₹{p/100:.2f}`**.", [f"`100 paise = ₹1` → `{p} ÷ 100 = ₹{p/100:.2f}`."], "formula")
+        return MathsResult(True, "maths", {"result": f"{p/100:.2f}"}, f"**`{p}` paise** = **`₹{p/100:.2f}`**.", [f"`100 paise = ₹1` → `{p} ÷ 100 = ₹{p/100:.2f}`."], "formula")
     m_chg = re.search(r"(?:bought|cost|price|spent).*?(?:₹|rs\.?\s*)(\d+(?:\.\d+)?).*?(?:gave|paid).*?(?:₹|rs\.?\s*)(\d+(?:\.\d+)?).*?(?:change|left|back)", low)
     if m_chg:
         cost, paid = Fraction(m_chg.group(1)), Fraction(m_chg.group(2))
         diff = float(paid - cost)
-        return IcseResult(True, "maths", {"result": f"{diff:.2f}".rstrip("0").rstrip(".")}, f"Change left = **`₹{diff:.2f}`**.", [f"Paid `₹{float(paid):.2f}` − Cost `₹{float(cost):.2f}` = **`₹{diff:.2f}`**."], "column")
+        return MathsResult(True, "maths", {"result": f"{diff:.2f}".rstrip("0").rstrip(".")}, f"Change left = **`₹{diff:.2f}`**.", [f"Paid `₹{float(paid):.2f}` − Cost `₹{float(cost):.2f}` = **`₹{diff:.2f}`**."], "column")
     m_each = re.search(r"\b(\d+)\s+(?:[a-z]+\s+){0,3}(?:at|for|cost(?:s|ing)?)\s+(?:₹|rs\.?\s*)?(\d+(?:\.\d+)?)\s*(?:rupees?|rs\.?)?\s+each\b", low)
     if m_each:
         qty, price = Fraction(m_each.group(1)), Fraction(m_each.group(2))
         tot = float(qty * price)  # type: ignore[assignment]
         tv = f"{tot:.2f}".rstrip("0").rstrip(".")
-        return IcseResult(True, "maths", {"result": tv}, f"Total cost = **`₹{tv}`**.", [f"`{float(qty):g} items × ₹{float(price):g} each` = **`₹{tv}`**."], "formula")
+        return MathsResult(True, "maths", {"result": tv}, f"Total cost = **`₹{tv}`**.", [f"`{float(qty):g} items × ₹{float(price):g} each` = **`₹{tv}`**."], "formula")
 
     # 10. Unitary method ("3 pens cost 12, cost of 7 pens?")
     m_uni = re.search(r"\b(\d+)\s+([a-z]+)\s+(?:cost|weigh|hold|have)\s+(?:₹|rs\.?\s*)?(\d+(?:\.\d+)?)\b.*?\b(\d+)\s+\2\b", low)
@@ -546,7 +546,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
             unit = c1 / q1
             total = unit * q2  # type: ignore[assignment]
             tv = f"{total:.4f}".rstrip("0").rstrip(".")
-            return IcseResult(True, "maths", {"result": tv}, f"**{q2} {item}** cost **`{tv}`**.", [f"Cost of **1** {item.rstrip('s')}: `{c1:g} ÷ {q1}` = **`{unit:g}`**", f"Cost of **{q2}** {item}: `{unit:g} × {q2}` = **`{tv}`**"], "unitary")
+            return MathsResult(True, "maths", {"result": tv}, f"**{q2} {item}** cost **`{tv}`**.", [f"Cost of **1** {item.rstrip('s')}: `{c1:g} ÷ {q1}` = **`{unit:g}`**", f"Cost of **{q2}** {item}: `{unit:g} × {q2}` = **`{tv}`**"], "unitary")
 
     # 11. Time & Calendar (leap year, conversions, AM/PM)
     m_leap = re.search(r"\bis\s+(\d{3,4})\s+(?:a\s+)?leap\s+year\b", low)
@@ -554,18 +554,18 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         y = int(m_leap.group(1))
         is_lp = (y % 4 == 0 and y % 100 != 0) or (y % 400 == 0)
         reason = f"`{y}` is divisible by `400`" if y % 400 == 0 else (f"`{y}` is divisible by `100` but not `400`" if y % 100 == 0 else (f"`{y}` is divisible by `4`" if y % 4 == 0 else f"`{y}` is not divisible by `4`"))
-        return IcseResult(True, "maths", {"result": str(is_lp)}, f"**{y}** is **{'a leap year' if is_lp else 'not a leap year'}**.", [reason + f" → **{is_lp}**."], "formula")
+        return MathsResult(True, "maths", {"result": str(is_lp)}, f"**{y}** is **{'a leap year' if is_lp else 'not a leap year'}**.", [reason + f" → **{is_lp}**."], "formula")
 
     m_hm = re.search(r"\b(\d+)\s+hours?\s+(\d+)\s+minutes?\s+(?:to|in)\s+minutes?\b", low)
     if m_hm:
         h, m = int(m_hm.group(1)), int(m_hm.group(2))
         tot = h * 60 + m
-        return IcseResult(True, "maths", {"result": str(tot)}, f"`{h} hr {m} min` = **`{tot}` minutes**.", [f"`{h} × 60 = {h*60}` minutes", f"`{h*60} + {m}` = **`{tot}` minutes**"], "formula")
+        return MathsResult(True, "maths", {"result": str(tot)}, f"`{h} hr {m} min` = **`{tot}` minutes**.", [f"`{h} × 60 = {h*60}` minutes", f"`{h*60} + {m}` = **`{tot}` minutes**"], "formula")
     m_m2h = re.search(r"\b(\d+)\s+minutes?\s+(?:to|in)\s+hours?(?:\s+and\s+minutes?)?\b", low)
     if m_m2h:
         mins = int(m_m2h.group(1))
         h, m = divmod(mins, 60)
-        return IcseResult(True, "maths", {"result": f"{h}h {m}m"}, f"`{mins}` minutes = **`{h}` hour(s) `{m}` minute(s)**.", [f"`{mins} ÷ 60` = quotient **{h}**, remainder **{m}**."], "long_division")
+        return MathsResult(True, "maths", {"result": f"{h}h {m}m"}, f"`{mins}` minutes = **`{h}` hour(s) `{m}` minute(s)**.", [f"`{mins} ÷ 60` = quotient **{h}**, remainder **{m}**."], "long_division")
     m_tconv = re.search(r"\b(?:how\s+many\s+)?(minutes?|seconds?|hours?|days?|weeks?|months?)\s+(?:are\s+there\s+)?in\s+(\d+)\s+(hours?|minutes?|days?|weeks?|years?)\b", low)
     if m_tconv:
         dst, n, src = m_tconv.group(1).rstrip("s"), int(m_tconv.group(2)), m_tconv.group(3).rstrip("s")
@@ -575,11 +575,11 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         }
         if (src, dst) in factors:
             res = n * factors[(src, dst)]
-            return IcseResult(True, "maths", {"result": str(res)}, f"There are **`{res}` {dst}s** in **{n} {src}(s)**.", [f"`1 {src} = {factors[(src, dst)]} {dst}s` → `{n} × {factors[(src, dst)]} = {res}`."], "formula")
+            return MathsResult(True, "maths", {"result": str(res)}, f"There are **`{res}` {dst}s** in **{n} {src}(s)**.", [f"`1 {src} = {factors[(src, dst)]} {dst}s` → `{n} × {factors[(src, dst)]} = {res}`."], "formula")
         if (dst, src) in factors:
             res = n / factors[(dst, src)]  # type: ignore[assignment]
             rv = f"{res:g}"
-            return IcseResult(True, "maths", {"result": rv}, f"There are **`{rv}` {dst}s** in **{n} {src}(s)**.", [f"`{n} ÷ {factors[(dst, src)]}` = **`{rv}`**."], "formula")
+            return MathsResult(True, "maths", {"result": rv}, f"There are **`{rv}` {dst}s** in **{n} {src}(s)**.", [f"`{n} ÷ {factors[(dst, src)]}` = **`{rv}`**."], "formula")
 
     m_after = re.search(r"\b(\d+)\s+hours?(?:\s+(\d+)\s+minutes?)?\s+(after|before)\s+(\d{1,2}(?::\d{2})?)\s*(am|pm)?\b", low)
     if m_after:
@@ -587,7 +587,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         base_m = _parse_clock(clock_s, ap)
         delta = dh * 60 + dm
         res_m = base_m + delta if direction == "after" else base_m - delta
-        return IcseResult(True, "maths", {"result": _fmt_clock(res_m)}, f"{dh} hr{' ' + str(dm) + ' min' if dm else ''} {direction} `{_fmt_clock(base_m)}` is **`{_fmt_clock(res_m)}`**.", [f"Start at `{_fmt_clock(base_m)}` and {'add' if direction=='after' else 'subtract'} `{delta}` minutes → **`{_fmt_clock(res_m)}`**."], "formula")
+        return MathsResult(True, "maths", {"result": _fmt_clock(res_m)}, f"{dh} hr{' ' + str(dm) + ' min' if dm else ''} {direction} `{_fmt_clock(base_m)}` is **`{_fmt_clock(res_m)}`**.", [f"Start at `{_fmt_clock(base_m)}` and {'add' if direction=='after' else 'subtract'} `{delta}` minutes → **`{_fmt_clock(res_m)}`**."], "formula")
 
     m_dur = re.search(r"\b(?:duration|elapsed\s+time|time\s+elapsed|how\s+long|time)\s+(?:between|from)\s+(\d{1,2}:\d{2})\s*(am|pm)?\s+(?:and|to)\s+(\d{1,2}:\d{2})\s*(am|pm)?\b", low)
     if m_dur:
@@ -595,38 +595,38 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         t2 = _parse_clock(m_dur.group(3), m_dur.group(4))
         diff = (t2 - t1) % 1440
         dh, dm = divmod(diff, 60)
-        return IcseResult(True, "maths", {"result": f"{dh}h {dm}m"}, f"Duration from `{_fmt_clock(t1)}` to `{_fmt_clock(t2)}` is **`{dh}` hour(s) `{dm}` minute(s)** (`{diff}` min).", [f"`{_fmt_clock(t1)}` = `{t1}` min past midnight; `{_fmt_clock(t2)}` = `{t2}` min.", f"Difference = `{diff}` min = **`{dh} hr {dm} min`**."], "formula")
+        return MathsResult(True, "maths", {"result": f"{dh}h {dm}m"}, f"Duration from `{_fmt_clock(t1)}` to `{_fmt_clock(t2)}` is **`{dh}` hour(s) `{dm}` minute(s)** (`{diff}` min).", [f"`{_fmt_clock(t1)}` = `{t1}` min past midnight; `{_fmt_clock(t2)}` = `{t2}` min.", f"Difference = `{diff}` min = **`{dh} hr {dm} min`**."], "formula")
 
     # 12. Compound measurement conversions (km+m, m+cm, cm+mm, kg+g, L+ml)
     m_ckm = re.search(r"\b(\d+)\s*km\s+(\d+)\s*m\s+(?:to|in)\s*(?:m|meters?|metres?)\b", low)
     if m_ckm:
         km, m = int(m_ckm.group(1)), int(m_ckm.group(2))
         tot = km * 1000 + m
-        return IcseResult(True, "maths", {"result": str(tot)}, f"`{km} km {m} m` = **`{tot}` m**.", [f"`{km} × 1000 = {km*1000} m`, plus `{m} m` = **`{tot} m`**."], "formula")
+        return MathsResult(True, "maths", {"result": str(tot)}, f"`{km} km {m} m` = **`{tot}` m**.", [f"`{km} × 1000 = {km*1000} m`, plus `{m} m` = **`{tot} m`**."], "formula")
     m_cm = re.search(r"\b(\d+)\s*(?:m|meters?|metres?)\s+(\d+)\s*cm\s+(?:to|in)\s*(?:cm|centimeters?|centimetres?)\b", low)
     if m_cm:
         m, cm = int(m_cm.group(1)), int(m_cm.group(2))
         tot = m * 100 + cm
-        return IcseResult(True, "maths", {"result": str(tot)}, f"`{m} m {cm} cm` = **`{tot}` cm**.", [f"`{m} × 100 = {m*100} cm`, plus `{cm} cm` = **`{tot} cm`**."], "formula")
+        return MathsResult(True, "maths", {"result": str(tot)}, f"`{m} m {cm} cm` = **`{tot}` cm**.", [f"`{m} × 100 = {m*100} cm`, plus `{cm} cm` = **`{tot} cm`**."], "formula")
     m_cmm = re.search(r"\b(\d+)\s*cm\s+(\d+)\s*mm\s+(?:to|in)\s*(?:mm|millimeters?|millimetres?)\b", low)
     if m_cmm:
         cm, mm = int(m_cmm.group(1)), int(m_cmm.group(2))
         tot = cm * 10 + mm
-        return IcseResult(True, "maths", {"result": str(tot)}, f"`{cm} cm {mm} mm` = **`{tot}` mm**.", [f"`{cm} × 10 = {cm*10} mm`, plus `{mm} mm` = **`{tot} mm`**."], "formula")
+        return MathsResult(True, "maths", {"result": str(tot)}, f"`{cm} cm {mm} mm` = **`{tot}` mm**.", [f"`{cm} × 10 = {cm*10} mm`, plus `{mm} mm` = **`{tot} mm`**."], "formula")
     m_ckg = re.search(r"\b(\d+)\s*kg\s+(\d+)\s*g\s+(?:to|in)\s*(?:g|grams?)\b", low)
     if m_ckg:
         kg, g = int(m_ckg.group(1)), int(m_ckg.group(2))
         tot = kg * 1000 + g
-        return IcseResult(True, "maths", {"result": str(tot)}, f"`{kg} kg {g} g` = **`{tot}` g**.", [f"`{kg} × 1000 = {kg*1000} g`, plus `{g} g` = **`{tot} g`**."], "formula")
+        return MathsResult(True, "maths", {"result": str(tot)}, f"`{kg} kg {g} g` = **`{tot}` g**.", [f"`{kg} × 1000 = {kg*1000} g`, plus `{g} g` = **`{tot} g`**."], "formula")
     m_cl = re.search(r"\b(\d+(?:\.\d+)?)\s*(?:l|litres?|liters?)\s+(?:to|in)\s*(?:ml|millilitres?|milliliters?)\b", low)
     if m_cl:
         lit = float(m_cl.group(1))
         ml = int(round(lit * 1000))
-        return IcseResult(True, "maths", {"result": str(ml)}, f"`{lit:g} L` = **`{ml}` ml**.", [f"`1 L = 1000 ml` → `{lit:g} × 1000 = {ml} ml`."], "formula")
+        return MathsResult(True, "maths", {"result": str(ml)}, f"`{lit:g} L` = **`{ml}` ml**.", [f"`1 L = 1000 ml` → `{lit:g} × 1000 = {ml} ml`."], "formula")
     m_ml = re.search(r"\b(\d+)\s*(?:ml|millilitres?|milliliters?)\s+(?:to|in)\s*(?:l|litres?|liters?)\b", low)
     if m_ml:
         ml = int(m_ml.group(1))
-        return IcseResult(True, "maths", {"result": f"{ml/1000:g}"}, f"`{ml} ml` = **`{ml/1000:g}` L**.", [f"`1000 ml = 1 L` → `{ml} ÷ 1000 = {ml/1000:g} L`."], "formula")
+        return MathsResult(True, "maths", {"result": f"{ml/1000:g}"}, f"`{ml} ml` = **`{ml/1000:g}` L**.", [f"`1000 ml = 1 L` → `{ml} ÷ 1000 = {ml/1000:g} L`."], "formula")
 
     # 13. Natural comparison / ordering word questions
     m_cmp_q = re.search(r"\b(?:is|which\s+is\s+(?:bigger|greater|larger|smaller))\s+([+-]?\d+(?:\.\d+)?)\s+(greater\s+than|bigger\s+than|larger\s+than|less\s+than|smaller\s+than|equal\s+to|or)\s+([+-]?\d+(?:\.\d+)?)", low)
@@ -636,9 +636,9 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
             want_small = "smaller" in low
             res = min(a, b) if want_small else max(a, b)
             rv = f"{res:g}"
-            return IcseResult(True, "maths", {"result": rv}, f"**`{rv}`** is {'smaller' if want_small else 'bigger'}.", [f"Compare `{a:g}` and `{b:g}` → **`{a:g} {'<' if a<b else ('>' if a>b else '=')} {b:g}`**."], "comparison")
+            return MathsResult(True, "maths", {"result": rv}, f"**`{rv}`** is {'smaller' if want_small else 'bigger'}.", [f"Compare `{a:g}` and `{b:g}` → **`{a:g} {'<' if a<b else ('>' if a>b else '=')} {b:g}`**."], "comparison")
         ok_rel = (a > b) if any(k in rel for k in ("greater", "bigger", "larger")) else ((a < b) if any(k in rel for k in ("less", "smaller")) else (a == b))
-        return IcseResult(True, "maths", {"result": str(ok_rel)}, f"**{'Yes' if ok_rel else 'No'}** (`{a:g} {'<' if a<b else ('>' if a>b else '=')} {b:g}`).", [f"Compare `{a:g}` vs `{b:g}` directly → **{ok_rel}**."], "comparison")
+        return MathsResult(True, "maths", {"result": str(ok_rel)}, f"**{'Yes' if ok_rel else 'No'}** (`{a:g} {'<' if a<b else ('>' if a>b else '=')} {b:g}`).", [f"Compare `{a:g}` vs `{b:g}` directly → **{ok_rel}**."], "comparison")
 
     # 13b. Mental-math keywords ("half of 18", "quarter of 20", "double of 14", "triple of 7")
     m_kw = re.search(r"\b(half|one[\s\-]half|quarter|one[\s\-]fourth|double|twice|triple|thrice)\s+(?:of\s+)?([+-]?\d+(?:\.\d+)?)\b", low)
@@ -649,7 +649,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         res = num * mult_map[kw]  # type: ignore[assignment]
         rv = str(int(res)) if res.denominator == 1 else f"{float(res):.4f}".rstrip("0").rstrip(".")
         op_desc = f"`{num_s} ÷ {mult_map[kw].denominator}`" if mult_map[kw].numerator == 1 else f"`{num_s} × {mult_map[kw].numerator}`"
-        return IcseResult(True, "maths", {"result": rv}, f"**{kw.title()} of `{num_s}`** = **`{rv}`**.", [f"{op_desc} = **`{rv}`**."], "mental")
+        return MathsResult(True, "maths", {"result": rv}, f"**{kw.title()} of `{num_s}`** = **`{rv}`**.", [f"{op_desc} = **`{rv}`**."], "mental")
 
     # 14. Direct arithmetic verbs ("add 25 and 17", "add ₹12.50 and ₹7.75", "subtract 18 from 50", "difference between 42 and 15", "multiply 14 by 6", "share 48 equally among 6")
     m_diff = re.search(r"\b(?:difference\s+between\s+([+-]?\d+(?:\.\d+)?)\s+and\s+([+-]?\d+(?:\.\d+)?)|how\s+many\s+more\s+is\s+([+-]?\d+(?:\.\d+)?)\s+than\s+([+-]?\d+(?:\.\d+)?))\b", low)
@@ -662,7 +662,7 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         steps = column_sub_steps(int(hi), int(lo)) if hi.denominator == 1 and lo.denominator == 1 else [f"`{float(hi):g} - {float(lo):g}` = **`{dv}`**"]
         if prefs.method == "check":
             steps.append(f"Check: `{dv} + {float(lo):g} = {float(hi):g}`.")
-        return IcseResult(True, "maths", {"result": dv}, f"Difference = **`{dv}`**.", steps, prefs.method if prefs.method != "auto" else "column")
+        return MathsResult(True, "maths", {"result": dv}, f"Difference = **`{dv}`**.", steps, prefs.method if prefs.method != "auto" else "column")
 
     m_add = re.search(r"\b(?:add|sum\s+of)\s+(₹|rs\.?\s*)?(\d+(?:\.\d+)?)\s+(?:and|to|\+)\s+(?:₹|rs\.?\s*)?(\d+(?:\.\d+)?)\b", low)
     if m_add:
@@ -678,10 +678,10 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
                 steps = column_add_steps(a, b) + [f"**Check (reverse subtraction):** `{res} - {b} = {a}` ✓"]
             else:
                 steps = column_add_steps(a, b)
-            return IcseResult(True, "maths", {"result": str(res)}, f"`{a} + {b}` = **`{res}`**.", steps, prefs.method if prefs.method != "auto" else "column")
+            return MathsResult(True, "maths", {"result": str(res)}, f"`{a} + {b}` = **`{res}`**.", steps, prefs.method if prefs.method != "auto" else "column")
         fmt_v = f"{float(res_f):.2f}" if is_money else f"{float(res_f):g}"
         pref_sym = "₹" if is_money else ""
-        return IcseResult(True, "maths", {"result": fmt_v}, f"`{pref_sym}{m_add.group(2)} + {pref_sym}{m_add.group(3)}` = **`{pref_sym}{fmt_v}`**.", [f"Align decimal points and add → **`{pref_sym}{fmt_v}`**."], prefs.method if prefs.method != "auto" else "column")
+        return MathsResult(True, "maths", {"result": fmt_v}, f"`{pref_sym}{m_add.group(2)} + {pref_sym}{m_add.group(3)}` = **`{pref_sym}{fmt_v}`**.", [f"Align decimal points and add → **`{pref_sym}{fmt_v}`**."], prefs.method if prefs.method != "auto" else "column")
 
     m_sub = re.search(r"\b(?:subtract|take\s+away)\s+(₹|rs\.?\s*)?(\d+(?:\.\d+)?)\s+from\s+(?:₹|rs\.?\s*)?(\d+(?:\.\d+)?)\b", low)
     if m_sub:
@@ -697,10 +697,10 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
                 steps = column_sub_steps(a, b) + [f"**Check (reverse addition):** `{res} + {b} = {a}` ✓"]
             else:
                 steps = column_sub_steps(a, b)
-            return IcseResult(True, "maths", {"result": str(res)}, f"`{a} - {b}` = **`{res}`**.", steps, prefs.method if prefs.method != "auto" else "column")
+            return MathsResult(True, "maths", {"result": str(res)}, f"`{a} - {b}` = **`{res}`**.", steps, prefs.method if prefs.method != "auto" else "column")
         fmt_v = f"{float(res_f):.2f}" if is_money else f"{float(res_f):g}"
         pref_sym = "₹" if is_money else ""
-        return IcseResult(True, "maths", {"result": fmt_v}, f"`{pref_sym}{m_sub.group(3)} - {pref_sym}{m_sub.group(2)}` = **`{pref_sym}{fmt_v}`**.", [f"Align decimal points and subtract → **`{pref_sym}{fmt_v}`**."], prefs.method if prefs.method != "auto" else "column")
+        return MathsResult(True, "maths", {"result": fmt_v}, f"`{pref_sym}{m_sub.group(3)} - {pref_sym}{m_sub.group(2)}` = **`{pref_sym}{fmt_v}`**.", [f"Align decimal points and subtract → **`{pref_sym}{fmt_v}`**."], prefs.method if prefs.method != "auto" else "column")
 
     m_mul = re.search(r"\b(?:multiply|product\s+of)\s+(\d+)\s+(?:by|and|with)\s+(\d+)\b", low)
     if m_mul:
@@ -709,24 +709,24 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
         steps = distributive_mul_steps(a, b)
         if prefs.method == "check" and b != 0:
             steps.append(f"**Check (reverse division):** `{res} ÷ {b} = {a}` ✓")
-        return IcseResult(True, "maths", {"result": str(res)}, f"`{a} × {b}` = **`{res}`**.", steps, prefs.method if prefs.method != "auto" else "distributive")
+        return MathsResult(True, "maths", {"result": str(res)}, f"`{a} × {b}` = **`{res}`**.", steps, prefs.method if prefs.method != "auto" else "distributive")
 
     m_share = re.search(r"\b(?:share|divide|distribute)\s+(\d+)\s+[a-z\s]{0,25}?(?:equally\s+)?(?:among|between|into|by)\s+(\d+)|\b(\d+)\s+[a-z\s]{0,20}?(?:shared|divided|distributed)\s+(?:equally\s+)?(?:among|between|into)\s+(\d+)", low)
     if m_share:
         a = int(m_share.group(1) or m_share.group(3))
         b = int(m_share.group(2) or m_share.group(4))
         if b == 0:
-            return IcseResult(False, "division_by_zero", None, "Cannot divide by zero.", [], "long_division", recomputed_ok=False)
+            return MathsResult(False, "division_by_zero", None, "Cannot divide by zero.", [], "long_division", recomputed_ok=False)
         q, r = divmod(a, b)
         ans = f"Each gets **`{q}`**" + (f" (with **`{r}`** left over)." if r else ".")
-        return IcseResult(True, "maths", {"result": str(q), "remainder": str(r)}, ans, long_div_steps(a, b), "long_division")
+        return MathsResult(True, "maths", {"result": str(q), "remainder": str(r)}, ans, long_div_steps(a, b), "long_division")
 
     # 15. General story word problems ("Riya has 15 apples and bought 8 more", "basket had 24 apples, 9 were eaten, how many left?", multi-step!)
     m_boxes = re.search(r"\b(\d+)\s+(?:boxes|packets|bags|groups|rows|baskets|trays|crates)\b.*?\b(\d+)\s+([a-z]+)\s+(?:in\s+)?each(?:\s+(?:box|packet|bag|group|row|basket|tray|crate))?\b", low)
     if m_boxes:
         groups, per, item = int(m_boxes.group(1)), int(m_boxes.group(2)), m_boxes.group(3)  # type: ignore[assignment]
         tot = groups * per  # type: ignore[assignment]
-        return IcseResult(True, "maths", {"result": str(tot)}, f"There are **`{tot}` {item}** in total.", distributive_mul_steps(groups, per), "distributive")  # type: ignore[arg-type]
+        return MathsResult(True, "maths", {"result": str(tot)}, f"There are **`{tot}` {item}** in total.", distributive_mul_steps(groups, per), "distributive")  # type: ignore[arg-type]
 
     if re.search(r"\b(?:how\s+(?:many|much)|what(?:'s|\s+is)\s+left|left\s+over|remaining|altogether|in\s+total)\b", low) and re.search(r"\b(?:left|remain|altogether|total|gave|ate|bought|sold|lost|spent|more)\b", low):
         # Extract (number, sign) clauses sequentially across the sentence!
@@ -763,6 +763,6 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
                 prev = total
                 total = total + n if sign == "+" else total - n
                 steps.append(f"{'Add' if sign=='+' else 'Subtract'} `{n}` ({snippet}): `{prev} {sign} {n}` = **`{total}`**.")
-            return IcseResult(True, "maths", {"result": str(total)}, f"Final answer: **`{total}`**.", steps, prefs.method if prefs.method != "auto" else "word_problem")
+            return MathsResult(True, "maths", {"result": str(total)}, f"Final answer: **`{total}`**.", steps, prefs.method if prefs.method != "auto" else "word_problem")
 
     return None

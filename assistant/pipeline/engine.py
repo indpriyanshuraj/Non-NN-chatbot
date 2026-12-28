@@ -685,15 +685,19 @@ class PipelineEngine:
             and not sd.chip_action
             and len(effective_input.split()) >= 4
         ):
+            from assistant.nlp.frames import extract_compositional_frame as _early_frame
             from assistant.pipeline.reasoning import classify_reasoning_mode as _early_rm, deep_reason as _early_dr
             from assistant.pipeline.understand import understand as _peek_understand
 
+            _early_f = _early_frame(effective_input)
             _early_mode = _early_rm(effective_input)
-            if _early_mode in {"counterfactual", "decision"}:
+            if _early_mode in {"counterfactual", "decision", "temporal", "spatial"} or any(
+                r in _early_f.required_reasoning for r in ("temporal", "spatial")
+            ):
                 _early_norm = normalise(effective_input, long_word_threshold=self.config.long_input_word_threshold)
                 _early_lang = identify_language_and_script(_early_norm.raw)
-                _early_frame = _peek_understand(_early_norm, _early_lang, session)
-                if _early_frame.intent not in {"abstain_honest", "computation", "creative", "composition", "comparison"}:
+                _early_frame_sem = _peek_understand(_early_norm, _early_lang, session)
+                if _early_frame_sem.intent not in {"abstain_honest", "computation", "creative", "composition", "comparison"}:
                     _r_res = await _early_dr(
                         _early_norm.raw,
                         session=session,
@@ -702,15 +706,34 @@ class PipelineEngine:
                         discourse=discourse,
                         sources=None if model_profile.offline_only else self.sources,
                     )
-                    return await finish_shortcut(
-                        _r_res.answer,
-                        "reasoning",
-                        _r_res.confidence,
-                        source_tag="deep_reasoning",
-                        decision_tag="deep_reasoning",
-                        citations=_r_res.citations,
-                        primary_kind=f"reasoning_{_r_res.mode}",
-                    )
+                    # Only intercept temporal/spatial early when we actually derived a grounded answer.
+                    if _early_mode in {"counterfactual", "decision"} or _r_res.grounded:
+                        await emit(
+                            TraceEvent(
+                                stage="execute",
+                                decision="deep_reasoning",
+                                score=_r_res.confidence,
+                                evidence={
+                                    "mode": _r_res.mode,
+                                    "frame": _r_res.frame,
+                                    "answer_status": _r_res.answer_status,
+                                    "concepts": _r_res.concepts,
+                                    "rules_fired": _r_res.rules_fired,
+                                    "evidence_sources": _r_res.evidence_sources,
+                                    "grounded": _r_res.grounded,
+                                },
+                                elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                            )
+                        )
+                        return await finish_shortcut(
+                            _r_res.answer,
+                            "reasoning",
+                            _r_res.confidence,
+                            source_tag="deep_reasoning",
+                            decision_tag="deep_reasoning",
+                            citations=_r_res.citations,
+                            primary_kind=f"reasoning_{_r_res.mode}",
+                        )
 
         # Normalize "hello alice@gmail.com" / greeting with email/handle before reasoning or Wikipedia!
         if (
@@ -1061,6 +1084,8 @@ class PipelineEngine:
                     score=reason_res.confidence,
                     evidence={
                         "mode": reason_res.mode,
+                        "frame": reason_res.frame,
+                        "answer_status": reason_res.answer_status,
                         "concepts": reason_res.concepts,
                         "sub_goals": reason_res.sub_goals,
                         "evidence_sources": reason_res.evidence_sources,

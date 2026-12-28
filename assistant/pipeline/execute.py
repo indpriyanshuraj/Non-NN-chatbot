@@ -118,9 +118,22 @@ def _content_terms(text: str) -> set[str]:
     }
 
 
+_QUESTION_VERBS = frozenset(
+    {
+        "built", "made", "wrote", "launched", "started", "created", "designed", "year",
+        "reach", "reached", "stores", "store", "inside", "living", "organisms", "first",
+        "last", "called", "known", "gave", "took", "used", "become", "became", "found",
+        "molecule", "scientist", "surface", "lunar", "tool", "system",
+    }
+)
+
+
 def _is_relevant_wiki_hit(subject: str, raw_query: str, title: str, extract_or_snippet: str) -> bool:
-    """Reject irrelevant Wikipedia hits (e.g. fictional entities)."""
+    """Reject irrelevant Wikipedia hits while allowing natural paraphrased questions."""
     subj_terms = _content_terms(subject)
+    core_terms = subj_terms - _QUESTION_VERBS
+    if len(core_terms) >= 2:
+        subj_terms = core_terms
     q_terms = _content_terms(raw_query)
     haystack = f"{title} {extract_or_snippet}".casefold()
     title_low = title.casefold()
@@ -128,8 +141,11 @@ def _is_relevant_wiki_hit(subject: str, raw_query: str, title: str, extract_or_s
     if subj_terms:
         hits_in_title = sum(1 for t in subj_terms if t in title_low)
         hits_in_hay = sum(1 for t in subj_terms if t in haystack)
-        if hits_in_title == 0 and hits_in_hay < len(subj_terms):
-            return False
+        if hits_in_title == 0:
+            if len(subj_terms) <= 2 and hits_in_hay < len(subj_terms):
+                return False
+            if len(subj_terms) >= 3 and hits_in_hay < 2:
+                return False
         if hits_in_hay / len(subj_terms) < 0.5:
             return False
     elif q_terms:
@@ -1504,7 +1520,7 @@ async def _run_single_task(
                 "method": out.method_name,
             },
             confidence=0.98 if out.recomputed_ok else 0.0,
-            source="local_clock" if out.kind == "date_arithmetic" else ("safe_ast" if out.method_name in {"safe_ast", "variable", "follow_up"} else "icse_sympy"),
+            source="local_clock" if out.kind == "date_arithmetic" else ("safe_ast" if out.method_name in {"safe_ast", "variable", "follow_up"} else "maths_sympy"),
             elapsed_ms=(time.perf_counter() - started) * 1000.0,
         )
     elif intent == "live_data":

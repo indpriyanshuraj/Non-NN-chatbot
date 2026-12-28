@@ -178,6 +178,54 @@ class ModifiedKneserNeyLM:
         # Map log-perplexity smoothly to [0, 1].
         return max(0.0, min(1.0, 1.0 - math.log10(max(1.0, ppl)) / 3.5))
 
+    def predict_next(self, prefix: str, *, top_k: int = 5) -> list[tuple[str, float]]:
+        """Suggest highest-probability next tokens given a text prefix."""
+        toks = ["<s>"] * (self.order - 1) + tokenize_lm(prefix)
+        history = tuple(toks[-(self.order - 1) :])
+        candidates: set[str] = set()
+        for n in range(self.order, 1, -1):
+            idx = n - 1
+            ctx = history[-(n - 1) :]
+            for ng in self.ngram_counts[idx]:
+                if ng[:-1] == ctx and ng[-1] not in {"</s>", "<s>", "<unk>"}:
+                    candidates.add(ng[-1])
+            if len(candidates) >= top_k * 4:
+                break
+        if not candidates:
+            return []
+        scored = [(w, self._prob(history, w, self.order)) for w in candidates]
+        scored.sort(key=lambda kv: (-kv[1], kv[0]))
+        return scored[:top_k]
+
+    def prune_high_order(self, *, min_count: int = 2) -> int:
+        """Optionally prune singleton n-grams at orders >= 3 to keep disk/RAM lean."""
+        removed = 0
+        for idx in range(2, self.order):
+            old = self.ngram_counts[idx]
+            kept = {k: v for k, v in old.items() if v >= min_count}
+            removed += len(old) - len(kept)
+            self.ngram_counts[idx] = kept
+            ct: dict[tuple[str, ...], int] = defaultdict(int)
+            c1: dict[tuple[str, ...], int] = defaultdict(int)
+            c2: dict[tuple[str, ...], int] = defaultdict(int)
+            c3: dict[tuple[str, ...], int] = defaultdict(int)
+            for ng, cnt in kept.items():
+                ctx = ng[:-1]
+                ct[ctx] += cnt
+                if cnt == 1:
+                    c1[ctx] += 1
+                elif cnt == 2:
+                    c2[ctx] += 1
+                else:
+                    c3[ctx] += 1
+            self.context_totals[idx] = dict(ct)
+            self.context_n1[idx] = dict(c1)
+            self.context_n2[idx] = dict(c2)
+            self.context_n3p[idx] = dict(c3)
+        if removed:
+            self._build_continuation_tables(self.ngram_counts)
+        return removed
+
     def save(self, path: Path) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {

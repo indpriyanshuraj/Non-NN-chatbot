@@ -1,0 +1,79 @@
+{"session":"maths1","q":"place value of 7 in 4729","expect":"700","topic":"place_value"}
+{"session":"maths1","q":"face value of 7 in 4729","expect":"7","topic":"place_value"}
+{"session":"maths1","q":"expanded form of 3405","expect":"3000 + 400 + 5","topic":"place_value"}
+{"session":"maths1","q":"write 4325 in words","expect":"four thousand three hundred twenty five","topic":"place_value"}
+{"session":"maths1","q":"successor of 999","expect":"1000","topic":"number_sense"}
+{"session":"maths1","q":"predecessor of 1000","expect":"999","topic":"number_sense"}
+{"session":"maths1","q":"is 42 odd or even","expect":"even","topic":"number_sense"}
+{"session":"maths1","q":"is 17 odd or even","expect":"odd","topic":"number_sense"}
+{"session":"maths1","q":"round 367 to the nearest 10","expect":"370","topic":"rounding"}
+{"session":"maths1","q":"round 342 to the nearest 100","expect":"300","topic":"rounding"}
+{"session":"maths1","q":"skip count by 5 from 10","expect":"10, 15, 20, 25, 30, 35","topic":"pattern"}
+{"session":"maths1","q":"arrange 45, 12, 89, 23 in ascending order","expect":"12, 23, 45, 89","topic":"ordering"}
+{"session":"maths1","q":"arrange 45, 12, 89, 23 in descending order","expect":"89, 45, 23, 12","topic":"ordering"}
+{"session":"maths1","q":"largest 4-digit number using 3, 0, 7, 5","expect":"7530","topic":"digits"}
+{"session":"maths1","q":"smallest 4-digit number using 3, 0, 7, 5","expect":"3057","topic":"digits"}
+{"session":"maths2","q":"29 in roman numerals","expect":"XXIX","topic":"roman"}
+{"session":"maths2","q":"XIV to number","expect":"14","topic":"roman"}
+{"session":"maths2","q":"XV + IX in roman","expect":"XXIV","topic":"roman"}
+{"session":"maths2","q":"add 245 and 378 using column method","expect":"623","expect_extra":"carry","topic":"add_column"}
+{"session":"maths2","q":"add 245 and 378 only answer","expect":"623","forbid":"Steps","topic":"custom_none"}
+{"session":"maths2","q":"subtract 189 from 500 show steps","expect":"311","expect_extra":"borrow","topic":"sub_column"}
+{"session":"maths2","q":"Riya has 15 apples and bought 8 more. How many apples altogether?","expect":"23","topic":"word_add"}
+{"session":"maths2","q":"A basket had 24 apples. 9 were eaten. How many apples are left?","expect":"15","topic":"word_sub"}
+{"session":"maths2","q":"Sam had 50 marbles, gave 12 to Tina, then bought 7 more. How many left?","expect":"45","topic":"word_multistep"}
+{"session":"maths3","q":"multiply 14 by 6 using distributive method","expect":"84","expect_extra":"10 + 4","topic":"mul_distributive"}
+{"session":"maths3","q":"6 boxes with 12 pencils each. How many pencils in total?","expect":"72","topic":"word_mul"}
+{"session":"maths3","q":"share 48 chocolates equally among 6 children","expect":"8","topic":"word_div"}
+{"session":"maths3","q":"share 25 sweets equally among 4 kids show steps","expect":"6","expect_extra":"1","topic":"word_div_rem"}
+{"session":"maths3","q":"89 divide 4 using long division","expect":"22.25","expect_extra":"remainder","topic":"long_div"}
+{"session":"maths3","q":"3 pens cost 12, how much do 7 pens cost using unitary method","expect":"28","expect_extra":"Cost of **1**","topic":"unitary"}
+{"session":"maths4","q":"3/4 + 1/4","expect":"1","topic":"frac_add"}
+{"session":"maths4","q":"5/6 - 1/3 show steps","expect":"1/2","expect_extra":"LCM","topic":"frac_sub"}
+{"session":"maths4","q":"compare 3/4 and 2/3 using cross multiply","expect":"3/4","expect_extra":"Cross-multiply","topic":"frac_cmp_cross"}
+{"session":"maths4","q":"compare 2/5 and 3/7 using lcm method","expect":"3/7","expect_extra":"LCM","topic":"frac_cmp_lcm"}
+{"session":"maths4","q":"simplify 6/8","expect":"3/4","topic":"frac_simp"}
+{"session":"maths4","q":"1/4 of 20","expect":"5","topic":"frac_of"}
+{"session":"maths4","q":"numerator and denominator of 3/7","expect":"numerator","topic":"frac_nd"}
+{"session":"maths5","q":"convert 5 rupees to paise","expect":"500","topic":"money"}
+{"session":"maths5","q":"convert 350 paise to rupees","expect":"3.50","topic":"money"}
+{"session":"maths5","q":"bought a toy for ₹180 and gave ₹500. How much change is left?","expect":"320.00","topic":"money_change"}
+{"session":"maths5","q":"5 books at ₹12 each","expect":"60","topic":"money_mul"}
+{"session":"maths5","q":"convert 2 hours 30 minutes to minutes","expect":"150","topic":"time"}
+{"session":"maths5","q":"convert 150 minutes to hours and minutes","expect":"2","expect_extra":"30","topic":"time"}
+{"session":"maths5","q":"2 hours after 3:15 PM","expect":"5:15 PM","topic":"clock"}
+{"session":"maths5","q":"days in 4 weeks","expect":"28","topic":"calendar"}
+{"session":"maths5","q":"months in 3 years","expect":"36","topic":"calendar"}
+{"session":"maths5","q":"is 2024 a leap year","expect":"a leap year","topic":"calendar"}
+{"session":"maths5","q":"is 1900 a leap year","expect":"not a leap year","topic":"calendar"}
+{"session":"maths6","q":"2 km 350 m in meters","expect":"2350","topic":"measure"}
+{"session":"maths6","q":"1 kg 250 g in grams","expect":"1250","topic":"measure"}
+{"session":"maths6","q":"2.5 L to ml","expect":"2500","topic":"measure"}
+{"session":"maths6","q":"500 ml to L","expect":"0.5","topic":"measure"}
+{"session":"maths6","q":"perimeter of a square with side 6","expect":"24","topic":"geometry"}
+{"session":"maths6","q":"area of a rectangle 8 by 5","expect":"40","topic":"geometry"}
+{"session":"maths6","q":"how many sides does a pentagon have","expect":"5","topic":"shapes_2d"}
+{"session":"maths6","q":"how many faces does a cube have","expect":"6","topic":"shapes_3d"}
+{"session":"maths6","q":"how many edges does a cuboid have","expect":"12","topic":"shapes_3d"}
+{"session":"maths6","q":"2, 5, 8, 11, ?","expect":"14","topic":"pattern"}
+{"session":"maths6","q":"is 15 greater than 12","expect":"Yes","topic":"comparison"}
+{"session":"maths6","q":"which is bigger 0.8 or 0.75","expect":"0.8","topic":"comparison"}
+{"session":"ast1","q":"-(-5) + +3","expect":"8","topic":"unary"}
+{"session":"ast1","q":"~5","expect":"-6","topic":"unary_bit"}
+{"session":"ast1","q":"17 // 5","expect":"3","topic":"binary_floordiv"}
+{"session":"ast1","q":"17 % 5","expect":"2","topic":"binary_mod"}
+{"session":"ast1","q":"10 if 5 > 3 else 20","expect":"10","topic":"ternary_py"}
+{"session":"ast1","q":"5 < 3 ? 10 : 20","expect":"20","topic":"ternary_c"}
+{"session":"ast1","q":"3 < 5 < 10","expect":"True","topic":"chained_cmp"}
+{"session":"ast1","q":"not False and (4 > 2)","expect":"True","topic":"bool_logic"}
+{"session":"vars1","q":"if a = 190","expect":"190","topic":"var_set"}
+{"session":"vars1","q":"a + 10","expect":"200","topic":"var_use"}
+{"session":"vars1","q":"let b = a * 2","expect":"380","topic":"var_expr"}
+{"session":"vars1","q":"a < b","expect":"True","topic":"var_cmp"}
+{"session":"vars1","q":"a + b","expect":"570","topic":"var_add"}
+{"session":"vars1","q":"b > a ? b - a : a - b","expect":"190","topic":"var_ternary"}
+{"session":"vars1","q":"now add 5","expect":"195","topic":"var_followup"}
+{"session":"vars1","q":"show variables","expect":"190","topic":"var_list"}
+{"session":"mem1","q":"my favorite color is blue","expect":"blue","topic":"memory_attr"}
+{"session":"mem1","q":"what is my favorite color?","expect":"blue","topic":"memory_attr_get"}
+{"session":"mem1","q":"remember that exam date is Monday","expect":"Monday","topic":"memory_fact"}

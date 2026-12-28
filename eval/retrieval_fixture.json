@@ -1,15 +1,15 @@
 {
   "Telephone": {
     "url": "https://en.wikipedia.org/wiki/Telephone",
-    "extract": "Alexander Graham Bell was awarded the first US patent for the electric telephone in 1876.\n\n== History ==\nAlexander Graham Bell demonstrated voice transmission across wires in 1876, rapidly transforming long-distance communication."
+    "extract": "Alexander Graham Bell was awarded the first US patent for the electric telephone in 1876.\n\n== History ==\nAlexander Graham Bell demonstrated voice transmission across wires in 1876, rapidly transforming long-distance communication.\n\n== Impact ==\nThe telephone enabled real-time voice communication across cities and continents, reshaping commerce, journalism, emergency response, and everyday social life."
   },
   "Printing press": {
     "url": "https://en.wikipedia.org/wiki/Printing_press",
-    "extract": "The movable-type printing press was introduced to Europe by Johannes Gutenberg around 1440.\n\n== Impact ==\nGutenberg's press lowered book costs dramatically and accelerated literacy and scientific publishing."
+    "extract": "The movable-type printing press was introduced to Europe by Johannes Gutenberg around 1440.\n\n== Impact ==\nGutenberg's press lowered book costs dramatically and accelerated literacy, education, and scientific publishing across Europe."
   },
   "Penicillin": {
     "url": "https://en.wikipedia.org/wiki/Penicillin",
-    "extract": "Penicillin was discovered in 1928 by Scottish physician Alexander Fleming in London.\n\n== Uses ==\nPenicillin treats many bacterial infections and revolutionized modern medicine."
+    "extract": "Penicillin was discovered in 1928 by Scottish physician Alexander Fleming in London.\n\n== Uses ==\nPenicillin treats many bacterial infections and revolutionized modern medicine by dramatically lowering mortality from previously fatal wounds."
   },
   "World Wide Web": {
     "url": "https://en.wikipedia.org/wiki/World_Wide_Web",
@@ -46,5 +46,101 @@
   "Nikola Tesla": {
     "url": "https://en.wikipedia.org/wiki/Nikola_Tesla",
     "extract": "Nikola Tesla invented the alternating current induction motor and pioneered AC electrical power distribution."
+  },
+  "Wright brothers": {
+    "url": "https://en.wikipedia.org/wiki/Wright_brothers",
+    "extract": "Orville and Wilbur Wright achieved the first controlled, sustained, powered airplane flight near Kitty Hawk, North Carolina in 1903."
+  },
+  "Moon landing": {
+    "url": "https://en.wikipedia.org/wiki/Moon_landing",
+    "extract": "Apollo 11 achieved the first crewed Moon landing on July 20, 1969, with Neil Armstrong and Buzz Aldrin walking on the lunar surface."
+  },
+  "Steam engine": {
+    "url": "https://en.wikipedia.org/wiki/Steam_engine",
+    "extract": "James Watt introduced a major improvement to the steam engine using a separate condenser in 1769.\n\n== Impact ==\nImproved steam engines powered factories, locomotives, and steamships, driving the Industrial Revolution."
+  },
+  "World War I": {
+    "url": "https://en.wikipedia.org/wiki/World_War_I",
+    "extract": "World War I was a global conflict centered in Europe that began in 1914 and ended in 1918."
+  },
+  "World War II": {
+    "url": "https://en.wikipedia.org/wiki/World_War_II",
+    "extract": "World War II was a global conflict involving most nations that lasted from 1939 to 1945."
+  },
+  "Surat": {
+    "url": "https://en.wikipedia.org/wiki/Surat",
+    "extract": "Surat is a city in Gujarat. It is a major port and global center for diamond cutting, polishing, and textile manufacturing."
+  },
+  "Ahmedabad": {
+    "url": "https://en.wikipedia.org/wiki/Ahmedabad",
+    "extract": "Ahmedabad is a city in Gujarat and the largest city in the state, known for historic architecture and textile heritage."
+  },
+  "Gujarat": {
+    "url": "https://en.wikipedia.org/wiki/Gujarat",
+    "extract": "Gujarat is a state in India along the western coast, bordered by the Arabian Sea."
+  },
+  "India": {
+    "url": "https://en.wikipedia.org/wiki/India",
+    "extract": "India is a country in South Asia and the most populous country in the world."
+  },
+  "Minecraft": {
+    "url": "https://en.wikipedia.org/wiki/Minecraft",
+    "extract": "Minecraft is a sandbox video game developed by Mojang Studios and fully released in 2011 after initial creation by Markus Persson.\n\n== Modding ==\nMinecraft has a large modding community that builds custom plugins, mods, and resource packs. Many community mods require stable loader APIs, version compatibility, and existing source tooling rather than constant official feature updates."
+  },
+  "Rain": {
+    "url": "https://en.wikipedia.org/wiki/Rain",
+    "extract": "Rain is liquid precipitation falling from clouds as droplets heavy enough to descend under gravity.\n\n== Benefits ==\nRain nourishes agricultural crops, replenishes groundwater aquifers, fills freshwater rivers, and sustains forest ecosystems.\n\n== Hazards ==\nExcessive rain causes urban flooding, landslides, soil erosion, and infrastructure disruption."
+  },
+  "Solar power": {
+    "url": "https://en.wikipedia.org/wiki/Solar_power",
+    "extract": "Solar power converts energy from sunlight into electricity using photovoltaic panels or concentrated solar systems.\n\n== Advantages ==\nSolar power produces clean renewable electricity with zero direct carbon emissions and low operating costs once installed.\n\n== Disadvantages ==\nSolar power output drops at night or under heavy cloud cover, requires upfront installation investment, and needs battery storage or grid backup."
+  },
+  "Wind power": {
+    "url": "https://en.wikipedia.org/wiki/Wind_power",
+    "extract": "Wind power uses turbines to convert kinetic energy from moving air into electricity.\n\n== Advantages ==\nWind power generates renewable electricity without burning fossil fuels and has low ongoing fuel costs.\n\n== Disadvantages ==\nWind power is intermittent, depends on geographic wind speed, and can face siting, visual impact, and noise concerns."
+  },
+  "Python": {
+    "url": "https://en.wikipedia.org/wiki/Python_(programming_language)",
+    "extract": "Python is a high-level general-purpose programming language created by Guido van Rossum and first released in 1991.\n\n== Advantages ==\nPython emphasizes code readability, rapid prototyping, and a broad scientific and automation ecosystem.\n\n== Limitations ==\nPure Python execution is slower than compiled languages such as C or Rust for CPU-bound workloads."
+  },
+  "Java": {
+    "url": "https://en.wikipedia.org/wiki/Java_(programming_language)",
+    "extract": "Java is a class-based object-oriented programming language developed at Sun Microsystems and first released in 1995, running on the Java Virtual Machine.\n\n== Advantages ==\nJava offers strong static typing, mature enterprise tooling, and high steady-state server performance."
+  },
+  "SQLite": {
+    "url": "https://en.wikipedia.org/wiki/SQLite",
+    "extract": "SQLite is an embedded, serverless relational database engine that stores an entire database inside a single cross-platform file.\n\n== Advantages ==\nSQLite requires zero configuration, has tiny memory overhead, and supports full-text search via FTS5.\n\n== Limitations ==\nSQLite allows only one writer at a time, which limits heavy concurrent write workloads compared to client-server databases."
+  },
+  "PostgreSQL": {
+    "url": "https://en.wikipedia.org/wiki/PostgreSQL",
+    "extract": "PostgreSQL is an open-source client-server relational database system known for standards compliance, MVCC concurrency, and extensibility.\n\n== Advantages ==\nPostgreSQL handles high concurrent write workloads, complex analytical queries, and large multi-user deployments reliably."
+  },
+  "TCP": {
+    "url": "https://en.wikipedia.org/wiki/Transmission_Control_Protocol",
+    "extract": "Transmission Control Protocol (TCP) is a connection-oriented transport protocol providing reliable, ordered, error-checked delivery of byte streams.\n\n== Trade-offs ==\nTCP guarantees packet delivery and congestion control, which adds handshake and retransmission latency overhead compared with UDP."
+  },
+  "UDP": {
+    "url": "https://en.wikipedia.org/wiki/User_Datagram_Protocol",
+    "extract": "User Datagram Protocol (UDP) is a connectionless transport protocol with minimal header overhead.\n\n== Uses ==\nUDP suits latency-sensitive traffic such as DNS queries, online games, and live media streaming because it avoids retransmission delays."
+  },
+  "Git": {
+    "url": "https://en.wikipedia.org/wiki/Git",
+    "extract": "Git is a distributed version control system created by Linus Torvalds in 2005 to track source code changes and support non-linear branching workflows."
+  },
+  "Linux": {
+    "url": "https://en.wikipedia.org/wiki/Linux",
+    "extract": "Linux is an open-source Unix-like operating system kernel initiated by Linus Torvalds in 1991, widely deployed on servers, embedded hardware, and Android devices."
+  },
+  "Honey bee": {
+    "url": "https://en.wikipedia.org/wiki/Honey_bee",
+    "extract": "Honey bees are eusocial flying insects known for honey production and pollination.\n\n== Ecological impact ==\nHoney bees pollinate flowering crops and wild plants. Pesticide exposure causes colony decline, and colony decline reduces agricultural pollination."
+  },
+  "Photosynthesis": {
+    "url": "https://en.wikipedia.org/wiki/Photosynthesis",
+    "extract": "Photosynthesis is the biological process by which plants, algae, and cyanobacteria use light energy to convert water and carbon dioxide into glucose and oxygen."
+  },
+  "DNA": {
+    "url": "https://en.wikipedia.org/wiki/DNA",
+    "extract": "DNA (deoxyribonucleic acid) is a molecule carrying genetic instructions inside living cells. James Watson and Francis Crick published the double-helix model of DNA in 1953 using X-ray diffraction data from Rosalind Franklin and Maurice Wilkins."
   }
 }

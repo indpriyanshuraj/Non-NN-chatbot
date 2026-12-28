@@ -107,6 +107,36 @@ _TRAINING_DATA: tuple[tuple[str, str], ...] = (
     ("tea versus coffee caffeine", "comparison"),
     ("ssd vs hdd durability", "comparison"),
     ("compare wifi 6 and ethernet", "comparison"),
+    ("is python preferable to java", "comparison"),
+    ("what advantages does sqlite have over postgres", "comparison"),
+    ("which is better, solar or wind power", "comparison"),
+    ("should i choose rust instead of c++", "comparison"),
+    ("pros and cons of linux compared to windows", "comparison"),
+    ("difference between ram and storage", "comparison"),
+    ("how does tcp compare with udp", "comparison"),
+    # expanded paraphrases & typo variants (kept strictly separate from eval sets)
+    ("wat is the capital of brazil", "factoid"),
+    ("who created the linux kernel", "factoid"),
+    ("tell me about photosynthesis", "factoid"),
+    ("give me the origin of chess", "factoid"),
+    ("explain what osmosis means", "definition"),
+    ("what is meant by entropy", "definition"),
+    ("meaning of the word resilient", "definition"),
+    ("how warm is it in surat today", "live_data"),
+    ("is it going to drizzle tonight in mumbai", "live_data"),
+    ("what is the temperature in london right now", "live_data"),
+    ("figure out 15 percent of 640", "computation"),
+    ("whats 48 divided by 6", "computation"),
+    ("simplify the ratio of 12 and 18", "computation"),
+    ("how far is surat from ahmedabad", "place"),
+    ("nearest hospital around me", "place"),
+    ("remind me what we talked about", "memory"),
+    ("do you recall my favorite snack", "memory"),
+    ("forget my old city", "memory"),
+    ("oh brilliant another crash right after saving", "pragmatic"),
+    ("spent all afternoon fixing bugs and it broke immediately", "pragmatic"),
+    ("how do i bake sourdough bread step by step", "procedural"),
+    ("steps to set up ssh keys on linux", "procedural"),
     # memory
     ("who am i", "memory"),
     ("what is my name", "memory"),
@@ -191,6 +221,35 @@ _TRAINING_DATA: tuple[tuple[str, str], ...] = (
     ("interesting thought", "unknown"),
     ("nothing special", "unknown"),
     ("whatever happens happens", "unknown"),
+    # P7 multilingual: native Hindi (Devanagari), Gujarati, and romanized (disjoint from eval sets)
+    ("भारत के प्रथम प्रधानमंत्री कौन थे", "factoid"),
+    ("ताजमहल कहाँ स्थित है", "factoid"),
+    ("सौरमंडल में कितने ग्रह हैं", "factoid"),
+    ("दिल्ली में कल मौसम कैसा रहेगा", "live_data"),
+    ("अभी समय क्या हुआ है", "live_data"),
+    ("25 और 17 का जोड़ कितना होगा", "computation"),
+    ("100 का 20 प्रतिशत निकालो", "computation"),
+    ("लोकतंत्र का अर्थ क्या है", "definition"),
+    ("मेरा शहर याद रखो", "memory"),
+    ("नमस्ते कैसे हैं", "social"),
+    ("बहुत धन्यवाद", "social"),
+    ("अंतर बताओ पानी और बर्फ में", "comparison"),
+    ("બરોડા ક્યાં આવેલું છે", "factoid"),
+    ("આજે અમદાવાદમાં હવામાન કેવું છે", "live_data"),
+    ("અત્યારે કેટલા વાગ્યા છે", "live_data"),
+    ("40 અને 15 નો સરવાળો કેટલો થાય", "computation"),
+    ("વિજ્ઞાન નો અર્થ શું છે", "definition"),
+    ("મારું નામ યાદ રાખજો", "memory"),
+    ("નમસ્તે મજામાં", "social"),
+    ("ખૂબ આભાર", "social"),
+    ("kal barish hogi kya delhi me", "live_data"),
+    ("abhi kitne baje hai", "live_data"),
+    ("mera naam yaad rakho", "memory"),
+    ("25 aur 35 jodo", "computation"),
+    ("aaje havaman kevu che", "live_data"),
+    ("maru naam yaad rakhjo", "memory"),
+    ("namaste bhai", "social"),
+    ("aabhar mitra", "social"),
 )
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+|%|°[cfk]?|[+\-*/=^]")
@@ -224,6 +283,8 @@ _HAND_FEATURE_NAMES = (
 
 
 def _extract_tokens_and_hand(text: str) -> dict[str, float]:
+    from assistant.nlp.multilingual import extract_indic_intent_features, tokenize_multilingual
+
     low = text.casefold().strip()
     words = _TOKEN_RE.findall(low)
     feats: dict[str, float] = {}
@@ -233,6 +294,20 @@ def _extract_tokens_and_hand(text: str) -> dict[str, float]:
     for i in range(len(words) - 1):
         key = f"b:{words[i]}_{words[i + 1]}"
         feats[key] = feats.get(key, 0.0) + 1.0
+
+    # P7: Add native-script Indic tokens, morphological stems, and romanized normalized cues.
+    if any("\u0900" <= ch <= "\u097F" or "\u0A80" <= ch <= "\u0AFF" for ch in text):
+        feats.update(extract_indic_intent_features(text))
+    else:
+        norm_toks = tokenize_multilingual(text)
+        for nt in norm_toks:
+            key = f"w:{nt}"
+            if key not in feats:
+                feats[key] = 0.6
+        ind_cues = extract_indic_intent_features(text)
+        for k, v in ind_cues.items():
+            if k.startswith("ind_cue:"):
+                feats[k] = v
 
     # Hand features
     if "?" in text:

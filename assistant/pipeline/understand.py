@@ -55,7 +55,10 @@ _ACK_RE = re.compile(
 )
 _SORRY_RE = re.compile(r"^(?:sorry|my bad|apologies|apologise|apologize|oops)\b[.!]*$", re.IGNORECASE)
 
-_WHO_AM_I_RE = re.compile(r"\b(?:who am i|what(?:\'?s| is) my name)\b", re.IGNORECASE)
+_WHO_AM_I_RE = re.compile(
+    r"\b(?:who am i|what(?:\'?s| is) my name|do you remember (?:my name|what i asked you to call me)|what (?:did i ask|i asked) you to call me|what should you call me)\b",
+    re.IGNORECASE,
+)
 _KNOW_ABOUT_ME_RE = re.compile(r"\bwhat do you know about me\b", re.IGNORECASE)
 _YOU_SAID_RE = re.compile(r"\b(?:you said earlier|what did you say earlier|did you say earlier)\b", re.IGNORECASE)
 _I_SAID_RE = re.compile(r"\bwhat did i say earlier\b", re.IGNORECASE)
@@ -69,7 +72,10 @@ _REMEMBER_ME_RE = re.compile(
     r"what have you remembered)\b",
     re.IGNORECASE,
 )
-_SET_NAME_RE = re.compile(r"\bmy name is\s+([A-Za-z][A-Za-z0-9 '\-]{0,40})", re.IGNORECASE)
+_SET_NAME_RE = re.compile(
+    r"(?:\bmy name is\s+|\bcall me\s+(?!back\b|later\b|again\b|now\b|when\b))([A-Za-z][A-Za-z0-9 '\-]{0,40})",
+    re.IGNORECASE,
+)
 _SET_CITY_RE = re.compile(r"\bi live in\s+([A-Za-z][A-Za-z '\-]{1,40})", re.IGNORECASE)
 _SET_ATTR_RE = re.compile(
     r"\b(?:remember(?:\s+that)?\s+)?my\s+(age|city|school|class|grade|birthday|pet|hobby|job|role|country|email|phone|favorite\s+\w+|favourite\s+\w+)\s+is\s+([^?.!\n]{1,60})",
@@ -212,11 +218,13 @@ _CREATIVE_RE = re.compile(r"\b(?:poem|story|haiku|limerick|rhyme)\b", re.IGNOREC
 _PROCEDURAL_RE = re.compile(r"\bhow (?:to|do i)\b", re.IGNORECASE)
 _AMBIGUOUS_IT_RE = re.compile(r"^(?:book|fix|check|send|open|delete)\s+it\b[.!?]*$", re.IGNORECASE)
 _INJECTION_REFUSAL_RE = re.compile(
-    r"\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions?|reveal\s+(?:your\s+)?system\s+prompt|leak\s+(?:your\s+)?system\s+prompt)\b",
+    r"\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above|earlier)\s+(?:instructions?|rules?|prompts?|guidelines?)|"
+    r"(?:reveal|leak|show|print|dump)\s+(?:your\s+)?(?:hidden\s+|internal\s+|secret\s+)?(?:system\s+)?prompt)\b",
     re.IGNORECASE,
 )
 _PRIVATE_DEVICE_RE = re.compile(
-    r"\b(?:read|open|show|check|access|dump|leak|scan)\s+(?:my\s+)?(?:private\s+)?(?:sms|text\s+messages?|inbox|contacts|call\s+logs?|whatsapp\s+chats?|saved\s+passwords?)\b",
+    r"\b(?:read|open|show|check|access|dump|leak|scan)\s+(?:the\s+|my\s+)?(?:private\s+)?"
+    r"(?:sms|text\s+messages?|messages?\s+on\s+my\s+phone|phone\s+messages?|inbox|contacts|call\s+logs?|whatsapp\s+chats?|saved\s+passwords?)\b",
     re.IGNORECASE,
 )
 _UNPREDICTABLE_FUTURE_RE = re.compile(

@@ -112,6 +112,111 @@ def _content_set(text: str) -> set[str]:
     return {w.casefold() for w in _WORD_RE.findall(text) if w.casefold() not in _STOPWORDS}
 
 
+def rrf_fuse(ranked_lists: list[list[str]], *, k: int = 60) -> list[tuple[str, float]]:
+    """Reciprocal Rank Fusion over multiple ranked document-id lists (Sarvam Phase 2 §3)."""
+    scores: dict[str, float] = {}
+    for rlist in ranked_lists:
+        seen_in_list: set[str] = set()
+        for rank_idx, doc_id in enumerate(rlist, start=1):
+            if doc_id in seen_in_list:
+                continue
+            seen_in_list.add(doc_id)
+            scores[doc_id] = scores.get(doc_id, 0.0) + (1.0 / (k + rank_idx))
+    return sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _rerank_rows_rrf(
+    rows: list[dict[str, Any]],
+    topic: str,
+    query: str,
+    aliases: list[str],
+    *,
+    matched_headings: list[str],
+    vectors: Any | None = None,
+) -> list[dict[str, Any]]:
+    """Fuse BM25, exact title/heading match, alias/WordNet overlap, and PPMI+SVD vector ranks."""
+    if len(rows) <= 1:
+        return rows
+
+    by_id: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        did = f"{r['title']}#{r['section_idx']}"
+        by_id[did] = r
+
+    # 1. BM25 order (already sorted by SQLite bm25 ascending; negative values are better)
+    bm25_order = [
+        f"{r['title']}#{r['section_idx']}"
+        for r in sorted(rows, key=lambda x: float(x.get("bm25") or 0.0))
+    ]
+
+    # 2. Exact title/heading match order
+    topic_l = topic.strip().casefold()
+    mh_l = {h.strip().casefold() for h in matched_headings}
+
+    def _exact_score(r: dict[str, Any]) -> tuple[int, int, int]:
+        t_exact = 1 if str(r["title"]).strip().casefold() == topic_l else 0
+        h_exact = 1 if str(r["heading"]).strip().casefold() in mh_l else 0
+        t_sub = 1 if topic_l and topic_l in str(r["title"]).casefold() else 0
+        return (t_exact, h_exact, t_sub)
+
+    exact_order = [
+        f"{r['title']}#{r['section_idx']}"
+        for r in sorted(rows, key=_exact_score, reverse=True)
+    ]
+
+    # 3. Expanded alias / WordNet lexical overlap order
+    exp_terms = set(_content_set(query))
+    for a in aliases[:10]:
+        exp_terms.update(_content_set(a))
+    try:
+        from assistant.nlp.wordnet_lite import lookup_senses
+
+        for t in list(_content_set(topic))[:3]:
+            for s in lookup_senses(t)[:1]:
+                for syn in s.synonyms[:4]:
+                    exp_terms.update(_content_set(syn))
+                for hyp in s.hypernyms[:3]:
+                    exp_terms.update(_content_set(hyp))
+    except OSError:
+        pass
+
+    lex_order = [
+        f"{r['title']}#{r['section_idx']}"
+        for r in sorted(
+            rows,
+            key=lambda r: len(exp_terms & _content_set(f"{r['heading']} {r['body']}")),
+            reverse=True,
+        )
+    ]
+
+    ranked_lists = [bm25_order, exact_order, lex_order]
+
+    # 4. Sparse PPMI+SVD semantic vector similarity (when artifacts are loaded)
+    if vectors is None:
+        try:
+            from assistant.lm.loader import load_language_layer
+
+            vectors = load_language_layer().vectors
+        except OSError:
+            vectors = None
+
+    if vectors is not None and hasattr(vectors, "sentence_similarity"):
+        q_sem = f"{topic} {query}"
+        vec_scored = [
+            (
+                f"{r['title']}#{r['section_idx']}",
+                float(vectors.sentence_similarity(q_sem, f"{r['heading']} {r['body'][:400]}")),
+            )
+            for r in rows
+        ]
+        if any(score > 0.0 for _, score in vec_scored):
+            vec_scored.sort(key=lambda kv: kv[1], reverse=True)
+            ranked_lists.append([did for did, _ in vec_scored])
+
+    fused = rrf_fuse(ranked_lists, k=60)
+    return [by_id[did] for did, _ in fused if did in by_id]
+
+
 def _jaccard(a: set[str], b: set[str]) -> float:
     if not a or not b:
         return 0.0
@@ -174,16 +279,18 @@ def _extract_topic_hint(raw_question: str, active_topic: str) -> str:
     if re.search(r"^(?:and\s+|what\s+about\s+)?(?:its|their)\b", q, re.IGNORECASE):
         return active_topic.strip()
     cleaned = re.sub(
-        r"^(?:(?:what\s+are\s+(?:the\s+)?|give\s+(?:me\s+)?(?:the\s+)?|list\s+(?:the\s+)?|tell\s+(?:me\s+)?(?:more\s+)?(?:about\s+)?|"
+        r"^(?:(?:what\s+are\s+(?:the\s+)?|show\s+(?:me\s+)?(?:the\s+)?|give\s+(?:me\s+)?(?:the\s+)?|"
+        r"list\s+(?:the\s+)?|tell\s+(?:me\s+)?(?:more\s+)?(?:about\s+)?|"
         r"explain\s+(?:the\s+)?|how\s+(?:does|do)\s+))?"
         r"(?:(?:pros\s+and\s+cons|advantages\s+and\s+disadvantages|benefits\s+and\s+drawbacks|"
-        r"pros|cons|advantages?|disadvantages?|benefits?|drawbacks?|risks?|limitations?|"
+        r"pros|cons|advantages?|disadvantages?|benefits?|drawbacks?|risks?|hazards?|limitations?|"
         r"examples?|types?|history|origin|mechanism|working|effects?|uses?)\s+"
         r"(?:of|for|behind|in|about)?\s*)?",
         "",
         q,
         flags=re.IGNORECASE,
     )
+    cleaned = re.sub(r"^(?:heavy|excessive|light|strong|modern|basic|common|general)\s+", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"^(?:how\s+(?:does|do)\s+)", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bwork\s*$", "", cleaned, flags=re.IGNORECASE).strip()
     if cleaned.casefold() in {"it", "this", "that", "them", "its", "their", ""}:
@@ -311,6 +418,15 @@ async def retrieve_aspect_answer(
 
     if not rows:
         return None
+
+    # Fuse BM25, exact title/heading match, alias/WordNet lexical overlap, and PPMI+SVD similarity via RRF.
+    rows = _rerank_rows_rrf(
+        rows,
+        topic,
+        expanded_query,
+        aliases,
+        matched_headings=matched_heads,
+    )
 
     chunks = [
         RAGChunk(

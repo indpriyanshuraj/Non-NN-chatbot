@@ -26,7 +26,7 @@ from sympy.parsing.sympy_parser import (
 )
 
 from assistant.nlp.numbers import normalize_word_numbers
-from assistant.tools.icse_math import (
+from assistant.tools.maths_word import (
     MethodPrefs,
     column_add_steps,
     column_sub_steps,
@@ -34,7 +34,7 @@ from assistant.tools.icse_math import (
     long_div_steps,
     parse_method_prefs,
     render_math_response,
-    try_icse_math,
+    try_maths_word,
 )
 from assistant.tools.safe_expr import _fmt_val as _safe_fmt
 from assistant.tools.safe_expr import safe_eval
@@ -359,7 +359,7 @@ def solve_maths(
     variables: dict[str, Any] | None = None,
     options: dict[str, Any] | None = None,
 ) -> ToolOutput:
-    """Solve safe AST unary/binary/ternary/comparison, ICSE Class 3 word problems, multi-turn vars & SymPy."""
+    """Solve safe AST unary/binary/ternary/comparison, word problems, multi-turn vars & SymPy."""
     raw = text.strip()
     norm_raw = normalize_word_numbers(raw)
     low = norm_raw.casefold()
@@ -437,22 +437,22 @@ def solve_maths(
                     recomputed_ok=True, expression=expr_f, last_answer=val_s, method_name="follow_up", steps=tuple(ev.steps),
                 )
 
-    # C. ICSE Class 3 chapters, word problems & customizable methods
-    icse_res = try_icse_math(stripped_raw, prefs)
-    if icse_res is not None:
-        if not icse_res.ok:
-            return ToolOutput(ok=False, kind=icse_res.kind, value=None, formatted=icse_res.answer_text, recomputed_ok=False, error=icse_res.kind)
-        last_v = str(icse_res.value.get("result")) if isinstance(icse_res.value, dict) and icse_res.value.get("result") is not None else None
+    # C. Structured arithmetic, word problems & customizable methods
+    mw_res = try_maths_word(stripped_raw, prefs)
+    if mw_res is not None:
+        if not mw_res.ok:
+            return ToolOutput(ok=False, kind=mw_res.kind, value=None, formatted=mw_res.answer_text, recomputed_ok=False, error=mw_res.kind)
+        last_v = str(mw_res.value.get("result")) if isinstance(mw_res.value, dict) and mw_res.value.get("result") is not None else None
         if last_v is not None and not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", last_v):
             last_v = None
         return ToolOutput(
-            ok=True, kind=icse_res.kind, value=icse_res.value,
-            formatted=render_math_response(icse_res.answer_text, icse_res.steps, prefs, method_name=icse_res.method_name),
-            recomputed_ok=icse_res.recomputed_ok,
-            expression=icse_res.expression or stripped_raw,
+            ok=True, kind=mw_res.kind, value=mw_res.value,
+            formatted=render_math_response(mw_res.answer_text, mw_res.steps, prefs, method_name=mw_res.method_name),
+            recomputed_ok=mw_res.recomputed_ok,
+            expression=mw_res.expression or stripped_raw,
             last_answer=last_v,
-            method_name=icse_res.method_name,
-            steps=tuple(icse_res.steps),
+            method_name=mw_res.method_name,
+            steps=tuple(mw_res.steps),
         )
 
     date_out = try_date_arithmetic(raw)

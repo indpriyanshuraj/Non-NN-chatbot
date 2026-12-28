@@ -28,6 +28,7 @@ class PpmiSvdVectors:
         max_vocab: int = 20_000,
         dims: int = 100,
         window: int = 4,
+        min_freq: int = 1,
     ) -> "PpmiSvdVectors":
         word_freq: Counter[str] = Counter()
         tokenized: list[list[str]] = []
@@ -36,7 +37,9 @@ class PpmiSvdVectors:
             tokenized.append(toks)
             word_freq.update(toks)
 
-        kept = [w for w, _ in word_freq.most_common(max_vocab)]
+        kept = [w for w, c in word_freq.most_common(max_vocab) if c >= max(1, min_freq)]
+        if not kept:
+            kept = [w for w, _ in word_freq.most_common(max_vocab)]
         vocab = {w: i for i, w in enumerate(kept)}
         v_size = len(vocab)
         if v_size == 0:

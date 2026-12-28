@@ -67,7 +67,13 @@ def extract_comparison_pair(text: str) -> tuple[str, str] | None:
         if m:
             left = m.group(1).strip(" ?.!,'\"")
             right = m.group(2).strip(" ?.!,'\"")
-            # Strip trailing shared qualifier only if right ends with generic noun? Keep intact cleanly.
+            # Trim trailing context clauses ("compare TCP and UDP for live gaming packets" -> "UDP").
+            right = re.sub(
+                r"\s+(?:for|in|with|when|on|about|regarding|as\s+used\s+in)\s+.+$",
+                "",
+                right,
+                flags=re.IGNORECASE,
+            ).strip(" ?.!,'\"")
             if left and right:
                 return (left, right)
     return None

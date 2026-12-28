@@ -49,6 +49,15 @@ class PpmDModel:
             bucket = self.contexts.get(sub)
             if not bucket:
                 continue
+            if not excluded:
+                total = sum(bucket.values())
+                distinct = len(bucket)
+                cnt = bucket.get(ch)
+                if cnt is not None:
+                    return prob * max(1e-9, (cnt - 0.5) / float(total))
+                prob *= max(1e-6, (0.5 * distinct) / float(total))
+                excluded.update(bucket.keys())
+                continue
             # Exclude symbols already accounted for at higher orders.
             active = {sym: c for sym, c in bucket.items() if sym not in excluded}
             if not active:
@@ -66,6 +75,26 @@ class PpmDModel:
 
         remaining_alpha = max(1, self.alphabet_size - len(excluded))
         return max(1e-9, prob / remaining_alpha)
+
+    def prune(self, *, min_order: int = 4, min_count: int = 2, max_contexts: int = 180_000) -> int:
+        """Drop rare high-order contexts to stay compact and fast within mobile RAM/disk budgets."""
+        removed = 0
+        for ctx_key in list(self.contexts.keys()):
+            if len(ctx_key) >= min_order:
+                bucket = self.contexts[ctx_key]
+                tot = sum(bucket.values())
+                if tot < min_count:
+                    del self.contexts[ctx_key]
+                    removed += 1
+        if len(self.contexts) > max_contexts:
+            scored = sorted(
+                self.contexts.items(),
+                key=lambda kv: (len(kv[0]) <= 2, sum(kv[1].values())),
+                reverse=True,
+            )[:max_contexts]
+            removed += len(self.contexts) - len(scored)
+            self.contexts = defaultdict(dict, scored)
+        return removed
 
     def bits_per_char(self, text: str) -> float:
         if not text:

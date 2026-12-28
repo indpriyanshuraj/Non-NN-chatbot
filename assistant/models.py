@@ -58,7 +58,7 @@ MODEL_PROFILES: tuple[ModelProfile, ...] = (
         id="maths-tutor",
         name="Maths Tutor (Step-by-Step)",
         short="Maths",
-        description="Shows step-by-step ICSE Class 3 & Safe AST working (column, distributive, long division, LCM, cross-multiply, unitary, check).",
+        description="Shows step-by-step maths & Safe AST working (column, distributive, long division, LCM, cross-multiply, unitary, check).",
         force_math_steps=True,
     ),
     ModelProfile(

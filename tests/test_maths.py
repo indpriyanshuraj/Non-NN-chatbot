@@ -1,4 +1,4 @@
-"""Tests for safe AST evaluator, ICSE Class 3 maths, multi-turn vars, custom methods & memory."""
+"""Tests for safe AST evaluator, maths word problems, multi-turn vars, custom methods & memory."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from assistant.config import Config
 from assistant.pipeline.engine import PipelineEngine
 from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
-from assistant.tools.icse_math import parse_method_prefs, render_math_response
+from assistant.tools.maths_word import parse_method_prefs, render_math_response
 from assistant.tools.maths import solve_maths
 from assistant.tools.safe_expr import safe_eval
 from assistant.types import AnswerRequest
@@ -124,7 +124,7 @@ class TestSessionVarsMigrationAndPersistence(unittest.TestCase):
             store2.close()
 
 
-class TestICSEClass3BenchmarkAndPipeline(unittest.TestCase):
+class TestMathsBenchmarkAndPipeline(unittest.TestCase):
     def _run_batch(self, pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
         async def _go() -> list[tuple[str, str]]:
             with tempfile.TemporaryDirectory() as tmp:
@@ -144,10 +144,10 @@ class TestICSEClass3BenchmarkAndPipeline(unittest.TestCase):
 
         return asyncio.run(_go())
 
-    def test_full_icse_class3_benchmark_100_percent(self) -> None:
+    def test_full_maths_benchmark_100_percent(self) -> None:
         rows = [
             json.loads(line)
-            for line in (REPO_ROOT / "eval" / "icse_class3_maths.jsonl").read_text(encoding="utf-8").splitlines()
+            for line in (REPO_ROOT / "eval" / "maths_benchmark.jsonl").read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
         results = self._run_batch([(r["session"], r["q"]) for r in rows])
@@ -160,7 +160,7 @@ class TestICSEClass3BenchmarkAndPipeline(unittest.TestCase):
                 ok = False
             if not ok:
                 failures.append(f"{row['topic']} | {row['q']!r} [{route_cls}] -> {ans[:160]!r}")
-        self.assertEqual(failures, [], f"ICSE benchmark failures ({len(failures)}/{len(rows)}):\n" + "\n".join(failures))
+        self.assertEqual(failures, [], f"Maths benchmark failures ({len(failures)}/{len(rows)}):\n" + "\n".join(failures))
 
     def test_harder_word_problems_units_money_and_followups(self) -> None:
         cases = [
