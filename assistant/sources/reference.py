@@ -279,20 +279,95 @@ class JokeClient:
         return dt.date.today() < JOKEAPI_SUNSET
 
     async def random_joke(self) -> dict[str, Any] | None:
+        jokes = await self.random_jokes(count=1)
+        return jokes[0] if jokes else None
+
+    async def random_jokes(
+        self,
+        count: int = 1,
+        *,
+        category: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch 1..10 unique jokes using single-request batch APIs first (rate-limit safe)."""
+        want = max(1, min(10, int(count)))
+        cat = (category or "Any").strip().title()
+        if cat not in {"Any", "Programming", "Misc", "Pun", "Spooky", "Christmas"}:
+            cat = "Any"
+        collected: list[dict[str, Any]] = []
+        seen_text: set[str] = set()
         errors: list[str] = []
-        chain = [("icanhazdadjoke", self._icanhazdadjoke), ("chucknorris", self._chucknorris)]
-        if self._jokeapi_enabled():
-            chain.append(("jokeapi", self._jokeapi))
+
+        def _add_unique(items: list[dict[str, Any]]) -> None:
+            for j in items:
+                sig = str(j.get("setup") or "").strip().casefold()[:120]
+                if sig and sig not in seen_text:
+                    seen_text.add(sig)
+                    collected.append(j)
+                    if len(collected) >= want:
+                        break
+
+        # For multi-joke requests, prefer single-request batch endpoints (JokeAPI v2 + icanhazdadjoke /search).
+        chain: list[tuple[str, Any]] = []
+        if want > 1:
+            if self._jokeapi_enabled():
+                chain.append(("jokeapi_batch", lambda: self._jokeapi_batch(amount=min(10, max(want, 2)), category=cat)))
+            chain.append(("icanhazdadjoke_search", lambda: self._icanhazdadjoke_search(limit=min(15, max(want, 5)))))
+            chain.append(("chucknorris", lambda: self._chucknorris_list()))
+        else:
+            chain.append(("icanhazdadjoke", self._icanhazdadjoke_list))
+            chain.append(("chucknorris", self._chucknorris_list))
+            if self._jokeapi_enabled():
+                chain.append(("jokeapi", lambda: self._jokeapi_batch(amount=10, category=cat)))
+
         for name, fn in chain:
+            if len(collected) >= want:
+                break
             try:
-                joke = await fn()
-                if joke:
-                    return joke
+                batch = await fn()
+                if batch:
+                    _add_unique(batch)
             except SourceError as exc:
                 errors.append(f"{name}: {exc}")
-        if errors:
+
+        if not collected and errors:
             raise SourceError("No joke source answered (" + "; ".join(errors) + ")")
-        return None
+        return collected[:want]
+
+    async def _icanhazdadjoke_list(self) -> list[dict[str, Any]]:
+        j = await self._icanhazdadjoke()
+        return [j] if j else []
+
+    async def _chucknorris_list(self) -> list[dict[str, Any]]:
+        j = await self._chucknorris()
+        return [j] if j else []
+
+    async def _icanhazdadjoke_search(self, *, limit: int = 10) -> list[dict[str, Any]]:
+        page = random.randint(1, 5)
+        res = await self.http.fetch_json(
+            "joke",
+            "https://icanhazdadjoke.com/search",
+            cache_query=f"joke:icanhazdadjoke:search:p{page}:l{limit}",
+            params={"limit": limit, "page": page},
+            headers={"Accept": "application/json"},
+        )
+        data = res.data
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list) or not results:
+            raise SourceError("Unexpected icanhazdadjoke search payload")
+        out: list[dict[str, Any]] = []
+        for item in results:
+            if isinstance(item, dict) and item.get("joke"):
+                out.append(
+                    {
+                        "setup": str(item["joke"]).strip(),
+                        "punchline": "",
+                        "category": "dad",
+                        "stale": res.stale,
+                        "source": "icanhazdadjoke",
+                    }
+                )
+        random.shuffle(out)
+        return out
 
     async def _icanhazdadjoke(self) -> dict[str, Any] | None:
         res = await self.http.fetch_json(
@@ -329,13 +404,14 @@ class JokeClient:
             "source": "chucknorris",
         }
 
-    async def _jokeapi(self) -> dict[str, Any] | None:
+    async def _jokeapi_batch(self, *, amount: int = 10, category: str = "Any") -> list[dict[str, Any]]:
+        safe_cat = category if category in {"Any", "Programming", "Misc", "Pun", "Spooky", "Christmas"} else "Any"
         res = await self.http.fetch_json(
             "joke",
-            "https://v2.jokeapi.dev/joke/Any",
-            cache_query="joke:jokeapi:batch",
+            f"https://v2.jokeapi.dev/joke/{safe_cat}",
+            cache_query=f"joke:jokeapi:{safe_cat}:batch:{amount}",
             params={
-                "amount": 10,
+                "amount": max(2, min(10, amount)),
                 "type": "twopart,single",
                 "blacklistFlags": "nsfw,religious,political,racist,sexist,explicit",
                 "safe-mode": "",
@@ -348,22 +424,34 @@ class JokeClient:
         jokes: list[dict[str, Any]] = [j for j in raw_jokes if isinstance(j, dict) and not j.get("error")]
         if not jokes:
             raise SourceError("No jokes returned")
-        pick = random.choice(jokes)
-        if pick.get("type") == "twopart":
-            return {
-                "setup": str(pick.get("setup") or "").strip(),
-                "punchline": str(pick.get("delivery") or "").strip(),
-                "category": str(pick.get("category") or ""),
-                "stale": res.stale,
-                "source": "jokeapi",
-            }
-        return {
-            "setup": str(pick.get("joke") or "").strip(),
-            "punchline": "",
-            "category": str(pick.get("category") or ""),
-            "stale": res.stale,
-            "source": "jokeapi",
-        }
+        out: list[dict[str, Any]] = []
+        for pick in jokes:
+            if pick.get("type") == "twopart":
+                out.append(
+                    {
+                        "setup": str(pick.get("setup") or "").strip(),
+                        "punchline": str(pick.get("delivery") or "").strip(),
+                        "category": str(pick.get("category") or ""),
+                        "stale": res.stale,
+                        "source": "jokeapi",
+                    }
+                )
+            elif pick.get("joke"):
+                out.append(
+                    {
+                        "setup": str(pick.get("joke") or "").strip(),
+                        "punchline": "",
+                        "category": str(pick.get("category") or ""),
+                        "stale": res.stale,
+                        "source": "jokeapi",
+                    }
+                )
+        random.shuffle(out)
+        return out
+
+    async def _jokeapi(self) -> dict[str, Any] | None:
+        batch = await self._jokeapi_batch(amount=10, category="Any")
+        return random.choice(batch) if batch else None
 
 
 class DuckDuckGoClient:

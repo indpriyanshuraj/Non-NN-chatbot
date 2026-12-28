@@ -191,16 +191,17 @@ _COMPUTE_RE = re.compile(
     re.IGNORECASE,
 )
 _DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+)\b", re.IGNORECASE)
-_WEATHER_RE = re.compile(r"\b(?:weather|forecast|temperature|rain|umbrella)\b", re.IGNORECASE)
+_WEATHER_RE = re.compile(r"\b(?:weather|wheater|weater|wether|forecast|temperature|rain|umbrella)\b", re.IGNORECASE)
 _PLACE_RE = re.compile(r"\b(?:how far|distance|directions|route to|near me)\b", re.IGNORECASE)
 _COMPARE_RE = re.compile(r"\b(?:vs\.?|versus|compare|difference(?:s)?)\b", re.IGNORECASE)
 _NEWS_RE = re.compile(
-    r"\b(?:latest |top )?(?:news|headlines|top stories)\b|\bwhat(?:\'?s| is) happening in the world\b",
+    r"\b(?:latest |top |recent |some )?(?:news|headlines?|top stories)\b|\blatest\s+new\b|\bwhat(?:\'?s| is) happening in the world\b",
     re.IGNORECASE,
 )
 _JOKE_RE = re.compile(
-    r"\b(?:tell (?:me )?(?:a |another )?joke|another joke|make me laugh|say something funny|"
-    r"give me a joke)\b",
+    r"\b(?:tell (?:me )?(?:\d+\s+|a |an |another |some |few )?(?:[a-z]+\s+)?jokes?|return\s+\d+\s+(?:[a-z]+\s+)?jokes?|"
+    r"give (?:me )?(?:\d+\s+|a |an |another |some )?(?:[a-z]+\s+)?jokes?|another joke|make me laugh|say something funny|"
+    r"\d+\s+(?:[a-z]+\s+)?jokes?)\b",
     re.IGNORECASE,
 )
 _TEXT_TOOL_RE = re.compile(
@@ -278,7 +279,7 @@ _WIKIDATA_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _WEATHER_PLACE_RE = re.compile(
-    r"\b(?:in|for|at)\s+([A-Za-z][A-Za-z\s.'\-]{1,40}?)"
+    r"\b(?:in|for|at)\s+(?:my\s+city\s+)?([A-Za-z][A-Za-z\s.'\-]{1,40}?)"
     r"(?:\s+(?:today|tomorrow|tonight|right now|now|this (?:morning|afternoon|evening|week)|over the weekend))?[?.!]*$",
     re.IGNORECASE,
 )
@@ -718,6 +719,8 @@ def understand(
                 confidence=0.82,
             )
     if _NEWS_RE.search(text_for_match):
+        from assistant.sources.keyless import extract_limit
+
         topic = "top"
         for key, mapped in (
             ("india", "india"),
@@ -734,11 +737,65 @@ def understand(
         return SemanticFrame(
             intent="news",
             target=target_text,
-            constraint={**base_constraint, "topic": topic},
+            constraint={**base_constraint, "topic": topic, "limit": extract_limit(working_raw, default=5, max_limit=10)},
             confidence=0.88,
         )
-    if _JOKE_RE.search(text_for_match):
-        return SemanticFrame(intent="joke", constraint=base_constraint, confidence=0.90)
+    if _JOKE_RE.search(text_for_match) or _JOKE_RE.search(working_raw):
+        from assistant.sources.keyless import extract_limit
+
+        j_count = extract_limit(working_raw, default=1, max_limit=10)
+        j_cat = "Any"
+        for kw, cat_lbl in (
+            ("programming", "Programming"),
+            ("coding", "Programming"),
+            ("programmer", "Programming"),
+            ("pun", "Pun"),
+            ("spooky", "Spooky"),
+            ("christmas", "Christmas"),
+            ("misc", "Misc"),
+        ):
+            if kw in working_raw.casefold():
+                j_cat = cat_lbl
+                break
+        return SemanticFrame(
+            intent="joke",
+            constraint={**base_constraint, "count": j_count, "category": j_cat},
+            confidence=0.90,
+        )
+    # Direct keyless API catalogue routing (Modrinth, GitHub repos, Hacker News, Spaceflight, Advice, Trivia, Quotes, Cat/Useless Facts, TVmaze).
+    from assistant.sources.keyless import (
+        detect_category as _detect_kl_cat,
+        extract_limit as _extract_kl_limit,
+        extract_modrinth_options as _extract_mod_opts,
+    )
+
+    kl_cat = _detect_kl_cat(working_raw)
+    if kl_cat in {"mod", "repo", "tech_news", "space", "advice", "trivia", "tv", "quote", "fact"}:
+        kl_limit = _extract_kl_limit(working_raw, default=1 if kl_cat in {"advice", "quote", "fact"} else 5, max_limit=10)
+        kl_extra: dict[str, str] = {}
+        kl_query = working_raw
+        if kl_cat == "mod":
+            kl_query, kl_extra = _extract_mod_opts(working_raw)
+        elif kl_cat in {"repo", "tech_news", "tv", "space"}:
+            kl_query = re.sub(
+                r"\b(?:search|find|get|show|list|give|me|top|latest|for|on|about|github|repos?|repositories|hacker\s*news|hn|stories|spaceflight|space\s+news|tv\s+shows?|tv\s+series|tvmaze|\d+)\b",
+                " ",
+                working_raw,
+                flags=re.IGNORECASE,
+            )
+            kl_query = re.sub(r"\s+", " ", kl_query).strip(" ?!.,")
+        return SemanticFrame(
+            intent="keyless",
+            target=target_text,
+            constraint={
+                **base_constraint,
+                "category": kl_cat,
+                "query": kl_query,
+                "limit": kl_limit,
+                "extra_params": kl_extra,
+            },
+            confidence=0.86,
+        )
     if _TEXT_TOOL_RE.search(text_for_match):
         return SemanticFrame(intent="text_tool", target=target_text, constraint=base_constraint, confidence=0.88)
     if _CREATIVE_RE.search(text_for_match):

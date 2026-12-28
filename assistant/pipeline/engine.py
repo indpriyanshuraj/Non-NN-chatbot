@@ -164,12 +164,18 @@ class PipelineEngine:
             spec.status = "done" if sub_resp.confidence >= 0.4 else "abstained"
             if first_lang is None:
                 first_lang = sub_resp.language
-            answers.append(f"{idx}. {sub_resp.answer}")
+            ans_body = sub_resp.answer.strip()
+            # Keep structured Markdown headings clean inside multi-task replies!
+            if ans_body.startswith("### "):
+                answers.append(ans_body)
+            else:
+                label = sub_resp.route_class.replace("_", " ").title()
+                answers.append(f"### {idx}. {label}\n\n{ans_body}")
             confs.append(sub_resp.confidence)
             combined_citations.extend(sub_resp.citations)
 
         assert first_lang is not None
-        merged = format_reply("\n".join(answers), max_words=max(self.config.max_reply_words, 350))
+        merged = format_reply("\n\n".join(answers), max_words=max(self.config.max_reply_words, 650))
         return AnswerResponse(
             answer=merged,
             trace=combined_trace,

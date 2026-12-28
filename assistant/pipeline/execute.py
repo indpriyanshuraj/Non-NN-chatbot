@@ -1656,14 +1656,15 @@ async def _run_single_task(
     elif intent == "news":
         if sources is not None and sources.rss is not None:
             topic = str(frame.constraint.get("topic") or "top")
+            limit = max(1, min(10, int(frame.constraint.get("limit") or 5)))
             feed = NEWS_FEEDS.get(topic, NEWS_FEEDS["top"])
             try:
-                items = await sources.rss.fetch_headlines(feed, limit=5)
+                items = await sources.rss.fetch_headlines(feed, limit=limit)
             except SourceError as exc:
                 value = {"kind": "source_unavailable", "source": "rss", "reason": str(exc)}
                 conf, src = 0.0, "source_error"
             else:
-                value = {"kind": "news", "topic": topic, "items": items}
+                value = {"kind": "news", "topic": topic, "limit": limit, "items": items}
                 conf, src = 0.85, "rss"
         else:
             value = {
@@ -1673,15 +1674,79 @@ async def _run_single_task(
                 "source": "rss",
             }
             conf, src = 0.0, "pending:rss"
+    elif intent == "keyless":
+        if sources is not None and sources.keyless is not None:
+            kl_cat = str(frame.constraint.get("category") or "").strip()
+            kl_q = str(frame.constraint.get("query") or "").strip()
+            kl_limit = max(1, min(15, int(frame.constraint.get("limit") or 5)))
+            kl_extra = frame.constraint.get("extra_params")
+            extra_map = dict(kl_extra) if isinstance(kl_extra, dict) else None
+            try:
+                found = await sources.keyless.lookup(
+                    kl_cat,
+                    kl_q,
+                    limit=kl_limit,
+                    extra_params=extra_map,
+                )
+            except SourceError as exc:
+                value = {"kind": "source_unavailable", "source": f"keyless:{kl_cat}", "reason": str(exc)}
+                conf, src = 0.0, "source_error"
+            else:
+                items = found.get("items") or []
+                value = {
+                    "kind": "keyless_results",
+                    "category": kl_cat,
+                    "query": kl_q,
+                    "source": str(found.get("source") or "keyless"),
+                    "items": items,
+                }
+                conf, src = 0.86, f"keyless:{found.get('source', kl_cat)}"
+                elapsed = (time.perf_counter() - started) * 1000.0
+                return TaskResult(
+                    task_id=task_id,
+                    value=value,
+                    confidence=conf,
+                    source=src,
+                    elapsed_ms=elapsed,
+                    citations=[
+                        Citation(
+                            source=str(found.get("source") or "keyless"),
+                            title=str(it.get("title") or kl_cat),
+                            url=str(it.get("url") or ""),
+                            snippet=str(it.get("text") or "")[:180],
+                        )
+                        for it in items[:5]
+                    ],
+                )
+        else:
+            value = {
+                "kind": "not_wired",
+                "intent": intent,
+                "milestone": "keyless API catalogue",
+                "source": "keyless",
+            }
+            conf, src = 0.0, "pending:keyless"
     elif intent == "joke":
         if sources is not None and sources.joke is not None:
+            j_count = max(1, min(10, int(frame.constraint.get("count") or 1)))
+            j_cat = str(frame.constraint.get("category") or "Any")
             try:
-                joke = await sources.joke.random_joke()
+                if hasattr(sources.joke, "random_jokes"):
+                    jokes = await sources.joke.random_jokes(count=j_count, category=j_cat)
+                else:
+                    one = await sources.joke.random_joke()
+                    jokes = [one] if one else []
             except SourceError as exc:
                 value = {"kind": "source_unavailable", "source": "joke_api", "reason": str(exc)}
                 conf, src = 0.0, "source_error"
             else:
-                value = {"kind": "joke", "joke": joke or {}}
+                value = {
+                    "kind": "joke",
+                    "joke": jokes[0] if jokes else {},
+                    "jokes": jokes,
+                    "requested": j_count,
+                    "category": j_cat,
+                }
                 conf, src = 0.85, "joke_api"
         else:
             value = {

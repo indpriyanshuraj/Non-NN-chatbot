@@ -51,6 +51,7 @@ _ROUTE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "definition": ("definition", ("wiktionary", "wordnet")),
     "live_data": ("live_data", ("open_meteo",)),
     "news": ("live_data", ("rss",)),
+    "keyless": ("live_data", ("keyless",)),
     "joke": ("fun", ("joke_api",)),
     "text_tool": ("tools", ("local_text_tools",)),
     "place": ("place", ("nominatim", "osrm")),

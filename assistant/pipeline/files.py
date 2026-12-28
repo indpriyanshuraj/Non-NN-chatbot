@@ -397,12 +397,445 @@ def _find_csv_record_answer(
     return f"### Matching row(s) in `{file_obj['name']}`\n\n" + "\n".join(chosen_lines), best[0][1], best[0][1]
 
 
+def _extract_units_map(parsed: Any) -> dict[str, str]:
+    """Read optional units metadata (e.g. `metadata.units` or top-level `units`) generically."""
+    if not isinstance(parsed, dict):
+        return {}
+    candidates = [parsed.get("units")]
+    meta = parsed.get("metadata")
+    if isinstance(meta, dict):
+        candidates.insert(0, meta.get("units"))
+    out: dict[str, str] = {}
+    for cand in candidates:
+        if isinstance(cand, dict):
+            for k, v in cand.items():
+                if isinstance(v, str) and v.strip():
+                    out[str(k).casefold()] = v.strip()
+    return out
+
+
+def _extract_collection_records(parsed: Any) -> list[dict[str, Any]]:
+    """Find the primary list of record objects anywhere within depth <= 2."""
+    if isinstance(parsed, list):
+        return [x for x in parsed if isinstance(x, dict)]
+    if not isinstance(parsed, dict):
+        return []
+    best: list[dict[str, Any]] = []
+    for val in parsed.values():
+        if isinstance(val, list) and val and isinstance(val[0], dict):
+            recs = [x for x in val if isinstance(x, dict)]
+            if len(recs) > len(best):
+                best = recs
+        elif isinstance(val, dict):
+            for sub in val.values():
+                if isinstance(sub, list) and sub and isinstance(sub[0], dict):
+                    recs = [x for x in sub if isinstance(x, dict)]
+                    if len(recs) > len(best):
+                        best = recs
+    return best if best else [parsed]
+
+
+def _rec_label(rec: dict[str, Any]) -> str:
+    for key in ("name", "title", "label", "id", "symbol"):
+        if rec.get(key) not in (None, ""):
+            return str(rec[key])
+    for v in rec.values():
+        if isinstance(v, str) and v.strip():
+            return v.strip()[:48]
+    return "item"
+
+
+def _convert_unit_if_requested(val: Any, unit: str, q_low: str) -> tuple[str, str]:
+    """Convert common temperature values when user asks 'in celsius' / 'in fahrenheit' / 'in kelvin'."""
+    if not isinstance(val, (int, float)) or isinstance(val, bool):
+        return str(val), unit
+    u = unit.strip()
+    num = float(val)
+    if re.search(r"\b(?:in|to)\s+celsius\b|°c\b", q_low):
+        if u == "K":
+            return f"{round(num - 273.15, 2)}", "°C"
+        if u in {"°F", "F"}:
+            return f"{round((num - 32.0) * 5.0 / 9.0, 2)}", "°C"
+    if re.search(r"\b(?:in|to)\s+fahrenheit\b|°f\b", q_low):
+        if u == "K":
+            return f"{round((num - 273.15) * 9.0 / 5.0 + 32.0, 2)}", "°F"
+        if u in {"°C", "C"}:
+            return f"{round(num * 9.0 / 5.0 + 32.0, 2)}", "°F"
+    if re.search(r"\b(?:in|to)\s+kelvin\b", q_low):
+        if u in {"°C", "C"}:
+            return f"{round(num + 273.15, 2)}", "K"
+    return (f"{num:g}" if isinstance(val, float) else str(val)), u
+
+
+_FIELD_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "mass": ("mass", "weight", "heavy", "heaviest", "light", "lightest"),
+    "weight": ("mass", "weight", "heavy", "heaviest", "light", "lightest"),
+    "density": ("density", "dense", "densest"),
+    "boil": ("boil", "boiling"),
+    "melt": ("melt", "melting"),
+    "radius": ("radius", "size", "big", "biggest", "small", "smallest", "large", "largest"),
+    "number": ("number", "index", "rank", "order"),
+    "price": ("price", "cost", "expensive", "cheap", "cheapest"),
+    "population": ("population", "populous", "people"),
+    "distance": ("distance", "far", "farthest", "near", "nearest", "close"),
+    "energy": ("energy", "ionization"),
+    "score": ("score", "rating", "best", "worst"),
+    "age": ("age", "old", "oldest", "young", "youngest"),
+    "temp": ("temp", "temperature", "hot", "hottest", "cold", "coldest"),
+}
+
+
+def _match_numeric_field(q_low: str, records: list[dict[str, Any]]) -> str | None:
+    """Pick the best numeric field in `records` matching words or generic synonyms in `q_low`."""
+    num_keys: set[str] = set()
+    for rec in records[:60]:
+        for k, v in rec.items():
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                num_keys.add(k)
+    if not num_keys:
+        return None
+    q_toks = set(re.findall(r"[a-z]+", q_low))
+    # Expand query tokens via generic numeric concept synonyms.
+    exp_toks = set(q_toks)
+    for stem, syns in _FIELD_SYNONYMS.items():
+        if q_toks & set(syns):
+            exp_toks.add(stem)
+            exp_toks.update(syns)
+
+    best_k: str | None = None
+    best_sc = 0
+    for k in num_keys:
+        kl = k.casefold()
+        k_toks = set(re.findall(r"[a-z]+", kl.replace("_", " ")))
+        # Exact multi-word phrase match beats partial token match.
+        phrase = kl.replace("_", " ")
+        sc = 0
+        if phrase in q_low and len(phrase) >= 3:
+            sc += 12
+        sc += 4 * len(q_toks & k_toks)
+        sc += 2 * len(exp_toks & k_toks)
+        if kl.endswith("_missing") or kl.endswith("_encoded") or kl in {"xpos", "ypos", "wxpos", "wypos"}:
+            sc -= 5
+        if sc > best_sc:
+            best_sc = sc
+            best_k = k
+    return best_k if best_sc >= 2 else None
+
+
+def _match_requested_limit(q_low: str, default: int = 10, max_limit: int = 25) -> int:
+    m = re.search(r"\b(?:top|first|list|show|give|return|get)\s+(\d{1,2})\b", q_low)
+    if not m:
+        m = re.search(r"\b(\d{1,2})\s+(?:elements?|items?|records?|rows?|results?|entries)\b", q_low)
+    if m:
+        return max(1, min(max_limit, int(m.group(1))))
+    return default
+
+
+def _format_val_unit(val: Any, key: str, units: dict[str, str], q_low: str) -> str:
+    unit = units.get(key.casefold(), "")
+    if unit.startswith("("):
+        unit = ""
+    v_str, u_out = _convert_unit_if_requested(val, unit, q_low)
+    return f"{v_str} {u_out}".strip() if u_out else v_str
+
+
+def _locate_record_line(raw_text: str, label: str) -> tuple[int, int]:
+    lines = raw_text.splitlines()
+    start_line = 1
+    if label:
+        needle = label.casefold()
+        for idx, ln in enumerate(lines, start=1):
+            if f'"{needle}"' in ln.casefold() or needle in ln.casefold():
+                start_line = idx
+                break
+    return start_line, min(max(1, len(lines)), start_line + 18)
+
+
+def _answer_json_collection_query(
+    file_obj: dict[str, Any],
+    parsed: Any,
+    records: list[dict[str, Any]],
+    raw_query: str,
+) -> tuple[str, int, int] | None:
+    """Dataset-agnostic structured Q&A over any JSON list of dicts (counts, stats, filters, extrema, comparisons)."""
+    if len(records) < 2:
+        return None
+    q_low = raw_query.casefold().strip()
+    units = _extract_units_map(parsed)
+    raw_text = file_obj["text"]
+    fname = file_obj["name"]
+    limit = _match_requested_limit(q_low, default=12, max_limit=25)
+
+    # 1. Two-entity comparison ("compare iron and gold", "iron vs gold", "difference between X and Y").
+    cmp_m = re.search(
+        r"\bcompare\s+([A-Za-z0-9][A-Za-z0-9\s\-]{0,30}?)\s+(?:and|vs\.?|versus|with|to)\s+([A-Za-z0-9][A-Za-z0-9\s\-]{0,30}?)(?:\s+(?:on|by|in|for|density|mass|boil|melt|price|radius)\b|[?.!]*$)"
+        r"|\b([A-Za-z0-9][A-Za-z0-9\-]{1,24})\s+(?:vs\.?|versus)\s+([A-Za-z0-9][A-Za-z0-9\-]{1,24})\b",
+        raw_query,
+        re.IGNORECASE,
+    )
+    if cmp_m:
+        a_q = (cmp_m.group(1) or cmp_m.group(3) or "").strip().casefold()
+        b_q = (cmp_m.group(2) or cmp_m.group(4) or "").strip().casefold()
+        def _find_by_name(q_name: str) -> dict[str, Any] | None:
+            for r in records:
+                lbl = _rec_label(r).casefold()
+                sym = str(r.get("symbol") or "").casefold()
+                if lbl == q_name or (sym and sym == q_name):
+                    return r
+            for r in records:
+                if q_name and q_name in _rec_label(r).casefold():
+                    return r
+            return None
+        ra, rb = _find_by_name(a_q), _find_by_name(b_q)
+        if ra is not None and rb is not None and ra is not rb:
+            la, lb = _rec_label(ra), _rec_label(rb)
+            shared_keys = [
+                k for k in ra.keys()
+                if k in rb and isinstance(ra[k], (str, int, float, bool)) and isinstance(rb[k], (str, int, float, bool))
+                and k.casefold() not in {"summary", "description", "cpk-hex", "source", "spectral_img"}
+                and not k.casefold().endswith(("_missing", "_encoded"))
+            ]
+            # Prioritize fields mentioned in query, then core scalar columns.
+            q_toks = set(re.findall(r"[a-z]+", q_low))
+            ranked_keys = sorted(
+                shared_keys,
+                key=lambda k: (
+                    0 if (k.replace("_", " ").casefold() in q_low or (q_toks & set(k.casefold().split("_")))) else 1,
+                    0 if k in {"symbol", "number", "category", "phase", "atomic_mass", "density", "melt", "boil", "price", "population"} else 1,
+                ),
+            )[:8]
+            rows = [f"| Field | {la} | {lb} |", "|---|---|---|"]
+            for k in ranked_keys:
+                rows.append(
+                    f"| {k.replace('_', ' ')} | {_format_val_unit(ra[k], k, units, q_low)} | {_format_val_unit(rb[k], k, units, q_low)} |"
+                )
+            sl, el = _locate_record_line(raw_text, la)
+            return f"### Comparison in `{fname}`: {la} vs {lb}\n\n" + "\n".join(rows), sl, el
+
+    # 2. Numeric aggregations ("average/mean/sum/total/min/max <field>").
+    agg_m = re.search(r"\b(average|mean|avg|sum|total|minimum|maximum|min|max)\s+(?:of\s+)?(?:the\s+)?", q_low)
+    if agg_m and not re.search(r"\bhow many\b", q_low):
+        field = _match_numeric_field(q_low, records)
+        if field:
+            vals = [float(r[field]) for r in records if isinstance(r.get(field), (int, float)) and not isinstance(r.get(field), bool)]
+            if vals:
+                op = agg_m.group(1)
+                if op in {"average", "mean", "avg"}:
+                    res = round(sum(vals) / len(vals), 4)
+                    lbl_op = "Average"
+                elif op in {"sum", "total"}:
+                    res = round(sum(vals), 4)
+                    lbl_op = "Sum"
+                elif op in {"min", "minimum"}:
+                    res = min(vals)
+                    lbl_op = "Minimum"
+                else:
+                    res = max(vals)
+                    lbl_op = "Maximum"
+                formatted = _format_val_unit(res, field, units, q_low)
+                return (
+                    f"### {lbl_op} `{field.replace('_', ' ')}` in `{fname}`\n\n"
+                    f"**{lbl_op}:** **{formatted}** *(computed over {len(vals)} of {len(records)} records with numeric values)*.",
+                    1,
+                    min(20, len(raw_text.splitlines())),
+                )
+
+    # 3. Numeric filter ("<field> > 110", "<field> >= 15", "<field> < 20", "between 50 and 100").
+    cmp_num_m = re.search(
+        r"(?:(>=|<=|!=|==|>|<)|\b(greater than|more than|above|over|less than|below|under|at least|at most|equal to)\b)\s*(-?\d+(?:\.\d+)?)\b",
+        q_low,
+    )
+    between_m = re.search(r"\bbetween\s+(-?\d+(?:\.\d+)?)\s+and\s+(-?\d+(?:\.\d+)?)\b", q_low)
+    if cmp_num_m or between_m:
+        field = _match_numeric_field(q_low, records)
+        if field:
+            matched_recs: list[tuple[float, dict[str, Any]]] = []
+            cond_desc = ""
+            if between_m:
+                lo, hi = float(between_m.group(1)), float(between_m.group(2))
+                if lo > hi:
+                    lo, hi = hi, lo
+                cond_desc = f"`{field}` between `{lo:g}` and `{hi:g}`"
+                for r in records:
+                    v = r.get(field)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= float(v) <= hi:
+                        matched_recs.append((float(v), r))
+            else:
+                assert cmp_num_m is not None
+                op_raw = cmp_num_m.group(1) or cmp_num_m.group(2)
+                num_s = cmp_num_m.group(3)
+                thr = float(num_s)
+                cond_desc = f"`{field} {op_raw} {thr:g}`"
+                for r in records:
+                    v = r.get(field)
+                    if not isinstance(v, (int, float)) or isinstance(v, bool):
+                        continue
+                    fv = float(v)
+                    ok = (
+                        (fv > thr) if op_raw in {">", "greater than", "more than", "above", "over"}
+                        else (fv >= thr) if op_raw in {">=", "at least"}
+                        else (fv < thr) if op_raw in {"<", "less than", "below", "under"}
+                        else (fv <= thr) if op_raw in {"<=", "at most"}
+                        else (fv != thr) if op_raw == "!="
+                        else (fv == thr)
+                    )
+                    if ok:
+                        matched_recs.append((fv, r))
+            if re.search(r"\b(?:how many|count)\b", q_low):
+                return (
+                    f"In `{fname}`, **{len(matched_recs)}** of {len(records)} records match {cond_desc}.",
+                    1,
+                    min(20, len(raw_text.splitlines())),
+                )
+            matched_recs.sort(key=lambda pair: pair[0])
+            if matched_recs:
+                shown = matched_recs[:limit]
+                bullets = "\n".join(
+                    f"- **{_rec_label(r)}**: {_format_val_unit(r[field], field, units, q_low)}"
+                    for _, r in shown
+                )
+                extra = f"\n\n*(showing {len(shown)} of {len(matched_recs)} matches)*" if len(matched_recs) > len(shown) else ""
+                return f"### Matches in `{fname}` ({cond_desc})\n\n{bullets}{extra}", 1, min(20, len(raw_text.splitlines()))
+            return f"No records in `{fname}` matched {cond_desc}.", 1, 1
+
+    # 4. Superlative / ranking ("heaviest", "lightest", "highest density", "top 5 densest").
+    is_desc = bool(re.search(r"\b(?:highest|heaviest|largest|biggest|longest|most|max(?:imum)?|greatest|densest|hottest|expensive|oldest|top)\b", q_low))
+    is_asc = bool(re.search(r"\b(?:lowest|lightest|smallest|shortest|least|min(?:imum)?|coldest|cheapest|youngest|bottom)\b", q_low))
+    if (is_desc or is_asc) and not re.search(r"\bhow many\b", q_low):
+        field = _match_numeric_field(q_low, records)
+        if field:
+            scored_vals = [
+                (float(r[field]), r)
+                for r in records
+                if isinstance(r.get(field), (int, float)) and not isinstance(r.get(field), bool)
+            ]
+            if scored_vals:
+                scored_vals.sort(key=lambda p: p[0], reverse=(is_desc and not is_asc))
+                want_n = _match_requested_limit(q_low, default=1 if not re.search(r"\b(?:top|bottom|list|show)\b", q_low) else 5)
+                top_rows = scored_vals[:want_n]
+                sl, el = _locate_record_line(raw_text, _rec_label(top_rows[0][1]))
+                order_lbl = "Highest" if (is_desc and not is_asc) else "Lowest"
+                if want_n == 1:
+                    _, rec0 = top_rows[0]
+                    return (
+                        f"### {order_lbl} `{field.replace('_', ' ')}` in `{fname}`\n\n"
+                        f"**{_rec_label(rec0)}** — `{field.replace('_', ' ')}`: **{_format_val_unit(rec0[field], field, units, q_low)}** "
+                        f"*(checked {len(scored_vals)} numeric records)*.",
+                        sl,
+                        el,
+                    )
+                bullets = "\n".join(
+                    f"{i}. **{_rec_label(r)}** — {_format_val_unit(r[field], field, units, q_low)}"
+                    for i, (_, r) in enumerate(top_rows, start=1)
+                )
+                return f"### {order_lbl} {len(top_rows)} by `{field.replace('_', ' ')}` in `{fname}`\n\n{bullets}", sl, el
+
+    # 5. Count / filter / list by boolean, equality, or value match
+    #    ("how many are Gas", "which elements are radioactive", "elements discovered by Marie Curie", "list all noble gases").
+    is_count = bool(re.search(r"\b(?:how many|count|total number of)\b", q_low))
+    is_list = bool(re.search(r"\b(?:which|list|show|find|give me|all)\b", q_low))
+    if is_count or is_list:
+        # 5a. Check exact boolean field mention (e.g. "radioactive" -> is_radioactive == True).
+        bool_keys = {
+            k for rec in records[:60] for k, v in rec.items() if isinstance(v, bool)
+        }
+        q_toks = set(re.findall(r"[a-z]+", q_low))
+        for bk in sorted(bool_keys):
+            b_words = {w for w in bk.casefold().replace("_", " ").split() if w not in {"is", "has", "flag", "missing"}}
+            if b_words and (b_words & q_toks):
+                want_bool = not bool(re.search(r"\b(?:not|non|aren't|false|without)\b", q_low))
+                hits = [r for r in records if r.get(bk) is want_bool]
+                if is_count:
+                    return (
+                        f"In `{fname}`, **{len(hits)}** of {len(records)} records have **`{bk}` = `{want_bool}`**.",
+                        1,
+                        min(20, len(raw_text.splitlines())),
+                    )
+                shown_b = hits[:limit]
+                names = ", ".join(f"**{_rec_label(r)}**" for r in shown_b)
+                extra = f" *(showing {len(shown_b)} of {len(hits)})*" if len(hits) > len(shown_b) else ""
+                return (
+                    f"### Records with `{bk}` = `{want_bool}` in `{fname}` ({len(hits)} total)\n\n{names}{extra}",
+                    1,
+                    min(20, len(raw_text.splitlines())),
+                )
+
+        # 5b. Check categorical/string value or phrase match (e.g. "noble gas", "Gas", "Marie Curie", "period 4").
+        m_kv = re.search(r"\b(?:in|with|of|where)\s+([a-z][a-z_]{1,20})\s*(?:=|is|equals?)?\s*([A-Za-z0-9\-]+)\b", raw_query, re.IGNORECASE)
+        if m_kv:
+            k_cand, v_cand = m_kv.group(1).casefold(), m_kv.group(2).casefold()
+            kv_hits = [
+                r for r in records
+                if any(rk.casefold() == k_cand and str(rv).casefold() == v_cand for rk, rv in r.items() if isinstance(rv, (str, int, float, bool)))
+            ]
+            if kv_hits:
+                if is_count:
+                    return (
+                        f"In `{fname}`, **{len(kv_hits)}** of {len(records)} records have **`{k_cand}` = `{v_cand}`**.",
+                        1,
+                        min(20, len(raw_text.splitlines())),
+                    )
+                shown_kv = kv_hits[:limit]
+                extra = f"\n\n*(showing {len(shown_kv)} of {len(kv_hits)})*" if len(kv_hits) > len(shown_kv) else ""
+                return (
+                    f"### Records where `{k_cand}` = `{v_cand}` in `{fname}` ({len(kv_hits)} total)\n\n"
+                    + ", ".join(f"**{_rec_label(r)}**" for r in shown_kv)
+                    + extra,
+                    1,
+                    min(20, len(raw_text.splitlines())),
+                )
+
+        # 5c. Match distinctive categorical value substrings ("noble gas" / "noble gases", "Marie Curie", "transition metal", "gas").
+        val_hits: dict[str, set[int]] = {}
+        for idx, rec in enumerate(records):
+            for k, v in rec.items():
+                if not isinstance(v, str) or k.casefold() in {"summary", "description", "appearance", "name", "title", "symbol"}:
+                    continue
+                vl = v.strip().casefold()
+                if 2 <= len(vl) <= 40:
+                    val_hits.setdefault(vl, set()).add(idx)
+        # Prefer longest exact/singularized value match present in query.
+        q_norm = re.sub(r"\bgases\b", "gas", q_low)
+        q_norm = re.sub(r"\bmetals\b", "metal", q_norm)
+        best_val = ""
+        best_idxs: set[int] = set()
+        for vl, idxs in val_hits.items():
+            if len(idxs) == len(records) or not idxs:
+                continue
+            if re.search(rf"\b{re.escape(vl)}\b", q_norm) and len(vl) > len(best_val):
+                best_val = vl
+                best_idxs = idxs
+        if best_val and best_idxs:
+            matched = [records[i] for i in sorted(best_idxs)]
+            if is_count:
+                return (
+                    f"In `{fname}`, **{len(matched)}** of {len(records)} records match **`{best_val}`**.",
+                    1,
+                    min(20, len(raw_text.splitlines())),
+                )
+            shown_v = matched[:limit]
+            extra = f" *(showing {len(shown_v)} of {len(matched)})*" if len(matched) > len(shown_v) else ""
+            return (
+                f"### Records matching `{best_val}` in `{fname}` ({len(matched)} total)\n\n"
+                + ", ".join(f"**{_rec_label(r)}**" for r in shown_v)
+                + extra,
+                1,
+                min(20, len(raw_text.splitlines())),
+            )
+
+        # 5d. Plain total count ("how many items/elements are in elements.json").
+        if is_count and re.search(r"\b(?:total|all|elements?|items?|records?|rows?|entries|in\s+total)\b", q_low):
+            return f"`{fname}` contains **{len(records)}** records.", 1, min(20, len(raw_text.splitlines()))
+
+    return None
+
+
 def _find_json_record_answer(
     file_obj: dict[str, Any],
     q_terms: list[str],
     raw_query: str,
 ) -> tuple[str, int, int] | None:
-    """Structured JSON Q&A: answer directly from matching JSON object(s) with exact line range."""
+    """Structured JSON Q&A: collection aggregations/filters/comparisons + single-record lookup."""
     if not file_obj["name"].casefold().endswith(".json"):
         return None
     raw_text = file_obj["text"]
@@ -411,17 +844,16 @@ def _find_json_record_answer(
     except json.JSONDecodeError:
         return None
 
-    records: list[dict[str, Any]] = []
-    if isinstance(parsed, list):
-        records = [x for x in parsed if isinstance(x, dict)]
-    elif isinstance(parsed, dict):
-        for val in parsed.values():
-            if isinstance(val, list) and val and isinstance(val[0], dict):
-                records.extend(x for x in val if isinstance(x, dict))
-        if not records:
-            records = [parsed]
+    records = _extract_collection_records(parsed)
     if not records:
         return None
+
+    # Generalized collection rules run first (counts, stats, filters, superlatives, comparisons).
+    coll_ans = _answer_json_collection_query(file_obj, parsed, records, raw_query)
+    if coll_ans is not None:
+        return coll_ans
+
+    units = _extract_units_map(parsed)
 
     # Prefer records matching the rarest / primary entity term (e.g. "helium" over generic "atomic"/"number").
     term_df: dict[str, int] = {}
@@ -434,13 +866,12 @@ def _find_json_record_answer(
                 term_df[t] = term_df.get(t, 0) + 1
     if not term_df:
         return None
-    # Rarest matched term strongly anchors the entity (e.g. "helium" df=1 vs "atomic" df=118).
     min_df = min(term_df.values())
     anchor_terms = [t for t, df in term_df.items() if df == min_df]
 
     scored: list[tuple[int, int, dict[str, Any]]] = []
     for rec, blob in zip(records, rec_blobs):
-        name_val = str(rec.get("name") or rec.get("title") or rec.get("id") or "").casefold()
+        name_val = _rec_label(rec).casefold()
         anchor_hits = sum(1 for t in anchor_terms if re.search(rf"\b{re.escape(t)}\b", blob))
         if anchor_hits == 0:
             continue
@@ -452,26 +883,30 @@ def _find_json_record_answer(
     scored.sort(key=lambda item: -item[0])
     rec = scored[0][2]
 
-    # Locate approximate line range in raw JSON text.
-    label = str(rec.get("name") or rec.get("title") or "")
-    start_line = 1
-    if label:
-        for idx, ln in enumerate(raw_text.splitlines(), start=1):
-            if label.casefold() in ln.casefold():
-                start_line = idx
-                break
-    end_line = min(max(1, len(raw_text.splitlines())), start_line + 18)
+    label = _rec_label(rec)
+    start_line, end_line = _locate_record_line(raw_text, label)
 
-    # Render clean natural prose highlighting queried fields + summary.
     q_low = raw_query.casefold()
     facts: list[str] = []
     for k, v in rec.items():
         if not isinstance(v, (str, int, float, bool)) or k.casefold() in {"summary", "description", "source", "spectral_img"}:
             continue
+        if k.casefold().endswith(("_missing", "_encoded")):
+            continue
         kl = k.replace("_", " ").casefold()
-        if any(t in kl for t in q_terms) or (k == "symbol") or ("atomic number" in q_low and k == "number") or (k in {"number", "atomic_mass", "category"}):
-            facts.append(f"**{k.replace('_', ' ')}**: `{v}`")
-        if len(facts) >= 6:
+        k_toks = set(kl.split())
+        q_toks = set(re.findall(r"[a-z]+", q_low))
+        syn_hit = any(
+            (q_toks & set(syns)) and (k_toks & set(syns))
+            for syns in _FIELD_SYNONYMS.values()
+        )
+        stem_hit = any(
+            (len(kl) >= 4 and any(t.startswith(kl) or kl.startswith(t) for t in q_toks if len(t) >= 4))
+            for _ in (0,)
+        )
+        if any(t in kl for t in q_terms) or syn_hit or stem_hit or (k == "symbol") or ("atomic number" in q_low and k == "number") or (k in {"number", "atomic_mass", "category"}):
+            facts.append(f"**{kl}**: `{_format_val_unit(v, k, units, q_low)}`")
+        if len(facts) >= 8:
             break
     heading = f"**{label}**" if label else "Matching record"
     if rec.get("symbol"):

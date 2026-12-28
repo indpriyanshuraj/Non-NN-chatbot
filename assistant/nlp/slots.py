@@ -135,13 +135,25 @@ def extract_slots(text: str) -> ExtractedSlots:
 
 _ENUM_LINE_RE = re.compile(r"^\s*(?:\d+[.)]|[-*\u2022])\s+(.+)$")
 
+_TASK_CLAUSE_CUE_RE = re.compile(
+    r"\b(?:jokes?|laugh|funny|news|headlines?|latest\s+new\b|top\s+stories|"
+    r"weather|wheater|weater|wether|forecast|temperature|rain|"
+    r"modrinth|modrint|modrith|minecraft\s+mods?|github\s+repos?|hacker\s*news|spaceflight|advice|trivia|quiz|"
+    r"quotes?|fun\s+facts?|cat\s+facts?|useless\s+facts?|"
+    r"poem|story|haiku|time|date|define|definition|"
+    r"calculate|solve|convert)\b",
+    re.IGNORECASE,
+)
+
 
 def split_multi_questions(raw_text: str, *, max_parts: int = 5) -> list[str]:
-    """Split a compound message into its questions.
+    """Split a compound message into its questions / coordinated tasks.
 
-    Handles "?"-separated and ";"-separated questions, numbered/bulleted lists
-    (one question per line) and "and also" joins. Pasted multiline prose is
-    never split on semicolons.
+    Handles "?"-separated and ";"-separated questions, numbered/bulleted lists,
+    "and also" joins, and multi-task action chains joined by "and" / "also" /
+    "plus" / "then" / "," / "&" (e.g. "tell me 7 joke and tell about some latest
+    new and wheater in my city delhi"). Never splits comparisons, pros/cons,
+    emails, math lists, or pasted multiline prose.
     """
     clean = raw_text.strip()
     if not clean:
@@ -154,11 +166,19 @@ def split_multi_questions(raw_text: str, *, max_parts: int = 5) -> list[str]:
             return [p for p in enumerated if p][:max_parts]
         return [clean]
     # Do NOT split @file queries, C-style ternaries (`cond ? a : b`), equation systems, or long prompts!
-    if "@" in clean or ("?" in clean and ":" in clean) or len(clean.split()) > 32:
+    if "@" in clean or ("?" in clean and ":" in clean) or len(clean.split()) > 48:
         return [clean]
-    # Keep comparison/difference prompts intact so understand() extracts both sides as one comparison.
+    # Keep comparison/difference/email/pros-cons/distance prompts intact.
     low_clean = clean.casefold()
-    if any(k in low_clean for k in ("difference", "compare", " vs ", " vs.", " versus ")):
+    if any(
+        k in low_clean
+        for k in (
+            "difference", "compare", " vs ", " vs.", " versus ",
+            "pros and cons", "advantages and disadvantages",
+            "write an email", "draft an email", "send an email", "write a letter", "send a message",
+            "between ",
+        )
+    ):
         return [clean]
     # Split comma-chained WH questions like "What is Java, what is Python" (never split "Namaste, how are you?").
     comma_wh = [p.strip() for p in re.split(r",\s+(?=(?:what|who|when|where|which|how)\b)", clean, flags=re.IGNORECASE) if p.strip()]
@@ -173,8 +193,45 @@ def split_multi_questions(raw_text: str, *, max_parts: int = 5) -> list[str]:
     # "what is X and also who made Y" — only when both halves look like questions.
     if len(parts) == 1 and re.search(r"\band also\b", clean, re.IGNORECASE):
         halves = [h.strip(" ?.!") for h in re.split(r"\band also\b", clean, flags=re.IGNORECASE)]
-        if len(halves) == 2 and all(len(h.split()) >= 2 for h in halves):
+        if len(halves) >= 2 and all(len(h.split()) >= 2 for h in halves):
             parts = halves
+
+    # Coordinated multi-task request chains ("tell me 7 joke and latest new and wheater in my city delhi").
+    if len(parts) == 1 and re.search(r"\b(?:and|also|plus|then)\b|,\s*|&", clean, re.IGNORECASE):
+        cand_parts = [
+            p.strip(" ,;.!?")
+            for p in re.split(r"(?:\s*(?:,|&)\s*(?:and\s+|also\s+)?|\s+\b(?:and\s+also|and\s+then|and|also|plus|then)\b\s+)", clean, flags=re.IGNORECASE)
+            if p and p.strip(" ,;.!?")
+        ]
+        if (
+            2 <= len(cand_parts) <= max_parts
+            and all(len(p.split()) >= 2 for p in cand_parts)
+            and sum(1 for p in cand_parts if _TASK_CLAUSE_CUE_RE.search(p)) == len(cand_parts)
+        ):
+            # Ensure clauses aren't just repeating the exact same task cue (e.g. "poem about rain and snow").
+            cue_kinds = set()
+            for p in cand_parts:
+                pl = p.casefold()
+                if re.search(r"\b(?:jokes?|laugh|funny)\b", pl):
+                    cue_kinds.add("joke")
+                elif re.search(r"\b(?:news|headlines?|latest\s+new\b|top\s+stories)\b", pl):
+                    cue_kinds.add("news")
+                elif re.search(r"\b(?:weather|wheater|weater|wether|forecast|temperature|rain)\b", pl):
+                    cue_kinds.add("weather")
+                elif re.search(r"\b(?:modrinth|modrint|modrith|minecraft)\b", pl):
+                    cue_kinds.add("modrinth")
+                elif re.search(r"\b(?:time|date)\b", pl):
+                    cue_kinds.add("clock")
+                elif re.search(r"\b(?:github|hacker\s*news|spaceflight|advice|trivia|quiz|quote|fact)\b", pl):
+                    cue_kinds.add("keyless")
+                elif re.search(r"\b(?:poem|story|haiku)\b", pl):
+                    cue_kinds.add("creative")
+                elif re.search(r"\b(?:define|definition)\b", pl):
+                    cue_kinds.add("define")
+                elif re.search(r"\b(?:calculate|solve|convert)\b", pl):
+                    cue_kinds.add("math")
+            if len(cue_kinds) >= 2:
+                return cand_parts[:max_parts]
 
     if len(parts) <= 1:
         return [clean]

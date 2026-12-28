@@ -114,7 +114,7 @@ def _parse_modrinth(data: Any) -> list[dict[str, Any]]:
     if not isinstance(data, dict):
         return []
     out = []
-    for hit in (data.get("hits") or [])[:5]:
+    for hit in data.get("hits") or []:
         if not isinstance(hit, dict):
             continue
         out.append(
@@ -125,8 +125,130 @@ def _parse_modrinth(data: Any) -> list[dict[str, Any]]:
                 "extra": {
                     "downloads": hit.get("downloads"),
                     "author": hit.get("author"),
+                    "project_type": hit.get("project_type"),
                     "categories": hit.get("categories"),
                 },
+            }
+        )
+    return out
+
+
+def _parse_hackernews(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, dict):
+        return []
+    out = []
+    for hit in data.get("hits") or []:
+        if not isinstance(hit, dict):
+            continue
+        title = str(hit.get("title") or hit.get("story_title") or "").strip()
+        if not title:
+            continue
+        url = str(hit.get("url") or f"https://news.ycombinator.com/item?id={hit.get('objectID', '')}")
+        pts = hit.get("points")
+        auth = hit.get("author") or ""
+        out.append(
+            {
+                "title": title,
+                "text": f"points: {pts}, author: {auth}" if pts is not None else "",
+                "url": url,
+                "extra": {"points": pts, "author": auth, "comments": hit.get("num_comments")},
+            }
+        )
+    return out
+
+
+def _parse_github_repos(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, dict):
+        return []
+    out = []
+    for item in data.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        stars = item.get("stargazers_count")
+        lang = item.get("language") or ""
+        desc = str(item.get("description") or "").strip()
+        meta = f"⭐ {stars}" + (f" · {lang}" if lang else "")
+        out.append(
+            {
+                "title": str(item.get("full_name") or item.get("name") or ""),
+                "text": f"{desc} ({meta})" if desc else meta,
+                "url": str(item.get("html_url") or ""),
+                "extra": {"stars": stars, "language": lang},
+            }
+        )
+    return out
+
+
+def _parse_spaceflight(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, dict):
+        return []
+    out = []
+    for item in data.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        out.append(
+            {
+                "title": str(item.get("title") or ""),
+                "text": str(item.get("summary") or "")[:220],
+                "url": str(item.get("url") or ""),
+                "extra": {"site": item.get("news_site"), "published_at": item.get("published_at")},
+            }
+        )
+    return out
+
+
+def _parse_advice(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, dict):
+        return []
+    slip = data.get("slip")
+    if not isinstance(slip, dict) or not slip.get("advice"):
+        return []
+    return [{"title": "Advice", "text": str(slip["advice"]).strip(), "url": "https://api.adviceslip.com/", "extra": {"id": slip.get("id")}}]
+
+
+def _parse_trivia(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, dict):
+        return []
+    import html as _html
+
+    out = []
+    for item in data.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        q = _html.unescape(str(item.get("question") or "")).strip()
+        ans = _html.unescape(str(item.get("correct_answer") or "")).strip()
+        cat = _html.unescape(str(item.get("category") or "")).strip()
+        if q:
+            out.append(
+                {
+                    "title": f"{cat}: {q}" if cat else q,
+                    "text": f"Answer: **{ans}**" if ans else "",
+                    "url": "https://opentdb.com/",
+                    "extra": {"difficulty": item.get("difficulty"), "answer": ans},
+                }
+            )
+    return out
+
+
+def _parse_tvmaze(data: Any) -> list[dict[str, Any]]:
+    if not isinstance(data, list):
+        return []
+    import re as _re
+
+    out = []
+    for item in data:
+        if not isinstance(item, dict) or not isinstance(item.get("show"), dict):
+            continue
+        sh = item["show"]
+        summary = _re.sub(r"<[^>]+>", "", str(sh.get("summary") or "")).strip()
+        rating = (sh.get("rating") or {}).get("average")
+        text = (f"Rating {rating}/10 · " if rating else "") + summary[:180]
+        out.append(
+            {
+                "title": str(sh.get("name") or ""),
+                "text": text,
+                "url": str(sh.get("url") or ""),
+                "extra": {"rating": rating, "premiered": sh.get("premiered"), "genres": sh.get("genres")},
             }
         )
     return out
@@ -378,6 +500,53 @@ def catalogue() -> list[ApiEntry]:
         ),
         # --- misc ---
         ApiEntry(
+            name="hackernews",
+            category="tech_news",
+            url="https://hn.algolia.com/api/v1/search",
+            params=_q(hitsPerPage="10"),
+            parse=_parse_hackernews,
+            description="Hacker News Algolia story search (keyless)",
+        ),
+        ApiEntry(
+            name="github",
+            category="repo",
+            url="https://api.github.com/search/repositories",
+            params=_q(per_page="10", sort="stars"),
+            headers={"Accept": "application/vnd.github+json"},
+            parse=_parse_github_repos,
+            description="GitHub repository search (keyless, rate-limited)",
+        ),
+        ApiEntry(
+            name="spaceflight_news",
+            category="space",
+            url="https://api.spaceflightnewsapi.net/v4/articles/",
+            params=_q(limit="10"),
+            parse=_parse_spaceflight,
+            description="Spaceflight News v4 articles (keyless)",
+        ),
+        ApiEntry(
+            name="adviceslip",
+            category="advice",
+            url="https://api.adviceslip.com/advice",
+            parse=_parse_advice,
+            description="Advice Slip random advice (keyless)",
+        ),
+        ApiEntry(
+            name="opentdb",
+            category="trivia",
+            url="https://opentdb.com/api.php",
+            params=_q(amount="5", type="multiple"),
+            parse=_parse_trivia,
+            description="Open Trivia DB quiz questions (keyless)",
+        ),
+        ApiEntry(
+            name="tvmaze",
+            category="tv",
+            url="https://api.tvmaze.com/search/shows",
+            parse=_parse_tvmaze,
+            description="TVmaze show search (keyless)",
+        ),
+        ApiEntry(
             name="jikan",
             category="anime",
             url="https://api.jikan.moe/v4/anime",
@@ -430,33 +599,72 @@ class KeylessClient:
             live.sort(key=lambda e: 0 if e.name == pref else 1)
         return live
 
-    async def lookup(self, category: str, query: str = "", *, limit: int = 5) -> dict[str, Any]:
+    async def lookup(
+        self,
+        category: str,
+        query: str = "",
+        *,
+        limit: int = 5,
+        extra_params: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         """Return {"category", "source", "items"} or raise SourceError."""
         entries = self._ordered(category)
         if not entries:
             raise SourceError(f"Unknown category: {category}. Try one of: {', '.join(category_names())}")
+        want = max(1, min(15, int(limit)))
         errors: list[str] = []
         for entry in entries:
             try:
-                items = await self._call(entry, query)
+                items = await self._call(entry, query, limit=want, extra_params=extra_params)
                 if items:
                     self._preferred[category] = entry.name
-                    return {"category": category, "source": entry.name, "items": items[:limit]}
+                    return {"category": category, "source": entry.name, "items": items[:want]}
                 errors.append(f"{entry.name}: no results")
             except SourceError as exc:
                 errors.append(f"{entry.name}: {exc}")
         raise SourceError("No keyless API answered (" + "; ".join(errors) + ")")
 
-    async def _call(self, entry: ApiEntry, query: str) -> list[dict[str, Any]]:
-        quoted = urllib.parse.quote(query.strip())
+    async def _call(
+        self,
+        entry: ApiEntry,
+        query: str,
+        *,
+        limit: int = 5,
+        extra_params: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        clean_q = query.strip()
+        quoted = urllib.parse.quote(clean_q)
         url = entry.url.replace("{query}", quoted)
         params = dict(entry.params)
-        if query.strip() and "{query}" not in entry.url and "query" not in params:
-            params["query"] = query.strip()
+        if extra_params:
+            params.update(extra_params)
+        if entry.name == "modrinth":
+            params["limit"] = str(max(1, min(15, limit)))
+            if clean_q:
+                params["query"] = clean_q
+        elif entry.name == "github":
+            params["per_page"] = str(max(1, min(15, limit)))
+            params["q"] = clean_q or "python"
+        elif entry.name == "hackernews":
+            params["hitsPerPage"] = str(max(1, min(15, limit)))
+            if clean_q:
+                params["query"] = clean_q
+        elif entry.name == "spaceflight_news":
+            params["limit"] = str(max(1, min(15, limit)))
+            if clean_q:
+                params["search"] = clean_q
+        elif entry.name == "opentdb":
+            params["amount"] = str(max(1, min(10, limit)))
+        elif entry.name == "tvmaze":
+            if clean_q:
+                params["q"] = clean_q
+        elif clean_q and "{query}" not in entry.url and "query" not in params:
+            params["query"] = clean_q
+        cq_extra = ",".join(f"{k}={v}" for k, v in sorted((extra_params or {}).items()))
         res = await self.http.fetch_json(
             "keyless",
             url,
-            cache_query=f"keyless:{entry.name}:{query}",
+            cache_query=f"keyless:{entry.name}:{clean_q}:l{limit}:{cq_extra}",
             params=params or None,
             headers=dict(entry.headers) or None,
         )
@@ -464,22 +672,91 @@ class KeylessClient:
 
 
 _CATEGORY_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("mod", ("mod", "mods", "modrinth", "minecraft mod", "fabric mod", "forge mod")),
+    ("mod", ("modrinth", "modrint", "modrith", "minecraft mod", "fabric mod", "forge mod", "neoforge", "quilt mod", "modpack", "shader pack", "resource pack", "datapack")),
+    ("repo", ("github repo", "github repos", "github repository", "github repositories", "open source repo")),
+    ("tech_news", ("hacker news", "hackernews", "hn stories")),
+    ("space", ("spaceflight", "space news", "rocket launch")),
+    ("advice", ("give me advice", "piece of advice", "some advice", "random advice", "advice")),
+    ("trivia", ("trivia", "quiz question", "quiz me")),
+    ("tv", ("tv show", "tv series", "tvmaze")),
     ("paper", ("paper", "papers", "research paper", "study", "preprint", "journal article")),
     ("book", ("book", "novel", "gutenberg", "ebook")),
     ("anime", ("anime", "manga")),
-    ("package", ("npm package", "pypi package", "python package", "library", "dependency")),
-    ("chemical", ("molecular formula", "molecular weight", "chemical formula", "compound")),
-    ("quote", ("quote", "quotation")),
-    ("fact", ("random fact", "fun fact", "useless fact")),
+    ("package", ("npm package", "pypi package", "python package", "node package")),
+    ("chemical", ("molecular formula", "molecular weight", "chemical formula", "pubchem")),
+    ("country", ("country info", "restcountries")),
+    ("quote", ("quote", "quotation", "quotes")),
+    ("fact", ("random fact", "fun fact", "useless fact", "cat fact", "cat facts")),
 )
+
+
+def extract_limit(text: str, *, default: int = 5, max_limit: int = 10) -> int:
+    """Extract requested item count ('return 5 jokes', 'top 7 news', '3 mods')."""
+    import re as _re
+
+    m = _re.search(
+        r"\b(?:return|give\s+me|tell\s+me|show\s+me|list|fetch|get|top|first|find|search)\s+(?:the\s+)?(?:top\s+)?(\d{1,2})\b",
+        text,
+        _re.IGNORECASE,
+    )
+    if not m:
+        m = _re.search(
+            r"\b(\d{1,2})\s+(?:jokes?|mods?|modpacks?|shaders?|news|headlines?|stories|quotes?|facts?|trivia|questions?|papers?|books?|repos?|repositories|packages?|shows?)\b",
+            text,
+            _re.IGNORECASE,
+        )
+    if m:
+        return max(1, min(max_limit, int(m.group(1))))
+    return default
+
+
+def extract_modrinth_options(text: str) -> tuple[str, dict[str, str]]:
+    """Parse Modrinth search query & project_type/loader facets cleanly."""
+    import re as _re
+
+    low = text.casefold()
+    facets: list[list[str]] = []
+    for kw, ptype in (
+        ("modpack", "modpack"),
+        ("shader", "shader"),
+        ("resource pack", "resourcepack"),
+        ("resourcepack", "resourcepack"),
+        ("datapack", "datapack"),
+        ("plugin", "plugin"),
+        ("mod", "mod"),
+    ):
+        if kw in low:
+            facets.append([f"project_type:{ptype}"])
+            break
+    for loader in ("fabric", "forge", "neoforge", "quilt", "paper", "spigot"):
+        if _re.search(rf"\b{loader}\b", low):
+            facets.append([f"categories:{loader}"])
+            break
+    extra: dict[str, str] = {}
+    if facets:
+        import json as _json
+
+        extra["facets"] = _json.dumps(facets, separators=(",", ":"))
+    cleaned = _re.sub(
+        r"\b(?:search|find|get|show|list|give|me|top|on|in|for|from|modrinth|modrint|modrith|minecraft|fabric|forge|neoforge|quilt|"
+        r"modpacks?|mods?|shaders?|resource\s*packs?|datapacks?|plugins?|\d+)\b",
+        " ",
+        text,
+        flags=_re.IGNORECASE,
+    )
+    cleaned = _re.sub(r"\s+", " ", cleaned).strip(" ?!.,")
+    return cleaned, extra
 
 
 def detect_category(text: str) -> str | None:
     """Pick a keyless category from the words of a question, or None."""
+    import re as _re
+
     low = text.casefold()
     for category, hints in _CATEGORY_HINTS:
         for hint in hints:
             if hint in low:
                 return category
+    if _re.search(r"\bmods?\b", low):
+        return "mod"
     return None

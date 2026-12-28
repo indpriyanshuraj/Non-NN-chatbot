@@ -443,24 +443,64 @@ def realise(
         return f"Nearby `{data['amenity']}` results in **{data['city']}**:\n{lines}"
     if kind == "news":
         items = data.get("items") or []
+        limit = int(data.get("limit") or len(items) or 5)
         if not items:
             return f"No headlines came back for the {data.get('topic', 'top')} feed right now."
         headline_lines = []
-        for item in items[:5]:
+        for item in items[: max(1, min(10, limit))]:
             title = item.get("title", "")
             url = item.get("url", "")
             headline_lines.append(f"- [{title}]({url})" if url else f"- {title}")
         stale_note = " *(stale cache)*" if any(i.get("stale") for i in items) else ""
-        return f"Latest {data.get('topic', 'top')} headlines:{stale_note}\n" + "\n".join(headline_lines)
+        return f"### Latest {data.get('topic', 'top').title()} News ({len(headline_lines)})\n\n{stale_note}" + "\n".join(headline_lines)
+    if kind == "keyless_results":
+        items = data.get("items") or []
+        cat = str(data.get("category") or "results").replace("_", " ").title()
+        src = str(data.get("source") or "keyless")
+        q = str(data.get("query") or "").strip()
+        if not items:
+            return f"No **{cat}** results came back from `{src}`."
+        title_line = f"### {cat}" + (f" for `{q}`" if q else "") + f" ({len(items)} · `{src}`)"
+        rows: list[str] = []
+        for i, it in enumerate(items, start=1):
+            t = str(it.get("title") or "").strip()
+            u = str(it.get("url") or "").strip()
+            txt = str(it.get("text") or "").strip()
+            extra = it.get("extra") if isinstance(it.get("extra"), dict) else {}
+            badges: list[str] = []
+            if extra.get("downloads") is not None:
+                badges.append(f"{extra['downloads']:,} downloads")
+            if extra.get("author"):
+                badges.append(f"by {extra['author']}")
+            if extra.get("project_type"):
+                badges.append(str(extra["project_type"]))
+            head = f"[{t}]({u})" if (t and u) else (t or u or "Item")
+            meta_s = f" *({' · '.join(badges)})*" if badges else ""
+            body_s = f" — {txt}" if txt else ""
+            rows.append(f"{i}. **{head}**{meta_s}{body_s}")
+        return f"{title_line}\n\n" + "\n".join(rows)
     if kind == "joke":
-        joke = data.get("joke") or {}
-        setup = joke.get("setup") or ""
-        punch = joke.get("punchline") or ""
-        if not setup:
+        jokes = data.get("jokes") or ([data["joke"]] if data.get("joke") else [])
+        if not jokes:
             return "I could not fetch a joke right now."
-        if punch:
-            return f"{setup}\n\n{punch}"
-        return setup
+        if len(jokes) == 1:
+            joke = jokes[0]
+            setup = str(joke.get("setup") or "")
+            punch = str(joke.get("punchline") or "")
+            if not setup:
+                return "I could not fetch a joke right now."
+            return f"{setup}\n\n{punch}" if punch else setup
+        jlines: list[str] = []
+        for i, jk in enumerate(jokes, start=1):
+            setup = str(jk.get("setup") or "").strip()
+            punch = str(jk.get("punchline") or "").strip()
+            if punch:
+                jlines.append(f"{i}. {setup} **{punch}**")
+            else:
+                jlines.append(f"{i}. {setup}")
+        cat = str(data.get("category") or "Any")
+        cat_note = f" · {cat}" if cat and cat != "Any" else ""
+        return f"### Jokes ({len(jlines)}{cat_note})\n\n" + "\n".join(jlines)
     if kind == "text_tool":
         return _format_text_tool(data)
     if kind == "suggest":
