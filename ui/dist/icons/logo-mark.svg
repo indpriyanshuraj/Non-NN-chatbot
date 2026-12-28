@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Aira mark">
+  <!-- Mark alone — white + electric violet, for dark / OLED backgrounds. Transparent background. -->
+  <g transform="translate(256,256) translate(0,-260)">
+    <path d="M256 66 L282 92 L256 118 L230 92 Z" fill="#7C5CFF"/>
+    <rect x="112" y="130" width="288" height="48" rx="24" fill="#FFFFFF"/>
+    <polygon points="222,178 290,178 256,462" fill="#FFFFFF"/>
+    <polygon points="288,189 242,269 258,269 249,331 297,255 281,255" fill="#7C5CFF"/>
+  </g>
+</svg>

@@ -1,0 +1,1080 @@
+{
+  "app": "Non-NN Assistant",
+  "version": "1.26.0",
+  "base": "",
+  "at": "2026-12-28T18:48:39.927Z",
+  "files": [
+    {
+      "file": "assets/app.CKtE1Jsl.js",
+      "bytes": 1008878
+    },
+    {
+      "file": "assets/arrowheads.DR1iiJJP.js",
+      "bytes": 1755
+    },
+    {
+      "file": "assets/ascii.3ZTJZPXA.js",
+      "bytes": 3483
+    },
+    {
+      "file": "assets/ascii.B0hQcDYe.js",
+      "bytes": 5404
+    },
+    {
+      "file": "assets/ascii.B4ztW_tr.js",
+      "bytes": 4614
+    },
+    {
+      "file": "assets/ascii.B7XTQXcA.js",
+      "bytes": 3654
+    },
+    {
+      "file": "assets/ascii.BKKaf6Ai.js",
+      "bytes": 5050
+    },
+    {
+      "file": "assets/ascii.BNrW6PRI.js",
+      "bytes": 3467
+    },
+    {
+      "file": "assets/ascii.BUAdII0l.js",
+      "bytes": 9755
+    },
+    {
+      "file": "assets/ascii.Bjb67PW4.js",
+      "bytes": 17029
+    },
+    {
+      "file": "assets/ascii.BqLJ_CLH.js",
+      "bytes": 5130
+    },
+    {
+      "file": "assets/ascii.C0QKVExO.js",
+      "bytes": 4390
+    },
+    {
+      "file": "assets/ascii.C5__bXYu.js",
+      "bytes": 4651
+    },
+    {
+      "file": "assets/ascii.CJLJj3cT.js",
+      "bytes": 9457
+    },
+    {
+      "file": "assets/ascii.CNJdRnH_.js",
+      "bytes": 3422
+    },
+    {
+      "file": "assets/ascii.CQsbtJ54.js",
+      "bytes": 2442
+    },
+    {
+      "file": "assets/ascii.Ch6QKo9V.js",
+      "bytes": 3099
+    },
+    {
+      "file": "assets/ascii.CiFvaLjO.js",
+      "bytes": 3208
+    },
+    {
+      "file": "assets/ascii.Cod71MwG.js",
+      "bytes": 4570
+    },
+    {
+      "file": "assets/ascii.Crbwohvy.js",
+      "bytes": 1625
+    },
+    {
+      "file": "assets/ascii.CywAOSrG.js",
+      "bytes": 201
+    },
+    {
+      "file": "assets/ascii.D1G9lha_.js",
+      "bytes": 1434
+    },
+    {
+      "file": "assets/ascii.D4O3upzs.js",
+      "bytes": 17308
+    },
+    {
+      "file": "assets/ascii.DSoOQG88.js",
+      "bytes": 4795
+    },
+    {
+      "file": "assets/ascii.DebmxM-d.js",
+      "bytes": 7009
+    },
+    {
+      "file": "assets/ascii.Df275oie.js",
+      "bytes": 4606
+    },
+    {
+      "file": "assets/ascii.DwAo73LM.js",
+      "bytes": 10163
+    },
+    {
+      "file": "assets/ascii.FGUAwsjp.js",
+      "bytes": 2107
+    },
+    {
+      "file": "assets/ascii.Gu5S-nRr.js",
+      "bytes": 3390
+    },
+    {
+      "file": "assets/ascii.JC1RoO3P.js",
+      "bytes": 4454
+    },
+    {
+      "file": "assets/ascii.JngKpGZm.js",
+      "bytes": 3492
+    },
+    {
+      "file": "assets/ascii.MUjrSrjr.js",
+      "bytes": 3077
+    },
+    {
+      "file": "assets/ascii.UyFiaVev.js",
+      "bytes": 6328
+    },
+    {
+      "file": "assets/ascii.ZiAtlwNf.js",
+      "bytes": 2687
+    },
+    {
+      "file": "assets/ascii.d0QMEPoh.js",
+      "bytes": 5147
+    },
+    {
+      "file": "assets/ascii.jM992qBm.js",
+      "bytes": 4991
+    },
+    {
+      "file": "assets/ascii.nAYvNMkM.js",
+      "bytes": 2171
+    },
+    {
+      "file": "assets/authored.Djl9wkbQ.js",
+      "bytes": 217
+    },
+    {
+      "file": "assets/base.C0ZVoli-.js",
+      "bytes": 916
+    },
+    {
+      "file": "assets/basic.BcpEtGCh.js",
+      "bytes": 3910
+    },
+    {
+      "file": "assets/block-arrow.DwI1y_t4.js",
+      "bytes": 6038
+    },
+    {
+      "file": "assets/block-pass.CfwzNDOC.js",
+      "bytes": 8935
+    },
+    {
+      "file": "assets/bounds.DacLU9n6.js",
+      "bytes": 488
+    },
+    {
+      "file": "assets/canvas.DmlSfbpJ.js",
+      "bytes": 2205
+    },
+    {
+      "file": "assets/chars.CH0Sysvl.js",
+      "bytes": 2514
+    },
+    {
+      "file": "assets/chart.5DtMYicj.js",
+      "bytes": 1843
+    },
+    {
+      "file": "assets/check.D9CzjDuF.js",
+      "bytes": 1561
+    },
+    {
+      "file": "assets/classic-dark.CJGAIG5f.js",
+      "bytes": 1938
+    },
+    {
+      "file": "assets/classic-geometry.DPqNLgp0.js",
+      "bytes": 678
+    },
+    {
+      "file": "assets/classic.HsXoHPFd.js",
+      "bytes": 2314
+    },
+    {
+      "file": "assets/common-values.IsmeOR7W.js",
+      "bytes": 1344
+    },
+    {
+      "file": "assets/compass.BaCsJ-g0.js",
+      "bytes": 27948
+    },
+    {
+      "file": "assets/config.Btdps2Lf.js",
+      "bytes": 2120
+    },
+    {
+      "file": "assets/cursor.Ho2hjcok.js",
+      "bytes": 1491
+    },
+    {
+      "file": "assets/curve.Bs5PBCeC.js",
+      "bytes": 401
+    },
+    {
+      "file": "assets/dark.DZYYdL2r.js",
+      "bytes": 503
+    },
+    {
+      "file": "assets/declarations._lqOZFbX.js",
+      "bytes": 2130
+    },
+    {
+      "file": "assets/diagram.D-IX5OQN.js",
+      "bytes": 8060
+    },
+    {
+      "file": "assets/display-text.CGv0Z5HD.js",
+      "bytes": 398
+    },
+    {
+      "file": "assets/dist.7NbUDXme.js",
+      "bytes": 15839
+    },
+    {
+      "file": "assets/dist.9oWipihC.js",
+      "bytes": 16752
+    },
+    {
+      "file": "assets/dist.B-z5R5Ze.js",
+      "bytes": 48511
+    },
+    {
+      "file": "assets/dist.B7oU3Mf3.js",
+      "bytes": 18506
+    },
+    {
+      "file": "assets/dist.BX3VsLu6.js",
+      "bytes": 27147
+    },
+    {
+      "file": "assets/dist.BahGfF6f.js",
+      "bytes": 67640
+    },
+    {
+      "file": "assets/dist.BdaHZ2HI.js",
+      "bytes": 58040
+    },
+    {
+      "file": "assets/dist.Bek_MD4R.js",
+      "bytes": 10255
+    },
+    {
+      "file": "assets/dist.Bijkc7ov.js",
+      "bytes": 24611
+    },
+    {
+      "file": "assets/dist.BqudLjQO.js",
+      "bytes": 32602
+    },
+    {
+      "file": "assets/dist.Bsw7scWV.js",
+      "bytes": 24616
+    },
+    {
+      "file": "assets/dist.C0m27_by.js",
+      "bytes": 38611
+    },
+    {
+      "file": "assets/dist.CMKcXgZi.js",
+      "bytes": 36410
+    },
+    {
+      "file": "assets/dist.CS7Ew6HI.js",
+      "bytes": 15164
+    },
+    {
+      "file": "assets/dist.CSUOOIEN.js",
+      "bytes": 35920
+    },
+    {
+      "file": "assets/dist.CUc0civC.js",
+      "bytes": 3879
+    },
+    {
+      "file": "assets/dist.CVXaXcY_.js",
+      "bytes": 47672
+    },
+    {
+      "file": "assets/dist.CxgRA788.js",
+      "bytes": 41865
+    },
+    {
+      "file": "assets/dist.D6ga5c12.js",
+      "bytes": 22583
+    },
+    {
+      "file": "assets/dist.D7bIl801.js",
+      "bytes": 20269
+    },
+    {
+      "file": "assets/dist.DSZ9SXzf.js",
+      "bytes": 54784
+    },
+    {
+      "file": "assets/dist.DViYRFEj.js",
+      "bytes": 149326
+    },
+    {
+      "file": "assets/dist.DY6K_g3N.js",
+      "bytes": 46105
+    },
+    {
+      "file": "assets/dist.DfGNdhph.js",
+      "bytes": 54818
+    },
+    {
+      "file": "assets/dist.DiPAS6dJ.js",
+      "bytes": 77718
+    },
+    {
+      "file": "assets/dist.Dpag8P6n.js",
+      "bytes": 49147
+    },
+    {
+      "file": "assets/dist.Td7YCG9J.js",
+      "bytes": 30573
+    },
+    {
+      "file": "assets/dist.UgHKaxY9.js",
+      "bytes": 27457
+    },
+    {
+      "file": "assets/dist.VEY6uhEt.js",
+      "bytes": 46847
+    },
+    {
+      "file": "assets/dist.bOUzjiKo.js",
+      "bytes": 38530
+    },
+    {
+      "file": "assets/dist.brvfzClN.js",
+      "bytes": 17664
+    },
+    {
+      "file": "assets/dist.n3crb5JS.js",
+      "bytes": 138486
+    },
+    {
+      "file": "assets/dist.quklIb9E.js",
+      "bytes": 57045
+    },
+    {
+      "file": "assets/dist.t2NBgZS1.js",
+      "bytes": 24305
+    },
+    {
+      "file": "assets/document.By6yuXZ3.js",
+      "bytes": 2802
+    },
+    {
+      "file": "assets/document.ClbRBQ65.js",
+      "bytes": 882
+    },
+    {
+      "file": "assets/domains.CorlISFt.js",
+      "bytes": 408
+    },
+    {
+      "file": "assets/draw.3XGB1ozn.js",
+      "bytes": 2935
+    },
+    {
+      "file": "assets/drop.DoIfGQLI.js",
+      "bytes": 401
+    },
+    {
+      "file": "assets/ellipsis.Vpa2TooI.js",
+      "bytes": 536
+    },
+    {
+      "file": "assets/embed-block.CEl9DFi_.js",
+      "bytes": 694
+    },
+    {
+      "file": "assets/embed.BVKSB4hL.js",
+      "bytes": 985
+    },
+    {
+      "file": "assets/entities.CT-rcZkb.js",
+      "bytes": 1341
+    },
+    {
+      "file": "assets/expected.BylGXFtB.js",
+      "bytes": 475
+    },
+    {
+      "file": "assets/facet.BcnPczg4.js",
+      "bytes": 375
+    },
+    {
+      "file": "assets/flow-parser._2fJIReY.js",
+      "bytes": 41714
+    },
+    {
+      "file": "assets/flow-tables._AM-oqof.js",
+      "bytes": 5184
+    },
+    {
+      "file": "assets/fold.DLBXzJu7.js",
+      "bytes": 319
+    },
+    {
+      "file": "assets/font-size.Dkxf71Cy.js",
+      "bytes": 546
+    },
+    {
+      "file": "assets/font-tables.BXmyuiEJ.js",
+      "bytes": 2432
+    },
+    {
+      "file": "assets/forest.DaF2BV4v.js",
+      "bytes": 2154
+    },
+    {
+      "file": "assets/forms.B3ZWiQCL.js",
+      "bytes": 404
+    },
+    {
+      "file": "assets/framed.c59Rv1yU.js",
+      "bytes": 2407
+    },
+    {
+      "file": "assets/generic-types.C5R-cz-C.js",
+      "bytes": 768
+    },
+    {
+      "file": "assets/graph.Bl4HUoZ6.js",
+      "bytes": 734
+    },
+    {
+      "file": "assets/graph.DSnwm7gY.js",
+      "bytes": 1436
+    },
+    {
+      "file": "assets/graph.DYMgP9_Y.js",
+      "bytes": 797
+    },
+    {
+      "file": "assets/group-title-position.CfkeBm9E.js",
+      "bytes": 973
+    },
+    {
+      "file": "assets/grown.mHM0125q.js",
+      "bytes": 181
+    },
+    {
+      "file": "assets/heap.wCgmA63L.js",
+      "bytes": 945
+    },
+    {
+      "file": "assets/icons.BJDNWopY.js",
+      "bytes": 458
+    },
+    {
+      "file": "assets/icons.CCOKbta4.js",
+      "bytes": 23022
+    },
+    {
+      "file": "assets/kit.CwsNtN_I.js",
+      "bytes": 5157
+    },
+    {
+      "file": "assets/label-source.Bj04M5Qp.js",
+      "bytes": 652
+    },
+    {
+      "file": "assets/label-source.Bvp8t633.js",
+      "bytes": 1323
+    },
+    {
+      "file": "assets/labels.DsR-oupL.js",
+      "bytes": 2102
+    },
+    {
+      "file": "assets/lanes.CjKcuLrL.js",
+      "bytes": 2336
+    },
+    {
+      "file": "assets/layout.15lVzd_0.js",
+      "bytes": 25828
+    },
+    {
+      "file": "assets/layout.B-7FU4EB.js",
+      "bytes": 10656
+    },
+    {
+      "file": "assets/layout.B1Gj4xR9.js",
+      "bytes": 10380
+    },
+    {
+      "file": "assets/layout.BAvvJZz9.js",
+      "bytes": 32774
+    },
+    {
+      "file": "assets/layout.CNwJ9Oon.js",
+      "bytes": 14585
+    },
+    {
+      "file": "assets/layout.DWDTTBg1.js",
+      "bytes": 10984
+    },
+    {
+      "file": "assets/layout.Md-dE7Ps.js",
+      "bytes": 6424
+    },
+    {
+      "file": "assets/layout.a8oiNgBu.js",
+      "bytes": 5959
+    },
+    {
+      "file": "assets/layout.l5FuGm7L.js",
+      "bytes": 11777
+    },
+    {
+      "file": "assets/lazy.qEDqOcA6.js",
+      "bytes": 2822
+    },
+    {
+      "file": "assets/line-tokens.Dd-HsFdN.js",
+      "bytes": 2011
+    },
+    {
+      "file": "assets/links.8hLrgbM4.js",
+      "bytes": 7154
+    },
+    {
+      "file": "assets/load-hook.BbLSoQUe.js",
+      "bytes": 356
+    },
+    {
+      "file": "assets/loaders.RF6xntlT.js",
+      "bytes": 4114
+    },
+    {
+      "file": "assets/manifest-loaders.DzsbnXCN.js",
+      "bytes": 1976
+    },
+    {
+      "file": "assets/markdown-warning.XHzo0aqs.js",
+      "bytes": 20135
+    },
+    {
+      "file": "assets/measurer.DDdKOXfo.js",
+      "bytes": 695
+    },
+    {
+      "file": "assets/neo-dark.BnFQI4mp.js",
+      "bytes": 1261
+    },
+    {
+      "file": "assets/neo.Bw-jY32f.js",
+      "bytes": 1128
+    },
+    {
+      "file": "assets/neutral.BzZ-UVFy.js",
+      "bytes": 1800
+    },
+    {
+      "file": "assets/node-paint.5JQ8A9mD.js",
+      "bytes": 2965
+    },
+    {
+      "file": "assets/options.BKKkzQug.js",
+      "bytes": 451
+    },
+    {
+      "file": "assets/options.UfOslKN8.js",
+      "bytes": 10442
+    },
+    {
+      "file": "assets/outline.DOVDL1bf.js",
+      "bytes": 461
+    },
+    {
+      "file": "assets/outline.DncYIstj.js",
+      "bytes": 2113
+    },
+    {
+      "file": "assets/paint.DrNVsasY.js",
+      "bytes": 8141
+    },
+    {
+      "file": "assets/paint.tzEVyRM8.js",
+      "bytes": 2405
+    },
+    {
+      "file": "assets/paint.udUF-DVS.js",
+      "bytes": 14257
+    },
+    {
+      "file": "assets/pin.CB8ZHeMP.js",
+      "bytes": 1289
+    },
+    {
+      "file": "assets/placement-key.0A6ykhX_.js",
+      "bytes": 215
+    },
+    {
+      "file": "assets/preamble.DR0B6BWI.js",
+      "bytes": 3003
+    },
+    {
+      "file": "assets/prepare.CAWreiP0.js",
+      "bytes": 5021
+    },
+    {
+      "file": "assets/readers.BM8QXyJT.js",
+      "bytes": 1670
+    },
+    {
+      "file": "assets/recovery.tg5ADBUQ.js",
+      "bytes": 175
+    },
+    {
+      "file": "assets/rect.C3bCiwce.js",
+      "bytes": 93
+    },
+    {
+      "file": "assets/redux-dark-color.CTxqg8Fk.js",
+      "bytes": 635
+    },
+    {
+      "file": "assets/redux-dark-values.CXSfQArD.js",
+      "bytes": 1358
+    },
+    {
+      "file": "assets/redux-dark.C2UTvOzY.js",
+      "bytes": 425
+    },
+    {
+      "file": "assets/render.Ct93Akjq.js",
+      "bytes": 38016
+    },
+    {
+      "file": "assets/repair.CfYc7ler.js",
+      "bytes": 8089
+    },
+    {
+      "file": "assets/route.BZoLoT16.js",
+      "bytes": 5296
+    },
+    {
+      "file": "assets/rule-parser.C5M7qzqD.js",
+      "bytes": 3185
+    },
+    {
+      "file": "assets/rule-text.D2Gqktd0.js",
+      "bytes": 7638
+    },
+    {
+      "file": "assets/scale.CIVqZHHt.js",
+      "bytes": 4126
+    },
+    {
+      "file": "assets/scales.CLhOGM5w.js",
+      "bytes": 556
+    },
+    {
+      "file": "assets/segment-clip.BhDHNyZO.js",
+      "bytes": 225
+    },
+    {
+      "file": "assets/sequence.D8zx38en.js",
+      "bytes": 584
+    },
+    {
+      "file": "assets/shares.0wk40KAz.js",
+      "bytes": 166
+    },
+    {
+      "file": "assets/sizes.D_pRR04r.js",
+      "bytes": 945
+    },
+    {
+      "file": "assets/snap.BVtRG0kK.js",
+      "bytes": 409
+    },
+    {
+      "file": "assets/source-view.CgN3ULNX.js",
+      "bytes": 9410
+    },
+    {
+      "file": "assets/state-helpers.LsAvdhKM.js",
+      "bytes": 531
+    },
+    {
+      "file": "assets/state-lexer.W9_Nus-o.js",
+      "bytes": 4506
+    },
+    {
+      "file": "assets/stop.Dt7yHkhq.js",
+      "bytes": 47
+    },
+    {
+      "file": "assets/style-keys.Dyr1Lk1W.js",
+      "bytes": 535
+    },
+    {
+      "file": "assets/style-sources.BF0KFxus.js",
+      "bytes": 1339
+    },
+    {
+      "file": "assets/styled-graph.Cfe71YeD.js",
+      "bytes": 1059
+    },
+    {
+      "file": "assets/styles.CXLv3k9y.js",
+      "bytes": 16549
+    },
+    {
+      "file": "assets/support.CW8ZR_sT.js",
+      "bytes": 1816
+    },
+    {
+      "file": "assets/support.pptWjWnM.js",
+      "bytes": 367
+    },
+    {
+      "file": "assets/swimlane.DRNLK6CO.js",
+      "bytes": 151624
+    },
+    {
+      "file": "assets/symbol-end.xBgRsQvc.js",
+      "bytes": 579
+    },
+    {
+      "file": "assets/table.C5fx9lYO.js",
+      "bytes": 4947
+    },
+    {
+      "file": "assets/tags-only.CNIM7VGq.js",
+      "bytes": 78
+    },
+    {
+      "file": "assets/tint.DCuTtVdv.js",
+      "bytes": 155
+    },
+    {
+      "file": "assets/title.CMaZemlT.js",
+      "bytes": 294
+    },
+    {
+      "file": "assets/tokens.Bqr9wxp-.js",
+      "bytes": 883
+    },
+    {
+      "file": "assets/tree-parser.DduRCr5P.js",
+      "bytes": 14369
+    },
+    {
+      "file": "assets/tree.XHutTVvO.js",
+      "bytes": 7415
+    },
+    {
+      "file": "assets/unknown-icon.DbOtXbj6.js",
+      "bytes": 464
+    },
+    {
+      "file": "assets/v12-text.e9YCjDL8.js",
+      "bytes": 2466
+    },
+    {
+      "file": "assets/view.BUQ41RWQ.js",
+      "bytes": 507
+    },
+    {
+      "file": "assets/web-fonts.D0RtmGHN.js",
+      "bytes": 3660
+    },
+    {
+      "file": "assets/workbox-window.prod.es5.XocebZZQ.js",
+      "bytes": 5649
+    },
+    {
+      "file": "assets/KaTeX_AMS-Regular.BQhdFMY1.woff2",
+      "bytes": 28076
+    },
+    {
+      "file": "assets/KaTeX_AMS-Regular.DMm9YOAa.woff",
+      "bytes": 33516
+    },
+    {
+      "file": "assets/KaTeX_AMS-Regular.DRggAlZN.ttf",
+      "bytes": 63632
+    },
+    {
+      "file": "assets/KaTeX_Caligraphic-Bold.ATXxdsX0.ttf",
+      "bytes": 12368
+    },
+    {
+      "file": "assets/KaTeX_Caligraphic-Bold.BEiXGLvX.woff",
+      "bytes": 7716
+    },
+    {
+      "file": "assets/KaTeX_Caligraphic-Bold.Dq_IR9rO.woff2",
+      "bytes": 6912
+    },
+    {
+      "file": "assets/KaTeX_Caligraphic-Regular.CTRA-rTL.woff",
+      "bytes": 7656
+    },
+    {
+      "file": "assets/KaTeX_Caligraphic-Regular.Di6jR-x-.woff2",
+      "bytes": 6908
+    },
+    {
+      "file": "assets/KaTeX_Caligraphic-Regular.wX97UBjC.ttf",
+      "bytes": 12344
+    },
+    {
+      "file": "assets/KaTeX_Fraktur-Bold.BdnERNNW.ttf",
+      "bytes": 19584
+    },
+    {
+      "file": "assets/KaTeX_Fraktur-Bold.BsDP51OF.woff",
+      "bytes": 13296
+    },
+    {
+      "file": "assets/KaTeX_Fraktur-Bold.CL6g_b3V.woff2",
+      "bytes": 11348
+    },
+    {
+      "file": "assets/KaTeX_Fraktur-Regular.CB_wures.ttf",
+      "bytes": 19572
+    },
+    {
+      "file": "assets/KaTeX_Fraktur-Regular.CTYiF6lA.woff2",
+      "bytes": 11316
+    },
+    {
+      "file": "assets/KaTeX_Fraktur-Regular.Dxdc4cR9.woff",
+      "bytes": 13208
+    },
+    {
+      "file": "assets/KaTeX_Main-Bold.Cx986IdX.woff2",
+      "bytes": 25324
+    },
+    {
+      "file": "assets/KaTeX_Main-Bold.Jm3AIy58.woff",
+      "bytes": 29912
+    },
+    {
+      "file": "assets/KaTeX_Main-Bold.waoOVXN0.ttf",
+      "bytes": 51336
+    },
+    {
+      "file": "assets/KaTeX_Main-BoldItalic.DxDJ3AOS.woff2",
+      "bytes": 16780
+    },
+    {
+      "file": "assets/KaTeX_Main-BoldItalic.DzxPMmG6.ttf",
+      "bytes": 32968
+    },
+    {
+      "file": "assets/KaTeX_Main-BoldItalic.SpSLRI95.woff",
+      "bytes": 19412
+    },
+    {
+      "file": "assets/KaTeX_Main-Italic.3WenGoN9.ttf",
+      "bytes": 33580
+    },
+    {
+      "file": "assets/KaTeX_Main-Italic.BMLOBm91.woff",
+      "bytes": 19676
+    },
+    {
+      "file": "assets/KaTeX_Main-Italic.NWA7e6Wa.woff2",
+      "bytes": 16988
+    },
+    {
+      "file": "assets/KaTeX_Main-Regular.B22Nviop.woff2",
+      "bytes": 26272
+    },
+    {
+      "file": "assets/KaTeX_Main-Regular.Dr94JaBh.woff",
+      "bytes": 30772
+    },
+    {
+      "file": "assets/KaTeX_Main-Regular.ypZvNtVU.ttf",
+      "bytes": 53580
+    },
+    {
+      "file": "assets/KaTeX_Math-BoldItalic.B3XSjfu4.ttf",
+      "bytes": 31196
+    },
+    {
+      "file": "assets/KaTeX_Math-BoldItalic.CZnvNsCZ.woff2",
+      "bytes": 16400
+    },
+    {
+      "file": "assets/KaTeX_Math-BoldItalic.iY-2wyZ7.woff",
+      "bytes": 18668
+    },
+    {
+      "file": "assets/KaTeX_Math-Italic.DA0__PXp.woff",
+      "bytes": 18748
+    },
+    {
+      "file": "assets/KaTeX_Math-Italic.flOr_0UB.ttf",
+      "bytes": 31308
+    },
+    {
+      "file": "assets/KaTeX_Math-Italic.t53AETM-.woff2",
+      "bytes": 16440
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Bold.CFMepnvq.ttf",
+      "bytes": 24504
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Bold.D1sUS0GD.woff2",
+      "bytes": 12216
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Bold.DbIhKOiC.woff",
+      "bytes": 14408
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Italic.C3H0VqGB.woff2",
+      "bytes": 12028
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Italic.DN2j7dab.woff",
+      "bytes": 14112
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Italic.YYjJ1zSn.ttf",
+      "bytes": 22364
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Regular.BNo7hRIc.ttf",
+      "bytes": 19436
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Regular.CS6fqUqJ.woff",
+      "bytes": 12316
+    },
+    {
+      "file": "assets/KaTeX_SansSerif-Regular.DDBCnlJ7.woff2",
+      "bytes": 10344
+    },
+    {
+      "file": "assets/KaTeX_Script-Regular.C5JkGWo-.ttf",
+      "bytes": 16648
+    },
+    {
+      "file": "assets/KaTeX_Script-Regular.D3wIWfF6.woff2",
+      "bytes": 9644
+    },
+    {
+      "file": "assets/KaTeX_Script-Regular.D5yQViql.woff",
+      "bytes": 10588
+    },
+    {
+      "file": "assets/KaTeX_Size1-Regular.C195tn64.woff",
+      "bytes": 6496
+    },
+    {
+      "file": "assets/KaTeX_Size1-Regular.Dbsnue_I.ttf",
+      "bytes": 12228
+    },
+    {
+      "file": "assets/KaTeX_Size1-Regular.mCD8mA8B.woff2",
+      "bytes": 5468
+    },
+    {
+      "file": "assets/KaTeX_Size2-Regular.B7gKUWhC.ttf",
+      "bytes": 11508
+    },
+    {
+      "file": "assets/KaTeX_Size2-Regular.Dy4dx90m.woff2",
+      "bytes": 5208
+    },
+    {
+      "file": "assets/KaTeX_Size2-Regular.oD1tc_U0.woff",
+      "bytes": 6188
+    },
+    {
+      "file": "assets/KaTeX_Size3-Regular.CTq5MqoE.woff",
+      "bytes": 4420
+    },
+    {
+      "file": "assets/KaTeX_Size3-Regular.DgpXs0kz.ttf",
+      "bytes": 7588
+    },
+    {
+      "file": "assets/KaTeX_Size4-Regular.BF-4gkZK.woff",
+      "bytes": 5980
+    },
+    {
+      "file": "assets/KaTeX_Size4-Regular.DWFBv043.ttf",
+      "bytes": 10364
+    },
+    {
+      "file": "assets/KaTeX_Size4-Regular.Dl5lxZxV.woff2",
+      "bytes": 4928
+    },
+    {
+      "file": "assets/KaTeX_Typewriter-Regular.C0xS9mPB.woff",
+      "bytes": 16028
+    },
+    {
+      "file": "assets/KaTeX_Typewriter-Regular.CO6r4hn1.woff2",
+      "bytes": 13568
+    },
+    {
+      "file": "assets/KaTeX_Typewriter-Regular.D3Ib7_Hf.ttf",
+      "bytes": 27556
+    },
+    {
+      "file": "assets/index.CSk2K-Zd.css",
+      "bytes": 92351
+    },
+    {
+      "file": "assets/task.worker-D9R8zK4F.js",
+      "bytes": 15548
+    },
+    {
+      "file": "plugins/highlight.css",
+      "bytes": 1315
+    },
+    {
+      "file": "plugins/highlight.js",
+      "bytes": 155888
+    },
+    {
+      "file": "plugins/markdown.js",
+      "bytes": 33913
+    },
+    {
+      "file": "plugins/math.js",
+      "bytes": 711817
+    },
+    {
+      "file": "plugins/pos.js",
+      "bytes": 353360
+    },
+    {
+      "file": "plugins/sanitize.js",
+      "bytes": 30442
+    },
+    {
+      "file": "index.html",
+      "bytes": 7644
+    }
+  ]
+}

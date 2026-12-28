@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Non-NN Assistant — a chatbot that runs entirely in your browser</title>
+
+  <meta name="description" content="Non-NN Assistant: a classical-NLP assistant with a local daemon backend — retrieval, maths, text tools, news, weather and MCP tools, no neural networks.">
+  <meta name="keywords" content="talvaar, tvaarbot, offline chatbot, browser chatbot, local-first, privacy chatbot, frontend-only ai, no server chat, PWA chatbot, rule engine chatbot">
+  <meta name="author" content="Non-NN Assistant">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark light">
+
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180x180.png">
+  <link rel="icon" href="/icons/favicon.ico" sizes="any">
+
+  <!-- Runs before the first paint, so the no-JS notice is hidden without a flicker.
+       Deliberately tiny and inline: a request would defeat the point. -->
+  <script>document.documentElement.className += ' js';</script>
+
+  <script type="module" crossorigin="" src="/assets/app.CKtE1Jsl.js" integrity="sha256-T5G13oFcs+wES8AO+TpzXbXAIF6rDZlt0se+6uVnvF8= sha384-9elXVVu0by5PsLldPfPYfUTXnhtppoD6IRYqBn9IflSKfzUCzVi8FijHIZolAMgY sha512-jhjmiZYWbWiOsoi5NwZ5bBUK0HYacHHnw6oqLF+7xD2Mnmm+kuKHU/MiKQENKDrxERhWL/k1vDe6BufJ2C1FYA=="></script>
+  <link rel="stylesheet" crossorigin="" href="/assets/index.CSk2K-Zd.css" integrity="sha256-CqmALhfkZ+f5YQ/HVeuJ4lHOciFR4215FMSOBAd77X0= sha384-uyhL63o8qAyK0YHY4BBsmbJBlZpcvTUJ85KMq641w0HBHF3sqyMbK1aeB4XBavJ2 sha512-afh9d369QO4UbZCmtUDTTr2P5YrBMjTbOMROyy1+lAVyW3FD8nwee2tsjn3KowK4tnXvZKegqEIjXvFHxGAw9Q==">
+<link rel="manifest" href="/manifest.webmanifest"></head>
+<body>
+<!-- Phase I: visible by default, hidden the moment JS takes control. The inline script in
+     <head> adds `js` to <html> BEFORE first paint, so it never flickers for anyone with
+     scripts on, and still appears for anyone without. -->
+<div id="nojs" class="nojs">
+  <h2>Aira needs JavaScript</h2>
+  <p>Aira runs entirely in your browser — there is no server to fall back to, so with
+     scripts turned off there is nothing to run. Turn JavaScript on for this site and
+     reload, and everything will be here.</p>
+  <p class="nojs-note">Nothing is sent anywhere either way.</p>
+</div>
+<!-- The one place app-level messages live: an available update, the install offer, and
+     the first-visit suggestions. -->
+<div id="appBar" class="app-bar" role="status" aria-live="polite"></div>
+<div id="app">
+  <div id="overlay"></div>
+  <aside id="sidebar" aria-label="Chats and scope">
+    <header class="sb-head">
+      <button type="button" id="profBtn" class="prof-chip" aria-label="Profile" data-hint="Profiles — switch, edit, lock, memory"></button>
+      <button type="button" id="btnCloseSb" class="icon-btn" aria-label="Close sidebar"></button>
+    </header>
+
+    <section class="sb-tools" aria-label="Search chats">
+      <div id="searchWrap">
+        <input id="searchChats" type="search" placeholder="Search chats…" autocomplete="off" aria-label="Search chats" data-i18n-attr="placeholder:nav.searchChats,aria-label:nav.searchChats">
+      </div>
+    </section>
+
+    <button type="button" id="btnNewChat" class="new-chat" data-hint="Start a new chat"><span id="ncIcon"></span><span data-i18n="nav.newChat">New chat</span></button>
+
+    <nav id="chatList" aria-label="Your chats"></nav>
+
+    <footer class="sb-foot">
+      <button type="button" id="btnOthers" class="btn ghost" style="width:100%;margin-bottom:6px" data-hint="Help, FAQ, privacy and the guided tour"><span id="helpIcon"></span>Help</button>
+      <button type="button" id="btnSettings" class="btn ghost" style="width:100%" data-hint="Upload limits, drafts, export / import, reset"><span id="setIcon"></span>Settings</button>
+    </footer>
+  </aside>
+
+  <main id="main">
+  <header id="topbar">
+      <button type="button" id="btnMenu" class="icon-btn" aria-label="Open sidebar" data-hint="Open the chat sidebar"></button>
+      <div id="chatTitleWrap">
+        <h1 id="chatTitle">Non-NN</h1>
+        <p id="chatSub">local UI · Non-NN server answers</p>
+      </div>
+      <button type="button" id="btnPalette" class="icon-btn" aria-label="Command palette" data-hint="Command palette (Ctrl/⌘ + K)"></button>
+      <button type="button" id="btnParams" class="icon-btn" aria-label="Model capabilities" data-hint="Model capabilities — server answers, thinking, citations, trace"></button>
+      <button type="button" id="btnDetails" class="icon-btn" aria-label="Chat details" data-hint="Details for this chat — messages, branches, storage"></button>
+    </header>
+
+  <section id="messages" aria-label="Conversation">
+      <div id="msgList" role="log" aria-live="polite" aria-atomic="false"></div>
+      <button type="button" id="jumpBtn" aria-label="Jump to latest" data-i18n-attr="aria-label:nav.jumpLatest" data-hint="Jump to the newest message"></button>
+    </section>
+
+  <footer id="composer">
+      <div id="editBanner" hidden="">
+        <span id="editIcon"></span> Editing message — <b>Enter</b> saves · <b>Esc</b> cancels
+        <button type="button" id="btnCancelEdit">Cancel</button>
+      </div>
+      <div id="pending"></div>
+      <div class="comp-row">
+        <button type="button" id="btnMic" class="icon-btn" aria-label="Dictate" data-i18n-attr="aria-label:composer.dictate" data-hint="Dictate — transcribe your voice into the message box" hidden=""></button>
+        <button type="button" id="btnAttach" class="icon-btn" aria-label="Attach files" data-i18n-attr="aria-label:composer.attach" data-hint="Attach files — images render inline, text is indexed"></button>
+        <select id="modelSelect" class="model-select" aria-label="Server model profile" title="Select server reasoning profile">
+          <option value="auto">Auto</option>
+          <option value="creative-lm">Creative</option>
+          <option value="maths-tutor">Maths</option>
+          <option value="strict-verified">Strict</option>
+          <option value="fast-classical">Fast</option>
+          <option value="offline-only">Offline</option>
+        </select>
+        <textarea id="input" rows="1" placeholder="Message…" data-i18n-attr="placeholder:composer.placeholder" aria-label="Message"></textarea>
+        <button type="button" id="btnSend" class="send-btn" aria-label="Send" data-i18n-attr="aria-label:composer.send" data-hint="Send (Enter)" disabled=""></button>
+      </div>
+      <p class="hint">Ask anything · @ for files · / for tools · ⌘/Ctrl+K for everything · ⚙ to tune the bot</p>
+    </footer>
+
+</main>
+
+</div>
+<aside id="params" aria-label="Model capabilities">
+  <header class="p-head"><b>Model capabilities</b><button type="button" id="btnCloseParams" class="icon-btn" aria-label="Close"></button></header>
+  <p class="p-sub">What the assistant can do with your Non-NN server.</p>
+  <div class="p-presets">
+    <button type="button" class="chip" data-preset="precise">Precise</button>
+    <button type="button" class="chip" data-preset="balanced">Balanced</button>
+    <button type="button" class="chip" data-preset="chatty">Chatty</button>
+  </div>
+  <div id="paramSliders"></div>
+  <h2 class="p-sec">Behaviour</h2>
+  <div id="paramToggles"></div>
+  <p class="p-kb"><span id="kbStat"></span></p>
+  <p class="p-kb"><span id="learnStat"></span></p>
+  <p class="p-kb" style="opacity:.75;font-size:11.5px">Teach me: <code>learn: X is Y</code> &middot; <code>learn element: name Sym 74 183.84</code> &middot; memory <code>remember: &hellip;</code></p>
+  <button type="button" id="btnClearKB" class="btn danger" style="width:100%">Clear knowledge base</button>
+</aside>
+
+<div id="pwaBar" hidden=""></div>
+<div id="menu"></div>
+<div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="lightbox" hidden=""></div>
+<input type="file" id="fileInput" multiple="" hidden="">
+
+</body>
+</html>
