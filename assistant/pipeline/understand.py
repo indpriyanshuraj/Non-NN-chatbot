@@ -227,8 +227,15 @@ _IMPOSSIBLE_WEATHER_RE = re.compile(
     r"\bweather\s+(?:on|in|at)\s+(?:mars|jupiter|saturn|venus|mercury|neptune|uranus|pluto|the\s+moon)\b|\bweather\b.*\bin\s+(?:the\s+year\s+)?(?:20[4-9]\d|2[1-9]\d\d)\b",
     re.IGNORECASE,
 )
+_SUGGEST_RE = re.compile(
+    r"\b(?:suggest|recommend|give me (?:some )?(?:ideas|things|options|suggestions|tips)|"
+    r"any ideas|ideas for|what should i (?:read|watch|visit|try|study|learn|do|eat)|"
+    r"things to (?:do|read|watch|try|visit)|what can i (?:read|watch|try|do|visit))\b",
+    re.IGNORECASE,
+)
 _FACTOID_RE = re.compile(
     r"\b(?:who|what|when|where|which|capital of|population of|invented|discovered|"
+    r"explain|describe|go deep on|tell me about|teach me about|"
     r"created|wrote|painted|chemical symbol|atomic number|most abundant|"
     r"tallest|largest|speed of light|tell me about|founded|designed|developed|"
     r"composed|directed|proposed|how tall|how high|how many people)\b",
@@ -725,6 +732,8 @@ def understand(
         return SemanticFrame(intent="creative", target=target_text, constraint=base_constraint, confidence=0.82)
     if _PROCEDURAL_RE.search(text_for_match):
         return SemanticFrame(intent="procedural", target=target_text, constraint=base_constraint, confidence=0.78)
+    if _SUGGEST_RE.search(text_for_match):
+        return SemanticFrame(intent="suggest", target=target_text, constraint=base_constraint, confidence=0.80)
     if _FACTOID_RE.search(text_for_match):
         fslots = _extract_factoid_slots(target_text)
         return SemanticFrame(

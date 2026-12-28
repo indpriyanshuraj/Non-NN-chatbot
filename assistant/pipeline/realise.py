@@ -424,6 +424,14 @@ def realise(
         return setup
     if kind == "text_tool":
         return _format_text_tool(data)
+    if kind == "suggest":
+        items = data.get("items") or []
+        topic = str(data.get("topic") or "").strip()
+        domain = str(data.get("domain") or "general")
+        lead = f"Here are a few ideas for {topic}" if topic else (
+            "Here are a few ideas for your " + domain if domain != "general" else "Here are a few ideas"
+        )
+        return lead + ":\n\n" + "\n".join(f"- {i}" for i in items)
     if kind == "toolbox":
         return _format_toolbox(data)
     if kind == "toolbox_error":

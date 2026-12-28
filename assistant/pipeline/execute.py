@@ -278,6 +278,45 @@ async def _rank_wiki_passage(
     return fallback_text, _serialize_candidates(evaluated), flagged or scan.flagged
 
 
+async def _execute_suggest(
+    task_id: str,
+    frame: SemanticFrame,
+    sources: SourceRegistry | None,
+    started: float,
+) -> TaskResult:
+    """Open-ended "suggest me ...": a local idea bank, widened with live topics."""
+    from assistant.nonfact.ideas import extract_topic, ideas_for
+
+    domain, items = ideas_for(frame.target, limit=4)
+    topic = extract_topic(frame.target)
+    live: list[str] = []
+    citations: list[Citation] = []
+    if topic and sources is not None and sources.wikipedia is not None:
+        try:
+            hits = await sources.wikipedia.search(topic, limit=4)
+        except SourceError:
+            hits = []
+        for hit in hits[:3]:
+            title = str(hit.get("title") or "").strip()
+            if not title:
+                continue
+            snippet = str(hit.get("snippet") or "").strip()
+            live.append(title + (f" — {snippet[:90]}" if snippet else ""))
+            citation = hit.get("citation")
+            if citation is not None:
+                citations.append(citation)
+    if live:
+        items = live + items
+    return TaskResult(
+        task_id=task_id,
+        value={"kind": "suggest", "domain": domain, "topic": topic, "items": items[:5]},
+        confidence=0.78 if live else 0.62,
+        source="ideas+wikipedia" if live else "local_ideas",
+        elapsed_ms=(time.perf_counter() - started) * 1000.0,
+        citations=citations,
+    )
+
+
 async def _execute_factoid(
     task_id: str,
     frame: SemanticFrame,
@@ -1287,6 +1326,8 @@ async def _run_single_task(
             "iso": now.date().isoformat(),
         }
         conf, src = 1.0, "local_clock"
+    elif intent == "suggest":
+        return await _execute_suggest(task_id, frame, sources, started)
     elif intent == "factoid":
         if sources is not None and (sources.wikipedia is not None or sources.wikidata is not None):
             return await _execute_factoid(task_id, frame, session, sources, started, options=options)

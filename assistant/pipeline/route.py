@@ -56,6 +56,7 @@ _ROUTE_MAP: dict[str, tuple[str, tuple[str, ...]]] = {
     "place": ("place", ("nominatim", "osrm")),
     "computation": ("computation", ("sympy",)),
     "comparison": ("comparison", ("wikipedia", "template")),
+    "suggest": ("suggest", ("ideas", "wikipedia")),
     "pragmatic": ("pragmatic", ("pragmatic_layer",)),
     "creative": ("creative", ("grammar", "cmudict")),
     "composition": ("creative", ("wikipedia", "composition_studio")),
