@@ -119,18 +119,43 @@ def extract_slots(text: str) -> ExtractedSlots:
     )
 
 
-def split_multi_questions(raw_text: str, *, max_parts: int = 3) -> list[str]:
-    """Split short compound questions only (never break pasted multiline prose on ';')."""
+_ENUM_LINE_RE = re.compile(r"^\s*(?:\d+[.)]|[-*\u2022])\s+(.+)$")
+
+
+def split_multi_questions(raw_text: str, *, max_parts: int = 5) -> list[str]:
+    """Split a compound message into its questions.
+
+    Handles "?"-separated and ";"-separated questions, numbered/bulleted lists
+    (one question per line) and "and also" joins. Pasted multiline prose is
+    never split on semicolons.
+    """
     clean = raw_text.strip()
     if not clean:
         return []
-    # Do NOT split multiline pasted documents or long instructions on semicolons!
-    if "\n" in clean or len(clean.split()) > 32:
+
+    # A numbered or bulleted list: every line is one question.
+    lines = [ln for ln in clean.splitlines() if ln.strip()]
+    if len(lines) >= 2:
+        enumerated = [m.group(1).strip() for ln in lines if (m := _ENUM_LINE_RE.match(ln))]
+        if len(enumerated) == len(lines) and len(enumerated) >= 2:
+            return [p for p in enumerated if p][:max_parts]
         return [clean]
+
+    if len(clean.split()) > 32:
+        return [clean]
+
     parts = [p.strip() for p in re.split(r"(?<=\?)\s+|;\s*", clean) if p.strip()]
+
+    # "what is X and also who made Y" — only when both halves look like questions.
+    if len(parts) == 1 and re.search(r"\band also\b", clean, re.IGNORECASE):
+        halves = [h.strip(" ?.!") for h in re.split(r"\band also\b", clean, flags=re.IGNORECASE)]
+        if len(halves) == 2 and all(len(h.split()) >= 2 for h in halves):
+            parts = halves
+
     if len(parts) <= 1:
         return [clean]
-    # Do not split off trailing length/detail modifiers like "What is Java? in detail" or "What is X? compulsory 60 words".
+
+    # Do not split off trailing length/detail modifiers like "What is Java? in detail".
     if len(parts) == 2 and parts[0].endswith("?") and not parts[1].endswith("?"):
         tail_low = parts[1].casefold()
         if re.match(

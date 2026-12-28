@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import math
 import re
 from dataclasses import dataclass
@@ -138,9 +140,9 @@ def rank_candidates(
     max_candidates: int = 5,
     max_words: int = 120,
     weights: dict[str, float] | None = None,
-    ppm_model=None,
-    kn_model=None,
-    vectors=None,
+    ppm_model: Any = None,
+    kn_model: Any = None,
+    vectors: Any = None,
 ) -> tuple[RankedCandidate | None, list[RankedCandidate], bool]:
     """Generate 3–5 sentence candidates, apply two hard gates, and rank survivors.
 
@@ -235,9 +237,9 @@ def rank_multi_sentences(
     target_sentences: int = 3,
     max_words: int = 320,
     weights: dict[str, float] | None = None,
-    ppm_model=None,
-    kn_model=None,
-    vectors=None,
+    ppm_model: Any = None,
+    kn_model: Any = None,
+    vectors: Any = None,
 ) -> tuple[str, list[RankedCandidate], bool]:
     """Select multiple claim-verified sentences fitting target_sentences and max_words.
 

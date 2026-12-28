@@ -16,6 +16,8 @@ Combines:
 
 from __future__ import annotations
 
+from typing import Any
+
 import math
 import re
 import unicodedata
@@ -207,7 +209,7 @@ _LANGID_SUPPORTED: tuple[str, ...] = ("en", "hi", "gu")
 _LANGID_MIN_CONFIDENCE = 0.60
 
 
-def _load_langid_identifier():
+def _load_langid_identifier() -> Any:
     """Load and cache the bundled langid model once (no runtime downloads)."""
     try:
         from langid.langid import LanguageIdentifier, model  # type: ignore[import-untyped]

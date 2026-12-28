@@ -52,7 +52,7 @@ class PipelineEngine:
         # Multi-question splitting (build-plan §14): split only when below long-input threshold.
         raw_words = len(request.text.split())
         if not request.attachments and 0 < raw_words <= self.config.long_input_word_threshold:
-            sub_questions = split_multi_questions(request.text, max_parts=3)
+            sub_questions = split_multi_questions(request.text, max_parts=5)
             if len(sub_questions) > 1:
                 return await self._run_multi(
                     request, sub_questions, on_trace=on_trace, on_event=on_event

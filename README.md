@@ -135,3 +135,14 @@ no SSE): `initialize`, `notifications/initialized`, `ping`, `tools/list` and
 | `joke` | — |
 | `weather` | `place`, `day_offset` |
 | `time` | — |
+
+
+## Typing and native speedups
+
+- `mypy assistant --ignore-missing-imports --disallow-untyped-defs` is clean; CI
+  runs it on every push.
+- `python3 scripts/build_extensions.py --check` reports the mypyc targets
+  (`texttools`, `spelling`, `length_control`); `--build` compiles them in place
+  when mypyc, setuptools and a C compiler are present (falls back to clang).
+- `assistant/uvloop_setup.py` swaps in uvloop when installed; set
+  `ASSISTANT_UVLOOP=0` to keep the default asyncio loop.
