@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,12 @@ class SessionStore:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_turns_session ON turns(session_id, id)"
         )
+        turn_cols = {row["name"] for row in conn.execute("PRAGMA table_info(turns)")}
+        if "turn_id" not in turn_cols:
+            conn.execute("ALTER TABLE turns ADD COLUMN turn_id TEXT NOT NULL DEFAULT ''")
+        if "parent_id" not in turn_cols:
+            conn.execute("ALTER TABLE turns ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''")
+        self._backfill_turn_ids(conn)
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS session_files (
@@ -361,6 +368,28 @@ class SessionStore:
         assert self._conn is not None
         return self._conn
 
+    def _backfill_turn_ids(self, conn: sqlite3.Connection) -> None:
+        """Give older turns a stable id and chain them, so forks work on old chats."""
+        rows = conn.execute(
+            "SELECT id, session_id FROM turns WHERE turn_id = '' ORDER BY session_id, id"
+        ).fetchall()
+        if not rows:
+            return
+        last_by_session: dict[str, str] = {}
+        for row in conn.execute(
+            "SELECT session_id, turn_id FROM turns WHERE turn_id != '' ORDER BY id"
+        ).fetchall():
+            last_by_session[row["session_id"]] = row["turn_id"]
+        for row in rows:
+            new_id = uuid.uuid4().hex[:16]
+            parent = last_by_session.get(row["session_id"], "")
+            conn.execute(
+                "UPDATE turns SET turn_id = ?, parent_id = ? WHERE id = ?",
+                (new_id, parent, row["id"]),
+            )
+            last_by_session[row["session_id"]] = new_id
+        conn.commit()
+
     def load(self, session_id: str) -> SessionState:
         conn = self._require_conn()
         row = conn.execute(
@@ -371,9 +400,9 @@ class SessionStore:
 
         turn_rows = conn.execute(
             """
-            SELECT role, text, intent, language, timestamp
+            SELECT role, text, intent, language, timestamp, turn_id, parent_id
             FROM (
-              SELECT id, role, text, intent, language, timestamp
+              SELECT id, role, text, intent, language, timestamp, turn_id, parent_id
               FROM turns WHERE session_id = ?
               ORDER BY id DESC LIMIT ?
             )
@@ -388,6 +417,8 @@ class SessionStore:
                 intent=r["intent"],
                 language=r["language"],
                 timestamp=int(r["timestamp"]),
+                turn_id=r["turn_id"] or "",
+                parent_id=r["parent_id"] or "",
             )
             for r in turn_rows
         ]
@@ -428,20 +459,27 @@ class SessionStore:
         )
         conn.commit()
 
-    def list_sessions(self, limit: int = 50) -> list[dict[str, Any]]:
+    def list_sessions(self, limit: int = 50, query: str | None = None) -> list[dict[str, Any]]:
         """Most recently updated sessions, newest first, with a short preview."""
         conn = self._require_conn()
-        rows = conn.execute(
-            """
+        sql = """
             SELECT s.session_id, s.title, s.turn_count, s.updated_at,
                    (SELECT text FROM turns t WHERE t.session_id = s.session_id
                      ORDER BY t.id DESC LIMIT 1) AS preview
             FROM sessions s
-            ORDER BY s.updated_at DESC
-            LIMIT ?
-            """,
-            (max(1, min(200, limit)),),
-        ).fetchall()
+        """
+        params: list[Any] = []
+        if query:
+            like = f"%{query.strip()}%"
+            sql += """
+            WHERE s.title LIKE ? OR EXISTS (
+              SELECT 1 FROM turns t WHERE t.session_id = s.session_id AND t.text LIKE ?
+            )
+            """
+            params += [like, like]
+        sql += " ORDER BY s.updated_at DESC LIMIT ?"
+        params.append(max(1, min(200, limit)))
+        rows = conn.execute(sql, params).fetchall()
         return [
             {
                 "session_id": row["session_id"],
@@ -482,15 +520,22 @@ class SessionStore:
         conn = self._require_conn()
         now = int(time.time())
 
+        parent_row = conn.execute(
+            "SELECT turn_id FROM turns WHERE session_id = ? ORDER BY id DESC LIMIT 1",
+            (state.session_id,),
+        ).fetchone()
+        parent_id = (parent_row["turn_id"] or "") if parent_row is not None else ""
+        turn_id = uuid.uuid4().hex[:16]
         conn.execute(
             """
-            INSERT INTO turns (session_id, role, text, intent, language, timestamp)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO turns (session_id, role, text, intent, language, timestamp, turn_id, parent_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (state.session_id, role, text, intent, language, now),
+            (state.session_id, role, text, intent, language, now, turn_id, parent_id),
         )
         record = TurnRecord(
-            role=role, text=text, intent=intent, language=language, timestamp=now
+            role=role, text=text, intent=intent, language=language, timestamp=now,
+            turn_id=turn_id, parent_id=parent_id,
         )
         state.turns.append(record)
         if len(state.turns) > self.max_turns:
@@ -511,6 +556,67 @@ class SessionStore:
         self.save_state(state)
         if role == "user" and not self.get_title(state.session_id).strip():
             self.set_title(state.session_id, " ".join(str(text).split())[:60])
+
+    def fork_session(self, session_id: str, from_turn_id: str | None = None) -> dict[str, Any]:
+        """Copy a chat (or the part up to a turn) into a new session — Aira-style branch."""
+        conn = self._require_conn()
+        source_rows = conn.execute(
+            "SELECT id, role, text, intent, language, timestamp, turn_id FROM turns WHERE session_id = ? ORDER BY id ASC",
+            (session_id,),
+        ).fetchall()
+        if from_turn_id:
+            cut = next((i for i, r in enumerate(source_rows) if r["turn_id"] == from_turn_id), None)
+            if cut is None:
+                raise ValueError("Unknown turn_id for this session")
+            source_rows = source_rows[: cut + 1]
+        if not source_rows:
+            raise ValueError("Nothing to fork: the session has no turns yet")
+
+        new_id = uuid.uuid4().hex[:12]
+        parent_turn = ""
+        now = int(time.time())
+        for row in source_rows:
+            new_turn_id = uuid.uuid4().hex[:16]
+            conn.execute(
+                """
+                INSERT INTO turns (session_id, role, text, intent, language, timestamp, turn_id, parent_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (new_id, row["role"], row["text"], row["intent"], row["language"], row["timestamp"], new_turn_id, parent_turn),
+            )
+            parent_turn = new_turn_id
+
+        title = self.get_title(session_id) or session_id
+        fork_title = f"{title} (fork)"[:80]
+        user_turns = sum(1 for r in source_rows if r["role"] == "user")
+        source_row = conn.execute(
+            "SELECT profile FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        profile_json = source_row["profile"] if source_row is not None else "{}"
+        conn.execute(
+            """
+            INSERT INTO sessions (session_id, last_entities, last_intent, topic, profile, turn_count, updated_at, title)
+            VALUES (?, '[]', '', '[]', ?, ?, ?, ?)
+            """,
+            (new_id, profile_json or "{}", user_turns, now, fork_title),
+        )
+        conn.commit()
+        return {"session_id": new_id, "title": fork_title, "turn_count": user_turns, "forked_from": session_id}
+
+    def truncate_after(self, session_id: str, turn_id: str) -> int:
+        """Drop a turn and everything after it, so the chat can be edited and resent."""
+        conn = self._require_conn()
+        row = conn.execute(
+            "SELECT id FROM turns WHERE session_id = ? AND turn_id = ?", (session_id, turn_id)
+        ).fetchone()
+        if row is None:
+            raise ValueError("Unknown turn_id for this session")
+        cur = conn.execute(
+            "DELETE FROM turns WHERE session_id = ? AND id >= ?", (session_id, row["id"])
+        )
+        conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (int(time.time()), session_id))
+        conn.commit()
+        return int(cur.rowcount or 0)
 
     def set_profile_fact(self, session_id: str, key: str, value: str) -> SessionState:
         """Record an explicitly stated user profile fact (never inferred)."""

@@ -837,7 +837,86 @@ function createAssistantMessageShell(traceId) {
   article.append(bubble, meta);
   messagesEl.appendChild(article);
   scrollToBottom();
-  return { body, meta, citationsEl, thinkingEl, thinkingList };
+  return { article, body, meta, citationsEl, thinkingEl, thinkingList };
+}
+
+async function syncTurnIds() {
+  try {
+    const resp = await fetch(apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}`), { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const turns = data.turns || [];
+    const articles = [...messagesEl.querySelectorAll("article.msg")];
+    const n = Math.min(turns.length, articles.length);
+    for (let i = 0; i < n; i += 1) {
+      const turn = turns[turns.length - n + i];
+      const article = articles[articles.length - n + i];
+      if (turn && turn.turn_id) article.dataset.turnId = turn.turn_id;
+    }
+  } catch {
+    /* offline — fork and edit stay unavailable */
+  }
+}
+
+async function forkFrom(article) {
+  let turnId = article?.dataset?.turnId || "";
+  if (!turnId) {
+    await syncTurnIds();
+    turnId = article?.dataset?.turnId || "";
+  }
+  try {
+    const resp = await fetch(apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}/fork`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(turnId ? { turn_id: turnId } : {}),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    await switchSession(data.session_id);
+    void loadSessionList();
+    announce("Forked into a new chat.");
+  } catch {
+    announce("Could not fork the chat.");
+  }
+}
+
+async function editAndResend(article) {
+  let turnId = article?.dataset?.turnId || "";
+  if (!turnId) {
+    await syncTurnIds();
+    turnId = article?.dataset?.turnId || "";
+  }
+  if (!turnId) return;
+  const text = (article.querySelector(".msg-bubble")?.textContent || "").trim();
+  if (!text) return;
+  try {
+    const resp = await fetch(apiUrl(`/api/session/${encodeURIComponent(state.sessionId)}/truncate`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turn_id: turnId }),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  } catch {
+    announce("Could not edit that message.");
+    return;
+  }
+  let node = article;
+  while (node) {
+    const next = node.nextElementSibling;
+    node.remove();
+    node = next;
+  }
+  void sendMessage(text, []);
+}
+
+function makeForkButton(article) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "meta-btn";
+  btn.textContent = "Fork";
+  btn.title = "Branch a new chat from this message";
+  btn.addEventListener("click", () => void forkFrom(article));
+  return btn;
 }
 
 function renderThinking(shell, statements) {
@@ -951,6 +1030,7 @@ function finalizeAssistantMeta(shell, payload, traceId) {
     const speakBtn = makeSpeakButton(answerText);
     if (speakBtn) nodes.push(speakBtn);
   }
+  if (shell.article) nodes.push(makeForkButton(shell.article));
   nodes.push(inspectBtn);
   shell.meta.replaceChildren(...nodes);
 
@@ -1079,6 +1159,7 @@ async function sendMessage(rawText, sentAttachments, badgeRefs) {
     scrollToBottom();
     void checkHealth();
     void loadSessionList();
+    void syncTurnIds();
   };
 
   const bodyJson = JSON.stringify({
@@ -1434,17 +1515,21 @@ async function fetchSkills() {
   return skillsCache;
 }
 
-async function loadSessionList() {
+async function loadSessionList(search) {
   if (!sessionListEl) return;
+  const query = typeof search === "string" ? search.trim() : "";
   try {
-    const resp = await fetch(apiUrl("/api/sessions?limit=50"), { cache: "no-store" });
+    const url = query
+      ? `/api/sessions?limit=50&q=${encodeURIComponent(query)}`
+      : "/api/sessions?limit=50";
+    const resp = await fetch(apiUrl(url), { cache: "no-store" });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const data = await resp.json();
     const sessions = data.sessions || [];
     if (sessions.length === 0) {
       const li = document.createElement("li");
       li.className = "session-empty";
-      li.textContent = "No chats yet.";
+      li.textContent = query ? "No chats match that search." : "No chats yet.";
       sessionListEl.replaceChildren(li);
       return;
     }
@@ -1534,10 +1619,21 @@ function buildRestoredTurn(turn) {
     meta.appendChild(makeCopyButton(turn.text));
     const speakBtn = makeSpeakButton(turn.text);
     if (speakBtn) meta.appendChild(speakBtn);
+    meta.appendChild(makeForkButton(article));
     article.append(bubble, meta);
     return article;
   }
   article.appendChild(bubble);
+  const userMeta = document.createElement("div");
+  userMeta.className = "msg-meta";
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "meta-btn";
+  editBtn.textContent = "Edit";
+  editBtn.title = "Edit this message and resend it";
+  editBtn.addEventListener("click", () => void editAndResend(article));
+  userMeta.append(editBtn, makeForkButton(article));
+  article.appendChild(userMeta);
   return article;
 }
 
@@ -1682,6 +1778,12 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     void openPalette();
   }
+});
+let sessionSearchTimer = null;
+document.getElementById("session-search")?.addEventListener("input", (event) => {
+  const value = event.target.value || "";
+  clearTimeout(sessionSearchTimer);
+  sessionSearchTimer = setTimeout(() => void loadSessionList(value), 200);
 });
 sidebarNewChatBtn?.addEventListener("click", () => {
   startNewSession();

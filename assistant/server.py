@@ -164,6 +164,9 @@ class AssistantApp:
         app.router.add_get("/api/session/{session_id}/memory", self.handle_get_memory)
         app.router.add_post("/api/session/{session_id}/memory", self.handle_set_memory)
         app.router.add_delete("/api/session/{session_id}/memory/{key}", self.handle_delete_memory)
+        app.router.add_post("/api/session/{session_id}/fork", self.handle_fork_session)
+        app.router.add_post("/api/session/{session_id}/truncate", self.handle_truncate_session)
+        app.router.add_get("/api/session/{session_id}/export", self.handle_export_session)
 
         if self.config.web_dir.is_dir():
             app.router.add_get("/static/{filename:.+}", self.handle_static)
@@ -619,7 +622,8 @@ class AssistantApp:
             limit_int = int(limit)
         except ValueError:
             limit_int = 50
-        return web.json_response({"sessions": self.sessions.list_sessions(limit_int)})
+        query = request.query.get("q") or None
+        return web.json_response({"sessions": self.sessions.list_sessions(limit_int, query)})
 
     async def handle_rename_session(self, request: web.Request) -> web.Response:
         session_id = request.match_info["session_id"]
@@ -642,6 +646,86 @@ class AssistantApp:
             )
         saved = self.sessions.set_title(session_id, title)
         return web.json_response({"session_id": session_id, "title": saved})
+
+    async def handle_fork_session(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        body: dict[str, Any] = {}
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        from_turn = body.get("turn_id") or None
+        try:
+            fork = self.sessions.fork_session(session_id, str(from_turn) if from_turn else None)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": str(exc)}), content_type="application/json"
+            )
+        return web.json_response(fork)
+
+    async def handle_truncate_session(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid JSON body"}), content_type="application/json"
+            )
+        turn_id = str(body.get("turn_id") or "").strip()
+        if not turn_id:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "turn_id is required"}), content_type="application/json"
+            )
+        try:
+            removed = self.sessions.truncate_after(session_id, turn_id)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": str(exc)}), content_type="application/json"
+            )
+        state = self.sessions.load(session_id)
+        return web.json_response(
+            {"session_id": session_id, "removed": removed, "turns": [t.to_dict() for t in state.turns]}
+        )
+
+    async def handle_export_session(self, request: web.Request) -> web.Response:
+        session_id = request.match_info["session_id"]
+        if not _SESSION_ID_RE.match(session_id):
+            raise web.HTTPBadRequest(
+                text=json.dumps({"error": "Invalid session_id format"}),
+                content_type="application/json",
+            )
+        state = self.sessions.load(session_id)
+        fmt = (request.query.get("format") or "md").lower()
+        if fmt == "json":
+            return web.json_response(
+                {
+                    "session_id": session_id,
+                    "title": self.sessions.get_title(session_id),
+                    "turns": [t.to_dict() for t in state.turns],
+                    "profile": state.profile,
+                }
+            )
+        title = self.sessions.get_title(session_id) or session_id
+        lines = [f"# {title}", ""]
+        for turn in state.turns:
+            who = "You" if turn.role == "user" else "Assistant"
+            lines += [f"**{who}:**", "", turn.text, ""]
+        body = "\n".join(lines)
+        return web.Response(
+            text=body,
+            content_type="text/markdown",
+            headers={"Content-Disposition": f'attachment; filename="chat-{session_id}.md"'},
+        )
 
     async def handle_skills(self, _request: web.Request) -> web.Response:
         return web.json_response({"skills": SKILLS})

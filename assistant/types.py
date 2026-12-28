@@ -198,6 +198,8 @@ class TurnRecord:
     intent: str
     language: str
     timestamp: int
+    turn_id: str = ""
+    parent_id: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -206,6 +208,8 @@ class TurnRecord:
             "intent": self.intent,
             "language": self.language,
             "timestamp": self.timestamp,
+            "turn_id": self.turn_id,
+            "parent_id": self.parent_id,
         }
 
 

@@ -1262,3 +1262,13 @@ code {
 .meta-btn.active { font-weight: 700; }
 #dictate-btn.listening { outline: 2px solid var(--accent, #4f8cff); }
 #chat-input { resize: none; }
+
+.session-search {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #3a3a3a);
+  background: transparent;
+  color: inherit;
+  font-size: 0.85rem;
+}
