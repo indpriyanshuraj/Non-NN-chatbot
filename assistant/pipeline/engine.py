@@ -222,12 +222,22 @@ class PipelineEngine:
             )
         )
 
-        # 6. execute (with Milestone 6 case-base lookup when eligible)
+        # 6. execute (with Milestone 6 case-base lookup & selectable model profile)
         t0 = time.perf_counter()
+        from assistant.models import resolve_model_profile
+
+        model_profile = resolve_model_profile(
+            str((request.options or {}).get("model") or "auto")
+        )
+        effective_options = dict(request.options or {})
+        effective_options["model"] = model_profile.id
+        if model_profile.force_math_steps and "show_steps" not in effective_options:
+            effective_options["show_steps"] = True
+        effective_sources = None if model_profile.offline_only else self.sources
         ls_req = compute_length_spec(
             request.text,
             default_max_words=self.config.max_reply_words,
-            options=request.options,
+            options=effective_options,
         )
         reused_case = None
         if (
@@ -273,9 +283,9 @@ class PipelineEngine:
                 lang,
                 session,
                 self.session_store,
-                sources=self.sources,
+                sources=effective_sources,
                 attachments=request.attachments,
-                options=request.options,
+                options=effective_options,
                 on_task_done=_on_task_done,
             )
         citations: list[Citation] = []
@@ -435,4 +445,5 @@ class PipelineEngine:
             elapsed_ms=total_ms,
             route_class=effective_route,
             thinking=build_thinking(trace),
+            model=model_profile.id,
         )

@@ -212,6 +212,16 @@ class EnhancedSpellCorrector:
             return len(self._pkg_checker.word_frequency.dictionary)
         return len(self._fallback_vocab)
 
+    def is_common_word(self, word: str, *, min_count: int = 2) -> bool:
+        """Return True for familiar everyday English words (filters obscure surnames like 'clyatt')."""
+        low = word.casefold().strip()
+        if not low.isascii() or not low.isalpha():
+            return False
+        if self._pkg_checker is not None:
+            cnt = self._pkg_checker.word_frequency.dictionary.get(low, 0)
+            return cnt >= min_count
+        return low in self._fallback_vocab
+
     def correct_word(self, word: str, *, allow_capitalized: bool = False) -> str:
         low = word.casefold()
         if len(low) < 4 or not low.isascii() or not low.isalpha():
@@ -226,9 +236,10 @@ class EnhancedSpellCorrector:
         if word[0].isupper() and not allow_capitalized:
             return word
         # Inflected forms of known words are valid English, not typos.
+        known_check = self._pkg_checker if self._pkg_checker is not None else self._fallback_vocab
         for suffix in ("ing", "ed", "es", "ly", "er", "est", "s"):
             if low.endswith(suffix) and len(low) - len(suffix) >= 3:
-                if low[: -len(suffix)] in self.freq:
+                if low[: -len(suffix)] in known_check:
                     return word
 
         if self._pkg_checker is not None:

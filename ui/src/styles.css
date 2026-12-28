@@ -1011,3 +1011,16 @@ html[data-orientation="portrait"] #btnMenu{display:grid}
 .sug-chip:hover { background: var(--surface3); border-color: var(--accent); transform: translateY(-1px); }
 .sug-chip:active { transform: scale(.97); }
 .retry-note .btn { margin-left: 6px; }
+.model-select {
+  max-width: 7.2rem;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface2);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.bubble u { text-decoration: underline; text-underline-offset: 0.18em; }

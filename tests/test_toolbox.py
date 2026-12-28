@@ -30,7 +30,25 @@ class TestCompression(unittest.TestCase):
             tb.decompress("not base64 !!", "gzip")
 
 
-HAS_CRYPTO = importlib.util.find_spec("cryptography") is not None
+def _crypto_works() -> bool:
+    if importlib.util.find_spec("cryptography") is None:
+        return False
+    import subprocess
+    import sys
+
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from cryptography.fernet import Fernet; k=Fernet.generate_key(); Fernet(k).decrypt(Fernet(k).encrypt(b'x'))",
+        ],
+        capture_output=True,
+        timeout=10,
+    )
+    return probe.returncode == 0
+
+
+HAS_CRYPTO = _crypto_works()
 HAS_PIL = importlib.util.find_spec("PIL") is not None
 
 

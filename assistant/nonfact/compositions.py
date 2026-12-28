@@ -22,6 +22,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec
+from assistant.nonfact.story_library import (
+    COMP_EXPANSION_BANK,
+    FluencyRanker,
+    _bigrams,
+    _content_tokens,
+    format_topic_phrase,
+    highlight_prose_md,
+)
 from assistant.pipeline.claims import sanitize_external_text
 from assistant.sources.base import SourceError
 from assistant.sources.registry import SourceRegistry
@@ -202,54 +210,87 @@ async def fetch_topic_facts(
     sources: SourceRegistry | None,
     *,
     max_sentences: int = 6,
+    skip_titles: set[str] | None = None,
+    extra_queries: list[str] | None = None,
 ) -> tuple[list[str], list[Citation]]:
-    """Research topic on Wikipedia first to ground compositions in real facts."""
+    """Research topic on Wikipedia first (plus secondary search-again subtopics if requested)."""
     if sources is None or sources.wikipedia is None:
         return [], []
     clean = re.sub(r"\b(?:my|our|leave|sick|birthday|party|apology|invitation|holiday)\b", "", topic, flags=re.IGNORECASE).strip()
     if len(clean) < 3 or clean.casefold() in {"the topic", "topic", "day"}:
         return [], []
 
+    seen_titles: set[str] = {t.casefold() for t in (skip_titles or set())}
     facts: list[str] = []
     citations: list[Citation] = []
-    try:
-        summ = await sources.wikipedia.summary(clean)
-    except SourceError:
-        summ = None
-    if summ is None or summ.get("type") == "disambiguation":
-        try:
-            hits = await sources.wikipedia.search(clean, limit=3)
-        except SourceError:
-            hits = []
-        if hits:
-            top_title = hits[0]["title"]
-            # Require reasonable lexical overlap so private/abstract topics don't grab unrelated pages.
-            t_terms = {w for w in re.findall(r"[a-z]{3,}", clean.casefold())}
-            h_low = top_title.casefold()
-            if t_terms and any(t in h_low for t in t_terms):
-                try:
-                    summ = await sources.wikipedia.summary(top_title)
-                except SourceError:
-                    summ = None
+    seen_sents: set[str] = set()
 
-    if summ is not None and summ.get("type") != "disambiguation" and summ.get("extract"):
+    async def _ingest_page(summ: dict[str, Any] | None) -> None:
+        if not summ or summ.get("type") == "disambiguation" or not summ.get("extract"):
+            return
+        title = str(summ.get("title") or "")
+        if title.casefold() in seen_titles:
+            return
+        seen_titles.add(title.casefold())
         passage = str(summ["extract"])
-        if len(passage.split()) < 120:
+        if len(passage.split()) < 140:
             try:
-                ext = await sources.wikipedia.extract(str(summ["title"]), chars=4000)
+                ext = await sources.wikipedia.extract(title, chars=4000)
                 if ext and ext.get("extract") and len(str(ext["extract"])) > len(passage):
                     passage = str(ext["extract"])
             except SourceError:
                 pass
         scan = sanitize_external_text(passage)
-        for sent in re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", scan.sanitized).strip()):
+        cleaned_passage = re.sub(r"\s*\(\s*[;,:\s]*\)\s*", " ", scan.sanitized)
+        cleaned_passage = re.sub(r"\s+", " ", cleaned_passage).strip()
+        added_here = 0
+        for sent in re.split(r"(?<=[.!?])\s+", cleaned_passage):
             s = sent.strip()
-            if len(s.split()) >= 7 and not s.casefold().startswith(("this article is about", "for other uses")):
+            norm_s = s.casefold()
+            if (
+                len(s.split()) >= 7
+                and norm_s not in seen_sents
+                and not norm_s.startswith(("this article is about", "for other uses"))
+            ):
+                seen_sents.add(norm_s)
                 facts.append(s)
+                added_here += 1
             if len(facts) >= max_sentences:
                 break
-        if facts:
+        if added_here and summ.get("citation") is not None:
             citations.append(summ["citation"])
+
+    # Primary lookup (skip if caller requested fresh alternate pages via skip_titles).
+    if not skip_titles:
+        try:
+            await _ingest_page(await sources.wikipedia.summary(clean))
+        except SourceError:
+            pass
+
+    # Search-again across primary + alternate search hits and optional related subtopic queries.
+    search_terms = [clean] + list(extra_queries or [])
+    t_terms = {w for w in re.findall(r"[a-z]{3,}", clean.casefold())}
+    for term in search_terms:
+        if len(facts) >= max_sentences:
+            break
+        try:
+            hits = await sources.wikipedia.search(term, limit=4)
+        except SourceError:
+            hits = []
+        for hit in hits:
+            if len(facts) >= max_sentences:
+                break
+            top_title = str(hit.get("title") or "")
+            if not top_title or top_title.casefold() in seen_titles:
+                continue
+            h_low = top_title.casefold()
+            if term == clean and t_terms and not any(t in h_low for t in t_terms):
+                continue
+            try:
+                await _ingest_page(await sources.wikipedia.summary(top_title))
+            except SourceError:
+                continue
+
     return facts, citations
 
 
@@ -261,47 +302,64 @@ def _expand_to_target(
     *,
     tone: str,
     kind: str,
+    use_lm: bool = True,
 ) -> list[str]:
-    """Expand body paragraphs thoughtfully so requested word counts are genuinely met."""
+    """Expand thoughtfully using unique facts + genre fragment bank + LM ranker (zero exact repeats!)."""
+    import random as _rnd
+
     cur_words = sum(len(p.split()) for p in paragraphs)
     if cur_words >= target_words:
         return paragraphs
-    extras: list[str] = []
-    for fact in facts:
-        if all(fact not in p for p in paragraphs):
-            extras.append(fact)
-    # Add genre-appropriate elaboration sentences.
-    if kind in {"descriptive_essay", "narrative_essay", "argumentative_essay", "essay", "article", "speech", "report"}:
-        extras.extend([
-            f"Looking closer at {topic}, clear evidence and practical examples make the subject easier to evaluate fairly.",
-            f"In everyday life, how people respond to {topic} shapes long-term habits, priorities, and shared outcomes.",
-            f"Approaching {topic} with a {tone} perspective encourages thoughtful discussion instead of rushed assumptions.",
-            f"Small, consistent steps around {topic} often produce stronger results than isolated dramatic efforts.",
-            f"When communities compare perspectives on {topic}, balanced reasoning highlights both immediate trade-offs and future gains.",
-            f"Future progress in {topic} depends on verifying facts carefully, staying open to revision, and documenting lessons clearly.",
-        ])
-    elif kind == "diary_entry":
-        extras.extend([
-            f"Writing about {topic} helped me slow down and notice how much my perspective shifted across the day.",
-            f"There were small moments I almost overlooked, yet reflecting on them made everything feel clearer and calmer.",
-            f"Tomorrow I want to revisit {topic} with fresh energy and focus on one concrete step at a time.",
-        ])
-    else:
-        extras.extend([
-            f"Please let me know if any additional details about {topic} would be helpful.",
-            f"I appreciate your time and consideration regarding {topic}, and look forward to your reply.",
-        ])
 
+    tp = format_topic_phrase(topic)
+    bank_key = (
+        kind
+        if kind in COMP_EXPANSION_BANK
+        else ("essay" if kind in {"article", "speech", "report", "notice"} else "formal_letter")
+    )
+    ranker = FluencyRanker() if use_lm else None
+    used_ids: set[str] = set()
+    used_tokens = [_content_tokens(p) for p in paragraphs]
+    used_bigrams: set[tuple[str, str]] = set()
+    for p in paragraphs:
+        used_bigrams.update(_bigrams(p))
+
+    cands: list[tuple[str, str]] = []
+    for i, fact in enumerate(facts):
+        if all(fact not in p for p in paragraphs):
+            cands.append((f"fact_{i}", fact))
+    for i, tpl in enumerate(COMP_EXPANSION_BANK[bank_key]):
+        cands.append((f"bank_{i}", tpl.format(topic=topic, tp=tp, tone=tone)))
+
+    rng = _rnd.Random(f"{kind}:{topic}:{len(paragraphs)}")
     out = list(paragraphs)
-    idx = 0
-    while cur_words + 16 < target_words and idx < 60:
-        sent = extras[idx % len(extras)]
-        if len(out) >= 2:
+    while cur_words + 14 < target_words:
+        if ranker is not None:
+            pick = ranker.pick_best(
+                cands,
+                used_ids=used_ids,
+                used_tokens=used_tokens,
+                used_bigrams=used_bigrams,
+                rng=rng,
+                max_jaccard=0.58,
+            )
+        else:
+            fresh = [(cid, txt) for cid, txt in cands if cid not in used_ids]
+            pick = fresh[0] if fresh else None
+        if pick is None:
+            # Stop cleanly instead of repeating exact sentences verbatim!
+            break
+        cid, sent = pick
+        used_ids.add(cid)
+        used_tokens.append(_content_tokens(sent))
+        used_bigrams.update(_bigrams(sent))
+        # Append as balanced prose paragraphs instead of creating one giant wall of text.
+        if len(out) >= 2 and len(out[-2].split()) < 65:
             out[-2] = f"{out[-2]} {sent}"
         else:
-            out.append(sent)
+            insert_at = max(1, len(out) - 1) if len(out) >= 2 else len(out)
+            out.insert(insert_at, sent)
         cur_words += len(sent.split())
-        idx += 1
     return out
 
 
@@ -347,10 +405,19 @@ async def build_composition(
     fact_summary = " ".join(facts[:2]) if facts else ""
     fact_more = " ".join(facts[2:4]) if len(facts) > 2 else ""
 
-    to_name = spec.to or (
+    raw_to = spec.to.strip()
+    if raw_to and raw_to.islower():
+        raw_to = f"The {raw_to.title()}" if raw_to in {"principal", "editor", "manager", "director", "dean", "mayor", "officer"} else raw_to.title()
+    to_name = raw_to or (
         "The Principal" if spec.kind == "formal_letter" else
         ("Team" if spec.kind == "email" else "Friend")
     )
+    tp = format_topic_phrase(spec.topic)
+    if spec.kind in {"narrative_essay", "diary_entry"} and re.match(r"^(?:first|last|best|worst|favorite|favourite|old|new)\b", spec.topic.casefold()):
+        tp = f"my {spec.topic}"
+    elif re.match(r"^(?:a |an )?my\b", tp, re.IGNORECASE):
+        tp = re.sub(r"^(?:a |an )+", "", tp, flags=re.IGNORECASE)
+    use_lm = str((options or {}).get("model") or "auto") != "fast-classical"
     parts: list[str] = []
     inc, exc = spec.includes, spec.excludes
 
@@ -398,7 +465,7 @@ async def build_composition(
             parts.append("Respected Sir/Madam,")
         body = [
             f"I am writing to respectfully bring **{spec.topic}** to your attention.",
-            fact_summary or f"This matter is important because {spec.topic} directly affects our work, schedule, and shared standards.",
+            fact_summary or f"This matter is important because **{spec.topic}** directly shapes our daily work, schedule, and shared standards.",
             fact_more or f"I kindly request your consideration and necessary guidance regarding {spec.topic} at your earliest convenience.",
         ]
         if "bullet points" in inc:
@@ -440,13 +507,13 @@ async def build_composition(
         if "salutation" not in exc:
             parts.append("Dear Diary,")
         body = [
-            f"Today stayed with me because of **{spec.topic}**.",
-            fact_summary or f"I spent time noticing the small details around {spec.topic} and how they changed the mood of the whole day.",
+            f"Today stayed with me because of **{tp}**.",
+            fact_summary or f"I spent time noticing the small details around {tp} and how they changed the mood of the whole day.",
             fact_more or "At first I felt unsure how everything would turn out, yet pausing to think calmly made a noticeable difference.",
             "Before sleeping, I want to hold on to the lesson today gave me and step into tomorrow with a clearer head.",
         ]
-        body = _expand_to_target(body, spec.topic, facts, max(80, target_words - 20), tone=spec.tone, kind=spec.kind)
-        parts.extend(body)
+        body = _expand_to_target(body, spec.topic, facts, max(80, target_words - 20), tone=spec.tone, kind=spec.kind, use_lm=use_lm)
+        parts.extend(highlight_prose_md(body, topic=spec.topic))
         if "signature" not in exc:
             parts.append(f"— {spec.sender}")
 
@@ -513,43 +580,56 @@ async def build_composition(
         if "introduction" not in exc:
             if spec.kind == "argumentative_essay":
                 body.append(
-                    f"**Introduction:** **{spec.topic.capitalize()}** draws strong viewpoints because its effects reach everyday decisions and long-term outcomes. "
-                    f"Taken carefully, evidence shows that approaching {spec.topic} thoughtfully delivers meaningful benefits while requiring clear safeguards."
+                    f"**{spec.topic.capitalize()}** draws strong viewpoints because its effects reach everyday decisions and long-term outcomes. "
+                    f"Weighed carefully, the evidence suggests that approaching {spec.topic} thoughtfully delivers __measurable benefits__ while requiring clear safeguards."
                 )
             elif spec.kind == "narrative_essay":
                 body.append(
-                    f"**Introduction:** The day I first paid close attention to **{spec.topic}** began like any ordinary morning, yet one small observation changed how I understood it."
+                    f"The day I first paid close attention to **{tp}** began like any ordinary morning, yet one small observation quietly changed how I understood it."
                 )
             elif spec.kind == "descriptive_essay":
                 body.append(
-                    f"**Introduction:** To picture **{spec.topic}** vividly is to notice its texture, rhythm, contrasts, and the quiet impression it leaves behind."
+                    f"To picture **{spec.topic}** vividly is to notice its texture, rhythm, contrasts, and the *quiet impression* it leaves behind."
                 )
             else:
                 body.append(
-                    f"**Introduction:** **{spec.topic.capitalize()}** matters across both history and modern life. {fact_summary or f'Understanding {spec.topic} clearly helps us connect facts with everyday judgment.'}"
+                    f"**{spec.topic.capitalize()}** matters across both history and modern life. {fact_summary or f'Understanding {spec.topic} clearly helps connect facts with everyday judgment.'}"
                 )
 
         if fact_summary and spec.kind in {"argumentative_essay", "narrative_essay", "descriptive_essay"}:
-            body.append(f"**Key Context:** {fact_summary}")
+            body.append(fact_summary)
         if fact_more:
-            body.append(f"**Further Details:** {fact_more}")
+            body.append(fact_more)
         elif not fact_summary:
-            body.append(
-                f"**Development:** Closely examining {spec.topic} highlights its main characteristics, practical influence, and why people continue to study and discuss it carefully."
-            )
+            if spec.kind == "narrative_essay":
+                body.append(
+                    f"Even before anything unexpected happened, the atmosphere around {tp} felt sharper than usual—every small detail stood out clearly."
+                )
+            elif spec.kind == "descriptive_essay":
+                body.append(
+                    f"Seen from a short distance, **{spec.topic}** carries a balanced shape and quiet rhythm that naturally draws the eye."
+                )
+            elif spec.kind == "argumentative_essay":
+                body.append(
+                    f"Debates surrounding **{spec.topic}** rarely hinge on one fact alone; they test which priorities matter most when trade-offs collide."
+                )
+            else:
+                body.append(
+                    f"Examining {spec.topic} closely highlights its core characteristics, practical influence, and why people continue to study and discuss it carefully."
+                )
 
         if spec.kind == "argumentative_essay" and "counterargument" not in exc:
             body.append(
-                f"**Counterargument & Response:** Critics rightly point out challenges, costs, or limits linked with {spec.topic}. "
-                "However, addressing those risks with verified information, sensible boundaries, and transparent review makes the strongest case far more realistic than ignoring trade-offs."
+                f"Critics rightly point out challenges, costs, or limits linked with *{spec.topic}*. "
+                "Addressing those risks with verified information, sensible boundaries, and transparent review makes the strongest case far more realistic than ignoring trade-offs."
             )
         if spec.kind == "narrative_essay":
             body.append(
-                f"**Turning Point:** When an unexpected complication appeared, patience and careful observation mattered more than rushing. Every step taught me something concrete about {spec.topic}."
+                f"When an unexpected complication appeared, patience and careful observation mattered far more than rushing. Every small step taught me something concrete about {tp}."
             )
         if spec.kind == "descriptive_essay":
             body.append(
-                f"**Sensory Details:** Beyond broad facts, {spec.topic} stands out in the details—the shifting light, focused atmosphere, and unmistakable sense of purpose it evokes."
+                f"Beyond broad facts, {spec.topic} stands out in the details—the shifting light, focused atmosphere, and unmistakable sense of purpose it evokes."
             )
         if "bullet points" in inc or "pros and cons" in inc:
             pts = facts[:4] if facts else [
@@ -561,11 +641,25 @@ async def build_composition(
         if "quote" in inc:
             body.append(f"> \"Understanding {spec.topic} begins with observing clearly before concluding.\"")
         if "conclusion" not in exc:
-            body.append(
-                f"**Conclusion:** In the end, **{spec.topic}** rewards curiosity backed by clear evidence. "
-                "Whether approached practically or reflectively, staying grounded in facts keeps our conclusions honest and useful."
-            )
-        body = _expand_to_target(body, spec.topic, facts, max(120, target_words - 20), tone=spec.tone, kind=spec.kind)
+            if spec.kind == "narrative_essay":
+                body.append(
+                    f"Even now, remembering *{tp}* reminds me that patience turns uncertainty into __lasting confidence__."
+                )
+            elif spec.kind == "descriptive_essay":
+                body.append(
+                    f"Long after the moment passes, the quiet image of *{spec.topic}* stays vivid—simple, distinct, and __worth revisiting__."
+                )
+            elif spec.kind == "argumentative_essay":
+                body.append(
+                    f"Taken together, the strongest position on *{spec.topic}* balances ambition with __clear, enforceable safeguards__ grounded in real evidence."
+                )
+            else:
+                body.append(
+                    f"In the end, *{spec.topic}* rewards curiosity backed by clear evidence. "
+                    "Whether approached practically or reflectively, staying grounded in facts keeps our conclusions __honest and useful__."
+                )
+        body = _expand_to_target(body, spec.topic, facts, max(120, target_words - 20), tone=spec.tone, kind=spec.kind, use_lm=use_lm)
+        body = highlight_prose_md(body, topic=spec.topic)
         if spec.kind == "speech" and "signature" not in exc:
             body.append("Thank you for listening.")
         parts.extend(body)

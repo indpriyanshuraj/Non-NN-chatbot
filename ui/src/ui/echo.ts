@@ -123,16 +123,51 @@ function suggestionsFor(intent) {
   return SUGGESTIONS[intent] || ['Explain more simply', 'Give me an example', 'What else do you know?'];
 }
 
+function resolveServerBase() {
+  const explicit = String((state.settings && state.settings.serverBase) || '').trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+  if (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol) && !/github\.io$/i.test(window.location.hostname)) {
+    return window.location.origin;
+  }
+  return '';
+}
+
+function basicClientFallback(text) {
+  const q = String(text || '').trim();
+  const low = q.toLowerCase();
+  if (/^(hi|hello|hey|namaste)\b/.test(low)) {
+    return { md: 'Hello! The server is currently unreachable, so only **basic offline fallback** is active (time, date, simple `+ - * /`).', conf: 0.6, intent: 'fallback' };
+  }
+  if (/\b(time|clock)\b/.test(low) && /\b(what|now|current)\b/.test(low)) {
+    return { md: 'Local browser time: **' + new Date().toLocaleTimeString() + '** *(offline fallback)*.', conf: 0.9, intent: 'fallback' };
+  }
+  if (/\b(date|today)\b/.test(low) && /\b(what|today)\b/.test(low)) {
+    return { md: "Today's browser date: **" + new Date().toDateString() + '** *(offline fallback)*.', conf: 0.9, intent: 'fallback' };
+  }
+  const simpleMath = q.replace(/^(?:calculate|compute|what is)\s+/i, '').replace(/[?=]+$/g, '').trim();
+  if (/^[-+]?\d+(?:\.\d+)?\s*[+\-*/]\s*[-+]?\d+(?:\.\d+)?$/.test(simpleMath)) {
+    const m = simpleMath.match(/^([-+]?\d+(?:\.\d+)?)\s*([+\-*/])\s*([-+]?\d+(?:\.\d+)?)$/);
+    if (m) {
+      const a = Number(m[1]), op = m[2], b = Number(m[3]);
+      if (op === '/' && b === 0) return { md: 'Division by zero is undefined *(offline fallback)*.', conf: 0.9, intent: 'fallback' };
+      const val = op === '+' ? a + b : (op === '-' ? a - b : (op === '*' ? a * b : a / b));
+      return { md: '`' + simpleMath + '` = **' + String(Number(val.toFixed(6))) + '** *(basic offline fallback)*.', conf: 0.85, intent: 'fallback' };
+    }
+  }
+  return null;
+}
+
 async function askServer(base, text, chat, refs, onStatus) {
   const caps = (state.settings && state.settings.caps) || {};
-  const maxRetries = Math.max(0, Number(caps.maxRetries ?? 2));
+  const model = String((state.settings && state.settings.model) || 'auto');
+  const maxRetries = Math.max(0, Number(caps.maxRetries ?? 1));
   retryStopped = false;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
       const resp = await fetch(base + '/answer', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ session_id: chat.id, text, options: {} }),
+        body: JSON.stringify({ session_id: chat.id, text, options: { model } }),
       });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const data = await resp.json();
@@ -141,6 +176,7 @@ async function askServer(base, text, chat, refs, onStatus) {
         md: String(data.answer || '(no answer)'),
         conf: typeof data.confidence === 'number' ? data.confidence : null,
         intent: data.route_class || 'server',
+        model: data.model || model,
         sources: caps.citations === false ? [] : (data.citations || []).map((c) => ({ title: c.title || c.source || 'source', url: c.url })),
         thinking: caps.thinking === false ? [] : (data.thinking || []),
         traceStages: caps.trace === false ? [] : (data.trace || []).map((t) => ({
@@ -151,8 +187,10 @@ async function askServer(base, text, chat, refs, onStatus) {
       const last = attempt >= maxRetries || retryStopped;
       if (last) {
         if (onStatus) onStatus(null);
+        const basic = basicClientFallback(text);
+        if (basic) return basic;
         return {
-          md: '⚠️ Could not reach the Non-NN server at `' + base + '` (' + String((e && e.message) || e) + '). The message is queued and will be sent when the server is back.',
+          md: '⚠️ Could not reach the Non-NN server at `' + base + '` (' + String((e && e.message) || e) + '). Start the daemon (`python3 -m assistant --port 8080`) — your message is queued to retry. Only basic time/date/`+ - * /` fallback runs on the client.',
           conf: 0.1,
           intent: 'error',
           queued: true,
@@ -248,7 +286,7 @@ export async function botRespond(chat, opts) {
   } else if (verifyRes) {
     res = verifyRes;
   } else {
-    const serverBase = String((state.settings && state.settings.serverBase) || '').trim().replace(/\/+$/, '');
+    const serverBase = resolveServerBase();
     if (serverBase) {
       res = await askServer(serverBase, text, chat, ctxRefs, (note) => {
         if (!note) { typing.innerHTML = '<div class="avatar">' + ICON.bot + '</div><div class="bubble"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>'; return; }
@@ -261,12 +299,11 @@ export async function botRespond(chat, opts) {
         typing.appendChild(bubble);
       });
     } else {
-      try {
-        BotEngine.setDocs(state.knowledge || []);
-        res = await BotEngine.answer(text, ctx);
-      } catch (e) {
-        res = { md: '⚠️ My reasoning engine hiccupped (`' + esc(String(e.message || e)) + '`) — try rephrasing that one.', conf: 0.2, intent: 'error' };
-      }
+      res = basicClientFallback(text) || {
+        md: '⚠️ No server URL configured. Open *Settings → Model capabilities → Non-NN server URL* and point to `http://127.0.0.1:8080` so all AI tasks run on the server. (Only basic time, date, and `+ - * /` fallback run locally.)',
+        conf: 0.1,
+        intent: 'error',
+      };
     }
   }
   const wait = Math.max(0, 450 + Math.random() * 500 - (Date.now() - t0));

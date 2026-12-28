@@ -368,12 +368,16 @@ def understand(
     if _EXPLAIN_GREETING_RE.match(working_raw):
         return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "explain_greeting"}, confidence=0.95)
     if _HOW_ARE_YOU_RE.match(working_raw):
-        return SemanticFrame(
-            intent="smalltalk",
-            target=working_raw,
-            constraint={**base_constraint, "mode": "how_are_you_hi" if lang.language == "hi" else "how_are_you"},
-            confidence=0.95,
-        )
+        if lang.language == "hi":
+            return SemanticFrame(
+                intent="smalltalk",
+                target=working_raw,
+                constraint={**base_constraint, "mode": "how_are_you_hi"},
+                confidence=0.95,
+            )
+        return SemanticFrame(intent="how_are_you", target=working_raw, constraint=base_constraint, confidence=0.95)
+    if _ACK_RE.match(text_for_match):
+        return SemanticFrame(intent="ack", constraint=base_constraint, confidence=0.92)
     if _SMALLTALK_ACK_RE.match(working_raw):
         return SemanticFrame(intent="smalltalk", target=working_raw, constraint={**base_constraint, "mode": "ack"}, confidence=0.92)
     if _FOLLOWUP_MORE_RE.match(working_raw) and session.last_entities:
@@ -582,6 +586,9 @@ def understand(
             )
 
     # High-signal domain patterns.
+    # Creative requests (poem/story/haiku) take priority over weather words like "rain" or "storm".
+    if _CREATIVE_RE.search(text_for_match):
+        return SemanticFrame(intent="creative", target=target_text, constraint=base_constraint, confidence=0.84)
     if _WEATHER_RE.search(text_for_match):
         wslots = _extract_weather_slots(target_text)
         return SemanticFrame(
@@ -605,6 +612,8 @@ def understand(
         return SemanticFrame(
             intent="place", target=target_text, constraint=pslots, entities=slots.places, confidence=0.80
         )
+    if _TEXT_TOOL_RE.search(text_for_match):
+        return SemanticFrame(intent="text_tool", target=target_text, constraint=base_constraint, confidence=0.88)
     norm_math_text = normalize_word_numbers(text_for_match)
     m_var_get = re.match(r"^\s*(?:what(?:'s|\s+is)|value\s+of|show)\s+([a-zA-Z][a-zA-Z0-9_]{0,15})\s*[?.!]*$", working_raw, re.IGNORECASE)
     if (

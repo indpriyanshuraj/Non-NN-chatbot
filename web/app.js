@@ -8,6 +8,7 @@ const STORAGE_KEYS = {
   backendUrl: "nna.backend_url",
   enterBehavior: "nna.enter_behavior",
   autoRetry: "nna.auto_retry",
+  model: "nna.model",
   colorScheme: "color-scheme",
 };
 
@@ -88,6 +89,7 @@ const state = {
   backendUrl: readStorage(STORAGE_KEYS.backendUrl) || "",
   enterBehavior: readStorage(STORAGE_KEYS.enterBehavior) || "send",
   autoRetry: Number(readStorage(STORAGE_KEYS.autoRetry) ?? 2),
+  model: readStorage(STORAGE_KEYS.model) || "auto",
   attachments: [], // [{ name, mime, size, text }]
   mentionMatches: [],
   mentionIndex: 0,
@@ -1216,7 +1218,7 @@ async function sendMessage(rawText, sentAttachments, badgeRefs) {
   const bodyJson = JSON.stringify({
     session_id: state.sessionId,
     text: rawText,
-    options: {},
+    options: { model: state.model || "auto" },
     attachments: sentAttachments || [],
   });
 
@@ -1940,6 +1942,35 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+const modelSelect = document.getElementById("model-select");
+async function loadServerModels() {
+  try {
+    const resp = await fetch(apiUrl("/api/models"));
+    if (!resp.ok || !modelSelect) return;
+    const data = await resp.json();
+    if (!data || !Array.isArray(data.models) || !data.models.length) return;
+    modelSelect.replaceChildren();
+    for (const m of data.models) {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.short || m.name;
+      opt.title = m.description || m.name;
+      modelSelect.appendChild(opt);
+    }
+    modelSelect.value = state.model || data.default || "auto";
+  } catch {
+    // Keep built-in fallback list when daemon is unreachable.
+  }
+}
+if (modelSelect) {
+  modelSelect.value = state.model || "auto";
+  modelSelect.addEventListener("change", () => {
+    state.model = modelSelect.value || "auto";
+    writeStorage(STORAGE_KEYS.model, state.model);
+    announce(`Model profile set to ${state.model}`);
+  });
+}
+
 /* ---------- Boot ---------- */
 const initialTheme = readStorage(STORAGE_KEYS.colorScheme);
 updateSystemThemeLabel();
@@ -1951,6 +1982,7 @@ backendUrlInput.value = state.backendUrl;
 syncMetaBadges();
 syncTraceMode();
 void checkHealth();
+void loadServerModels();
 void loadPersistedFiles();
 void loadSessionList();
 void restoreTranscript(state.sessionId);

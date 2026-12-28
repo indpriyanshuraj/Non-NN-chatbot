@@ -206,14 +206,15 @@ export const PRESETS = {
 };
 export function fmtParam(k, v) { return k === 'hedge' ? Math.round(v * 100) + '%' : String(v); }
 export function initParamsUI() {
-  // Model capabilities: what the assistant can do with the Non-NN server.
+  // Model capabilities: server-first AI with model/profile selection.
   const caps = state.settings.caps = Object.assign(
     { thinking: true, citations: true, trace: true, autoRetry: true, maxRetries: 2 },
     state.settings.caps || {},
   );
+  if (!state.settings.model) state.settings.model = 'auto';
   const sw = $('#paramSliders');
   sw.innerHTML = '';
-  const urlRow = el('label', 'p-lab', 'Non-NN server URL <span></span>');
+  const urlRow = el('label', 'p-lab', 'Non-NN server URL (blank = same origin) <span></span>');
   const urlInput = document.createElement('input');
   urlInput.type = 'url';
   urlInput.placeholder = 'http://127.0.0.1:8080';
@@ -222,9 +223,67 @@ export function initParamsUI() {
   urlInput.addEventListener('change', () => {
     state.settings.serverBase = urlInput.value.trim().replace(/\/+$/, '');
     save();
-    toast(state.settings.serverBase ? 'Answers from ' + state.settings.serverBase : 'Using the local engine', 'ok');
+    void hydrateModelSelector();
+    toast(state.settings.serverBase ? 'Server: ' + state.settings.serverBase : 'Server: same origin (auto)', 'ok');
   });
-  sw.append(urlRow, urlInput);
+  const modelLab = el('label', 'p-lab', 'Reasoning profile / model <span></span>');
+  const modelSettingsSel = document.createElement('select');
+  modelSettingsSel.id = 'modelSelectSettings';
+  modelSettingsSel.style.width = '100%';
+  const fallbackModels = [
+    ['auto', 'Auto (Full Classical)'],
+    ['creative-lm', 'Creative Storyteller (LM-Ranked)'],
+    ['maths-tutor', 'Maths Tutor (Step-by-Step)'],
+    ['strict-verified', 'Strict Verified (High Precision)'],
+    ['fast-classical', 'Fast Classical (Minimal)'],
+    ['offline-only', 'Offline Local Only'],
+  ];
+  const syncModelOptions = (models: { id: string; name: string; short?: string; description?: string }[]) => {
+    const composerSel = document.getElementById('modelSelect') as HTMLSelectElement | null;
+    for (const sel of [modelSettingsSel, composerSel]) {
+      if (!sel) continue;
+      sel.innerHTML = '';
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = sel === composerSel ? (m.short || m.name) : m.name;
+        if (m.description) opt.title = m.description;
+        sel.appendChild(opt);
+      }
+      sel.value = state.settings.model || 'auto';
+    }
+  };
+  syncModelOptions(fallbackModels.map(([id, name]) => ({ id, name, short: name.split(' ')[0] })));
+  const onModelChange = (val: string) => {
+    state.settings.model = val || 'auto';
+    save();
+    const composerSel = document.getElementById('modelSelect') as HTMLSelectElement | null;
+    if (composerSel && composerSel.value !== state.settings.model) composerSel.value = state.settings.model;
+    if (modelSettingsSel.value !== state.settings.model) modelSettingsSel.value = state.settings.model;
+    toast('Model: ' + state.settings.model, 'ok');
+  };
+  modelSettingsSel.addEventListener('change', () => onModelChange(modelSettingsSel.value));
+  const composerSel = document.getElementById('modelSelect') as HTMLSelectElement | null;
+  if (composerSel && !composerSel.dataset.bound) {
+    composerSel.dataset.bound = '1';
+    composerSel.addEventListener('change', () => onModelChange(composerSel.value));
+  }
+  const hydrateModelSelector = async () => {
+    const explicit = String(state.settings.serverBase || '').trim().replace(/\/+$/, '');
+    const sameOrigin = (typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol) && !/github\.io$/i.test(window.location.hostname))
+      ? window.location.origin
+      : '';
+    const base = explicit || sameOrigin;
+    if (!base) return;
+    try {
+      const r = await fetch(base + '/api/models', { signal: AbortSignal.timeout(2500) });
+      if (!r.ok) return;
+      const d = await r.json();
+      if (d && Array.isArray(d.models) && d.models.length) syncModelOptions(d.models);
+    } catch { /* keep built-in profile list */ }
+  };
+  void hydrateModelSelector();
+  sw.append(urlRow, urlInput, modelLab, modelSettingsSel);
 
   const tw = $('#paramToggles');
   tw.innerHTML = '';

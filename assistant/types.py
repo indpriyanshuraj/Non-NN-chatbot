@@ -264,6 +264,7 @@ class AnswerResponse:
     elapsed_ms: float
     route_class: str = "unknown"
     thinking: list[str] = field(default_factory=list)
+    model: str = "auto"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -276,4 +277,5 @@ class AnswerResponse:
             "session_id": self.session_id,
             "elapsed_ms": round(self.elapsed_ms, 3),
             "route_class": self.route_class,
+            "model": self.model,
         }

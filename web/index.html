@@ -112,6 +112,14 @@
             autocomplete="off"
           ></textarea>
           <div class="composer-actions">
+            <select id="model-select" class="btn btn-subtle model-select" aria-label="Server model profile" title="Select server reasoning profile">
+              <option value="auto">Auto</option>
+              <option value="creative-lm">Creative</option>
+              <option value="maths-tutor">Maths</option>
+              <option value="strict-verified">Strict</option>
+              <option value="fast-classical">Fast</option>
+              <option value="offline-only">Offline</option>
+            </select>
             <button type="button" class="btn btn-subtle" id="attach-btn" title="Attach text/code or .docx files (saved per session, up to 10 files)" aria-label="Attach files">
               + File
             </button>

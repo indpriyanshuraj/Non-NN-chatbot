@@ -69,6 +69,11 @@ def build_parser() -> argparse.ArgumentParser:
         default="cli",
         help="Session id used by --ask/--chat (default: cli)",
     )
+    parser.add_argument(
+        "--model",
+        default="auto",
+        help="Server reasoning profile (auto, creative-lm, maths-tutor, strict-verified, fast-classical, offline-only)",
+    )
     parser.add_argument("--cache-stats", action="store_true", help="Print SQLite cache/case-base stats and exit")
     parser.add_argument("--cache-purge", action="store_true", help="Purge strictly expired cache entries and exit")
     parser.add_argument("--cache-evict", action="store_true", help="Enforce hard byte cap via LRU eviction and exit")
@@ -112,7 +117,21 @@ def backup_databases(config: Config, target_dir: Path) -> dict[str, str]:
     return copied
 
 
-_ANSI = {"dim": "\x1b[2m", "cyan": "\x1b[36m", "green": "\x1b[32m", "red": "\x1b[31m", "bold": "\x1b[1m", "off": "\x1b[0m"}
+_ANSI = {"dim": "\x1b[2m", "cyan": "\x1b[36m", "green": "\x1b[32m", "red": "\x1b[31m", "bold": "\x1b[1m", "italic": "\x1b[3m", "underline": "\x1b[4m", "off": "\x1b[0m"}
+
+
+def _render_md_ansi(text: str, *, enabled: bool) -> str:
+    """Render **bold**, __underline__, *italic*, and ### headings cleanly on a TTY."""
+    if not enabled:
+        return text
+    import re as _re
+
+    out = _re.sub(r"\*\*\*([^*\n]+)\*\*\*", lambda m: f"\x1b[1m\x1b[3m{m.group(1)}\x1b[0m", text)
+    out = _re.sub(r"\*\*([^*\n]+)\*\*", lambda m: f"\x1b[1m{m.group(1)}\x1b[0m", out)
+    out = _re.sub(r"__([^_\n]+)__", lambda m: f"\x1b[4m{m.group(1)}\x1b[0m", out)
+    out = _re.sub(r"(?<![*\w])\*([^*\n]+)\*(?![*\w])", lambda m: f"\x1b[3m{m.group(1)}\x1b[0m", out)
+    out = _re.sub(r"^#{1,4}\s+(.+)$", lambda m: f"\x1b[1m\x1b[36m{m.group(1)}\x1b[0m", out, flags=_re.MULTILINE)
+    return out
 
 
 def _colour(text: str, name: str, *, enabled: bool) -> str:
@@ -129,9 +148,9 @@ def _print_response(resp: Any, *, as_json: bool, colour: bool, show_thinking: bo
     if show_thinking and resp.thinking:
         for line in resp.thinking:
             print(_colour("· " + line, "dim", enabled=colour))
-    print(resp.answer)
+    print(_render_md_ansi(resp.answer, enabled=colour))
     status = (
-        f"route={resp.route_class} conf={resp.confidence:.2f} "
+        f"model={getattr(resp, 'model', 'auto')} route={resp.route_class} conf={resp.confidence:.2f} "
         f"{resp.elapsed_ms:.0f} ms cites={len(resp.citations)}"
     )
     print(_colour(f"[{status}]", "dim", enabled=colour))
@@ -141,7 +160,7 @@ def _print_response(resp: Any, *, as_json: bool, colour: bool, show_thinking: bo
 
 
 async def _cli_answer(
-    config: Config, text: str, *, session_id: str, as_json: bool, show_thinking: bool = False
+    config: Config, text: str, *, session_id: str, as_json: bool, show_thinking: bool = False, model: str = "auto"
 ) -> None:
     """One turn through the local pipeline, printed to the terminal."""
     import sys
@@ -151,7 +170,7 @@ async def _cli_answer(
 
     app = AssistantApp(config)
     try:
-        resp = await app.engine.run(AnswerRequest(session_id=session_id, text=text))
+        resp = await app.engine.run(AnswerRequest(session_id=session_id, text=text, options={"model": model}))
         _print_response(resp, as_json=as_json, colour=sys.stdout.isatty(), show_thinking=show_thinking)
     finally:
         await app._on_cleanup(None)  # type: ignore[arg-type]
@@ -160,13 +179,16 @@ async def _cli_answer(
 _CHAT_HELP = """Commands:
   /help            this list
   /new [id]        start a fresh session (optionally named)
+  /model [id]      list or switch server model profile
   /route on|off    show the pipeline route line (default on)
   /thinking on|off show thinking statements before the answer
   /json on|off     print the full JSON response instead
   /exit            leave (also exit, quit, :q)"""
 
 
-async def _cli_chat(config: Config, *, session_id: str, as_json: bool, show_thinking: bool = False) -> None:
+async def _cli_chat(
+    config: Config, *, session_id: str, as_json: bool, show_thinking: bool = False, model: str = "auto"
+) -> None:
     """A read-eval-print loop over the same pipeline the server uses."""
     import asyncio as _asyncio
     import sys
@@ -210,22 +232,36 @@ async def _cli_chat(config: Config, *, session_id: str, as_json: bool, show_thin
                 show_thinking = "off" not in text
                 print("thinking " + ("on" if show_thinking else "off"))
                 continue
+            if text.startswith("/model"):
+                from assistant.models import list_model_profiles, resolve_model_profile
+
+                parts = text.split(maxsplit=1)
+                if len(parts) == 1:
+                    print(f"Active model: {model}")
+                    for m in list_model_profiles()["models"]:
+                        mark = "*" if m["id"] == model else " "
+                        print(f" {mark} {m['id']}: {m['name']} — {m['description']}")
+                else:
+                    chosen = resolve_model_profile(parts[1].strip())
+                    model = chosen.id
+                    print(_colour(f"Switched model to: {model} ({chosen.name})", "green", enabled=colour))
+                continue
             if text.startswith("/json"):
                 as_json = "off" not in text
                 print("json output " + ("on" if as_json else "off"))
                 continue
-            resp = await app.engine.run(AnswerRequest(session_id=session, text=text))
+            resp = await app.engine.run(AnswerRequest(session_id=session, text=text, options={"model": model}))
             if as_json:
                 print(json.dumps(resp.to_dict(), ensure_ascii=False, indent=2))
             else:
                 if show_thinking and resp.thinking:
                     for line in resp.thinking:
                         print(_colour("· " + line, "dim", enabled=colour))
-                print(resp.answer)
+                print(_render_md_ansi(resp.answer, enabled=colour))
                 if show_route:
                     print(
                         _colour(
-                            f"[route={resp.route_class} conf={resp.confidence:.2f} {resp.elapsed_ms:.0f} ms]",
+                            f"[model={getattr(resp, 'model', model)} route={resp.route_class} conf={resp.confidence:.2f} {resp.elapsed_ms:.0f} ms]",
                             "dim",
                             enabled=colour,
                         )
@@ -284,11 +320,24 @@ def main(argv: list[str] | None = None) -> None:
         install_uvloop()
         if args.ask is not None:
             asyncio.run(
-                _cli_answer(config, args.ask, session_id=args.session, as_json=args.json, show_thinking=args.thinking)
+                _cli_answer(
+                    config,
+                    args.ask,
+                    session_id=args.session,
+                    as_json=args.json,
+                    show_thinking=args.thinking,
+                    model=args.model,
+                )
             )
         else:
             asyncio.run(
-                _cli_chat(config, session_id=args.session, as_json=args.json, show_thinking=args.thinking)
+                _cli_chat(
+                    config,
+                    session_id=args.session,
+                    as_json=args.json,
+                    show_thinking=args.thinking,
+                    model=args.model,
+                )
             )
         return
 

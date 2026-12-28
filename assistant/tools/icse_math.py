@@ -757,7 +757,8 @@ def try_icse_math(text: str, prefs: MethodPrefs) -> IcseResult | None:
                     ops.append(("+", n, cl_s[:40]))
         if len(ops) >= 2:
             total = ops[0][1]
-            steps = [f"Start with **`{total}`** ({ops[0][2]})."]
+            first_snip = ops[0][2][:1].upper() + ops[0][2][1:]
+            steps = [f"Start with **`{total}`** ({first_snip})."]
             for sign, n, snippet in ops[1:]:
                 prev = total
                 total = total + n if sign == "+" else total - n

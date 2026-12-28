@@ -131,7 +131,12 @@ class TestPragmaticsAndCreative(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("rhyme verified", p.answer)
 
                 st = await eng.run(AnswerRequest(session_id="cr", text="Write a short story about a lighthouse"))
-                self.assertIn("Resolution:", st.answer)
+                self.assertEqual(st.route_class, "creative")
+                self.assertNotIn("Resolution:", st.answer)
+                self.assertNotIn("Setup:", st.answer)
+                self.assertIn("lighthouse", st.answer.casefold())
+                self.assertIn("**", st.answer)
+                self.assertGreaterEqual(len([p for p in st.answer.split("\n\n") if p.strip()]), 5)
 
                 pr = await eng.run(AnswerRequest(session_id="cr", text="Brilliant, forgot my umbrella on the only monsoon day"))
                 self.assertEqual(pr.route_class, "pragmatic")

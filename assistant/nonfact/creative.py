@@ -1,7 +1,9 @@
-"""Creative layer: pretrained CMUdict (126k entries), topic-grounded poems, haikus & stories.
+"""Creative layer: CMUdict (126k entries) + LM-ranked multi-archetype stories, poems & haikus.
 
-Uses `cmudict` (1.1.3, GPL-3.0-or-later) lazily when installed for real ARPAbet
-rhymes and syllable counts across 126k+ words, backed by a compact built-in subset.
+Uses `cmudict` (1.1.3, GPL-3.0-or-later) lazily for real ARPAbet rhymes & syllable counts,
+filtered by `pyspellchecker` word frequency so obscure surnames never leak into poems,
+and pairs `story_library.py` (6 archetypes, 50+ unique fragments, PPM-D + Kneser-Ney
+fluency ranker, anti-repetition memory, and tasteful Markdown highlighting).
 """
 
 from __future__ import annotations
@@ -10,6 +12,20 @@ import random
 import re
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
+
+from assistant.nlp.spelling import get_spell_corrector
+from assistant.nonfact.story_library import (
+    ARCHETYPES,
+    SCENE_FRAGMENTS,
+    FluencyRanker,
+    _content_tokens,
+    _bigrams,
+    char_pronouns,
+    format_topic_phrase,
+    highlight_prose_md,
+    measure_creative_quality,
+)
 
 try:
     import cmudict as _cmudict_pkg
@@ -42,43 +58,38 @@ _BUILTIN_CMU: dict[str, tuple[str, ...]] = {
     "tide": ("T", "AY1", "D"), "street": ("S", "T", "R", "IY1", "T"), "meet": ("M", "IY1", "T"),
     "screen": ("S", "K", "R", "IY1", "N"), "green": ("G", "R", "IY1", "N"), "land": ("L", "AE1", "N", "D"),
     "honey": ("HH", "AH1", "N", "IY0"), "sunny": ("S", "AH1", "N", "IY0"), "money": ("M", "AH1", "N", "IY0"),
+    "book": ("B", "UH1", "K"), "look": ("L", "UH1", "K"), "still": ("S", "T", "IH1", "L"),
+    "hill": ("HH", "IH1", "L"), "page": ("P", "EY1", "JH"), "sage": ("S", "EY1", "JH"),
 }
 
 _RHYME_PAIR_POOLS: dict[str, list[tuple[str, str]]] = {
-    "honey": [("sweet", "meet"), ("gold", "bold"), ("light", "bright")],
-    "monsoon": [("rain", "pane"), ("sky", "high"), ("flow", "glow")],
-    "rain": [("rain", "lane"), ("sky", "fly"), ("day", "stay")],
-    "star": [("bright", "night"), ("high", "sky"), ("glow", "flow")],
-    "tea": [("tea", "free"), ("day", "stay"), ("dawn", "drawn")],
-    "lion": [("roar", "shore"), ("gold", "bold"), ("night", "light")],
-    "code": [("code", "road"), ("phone", "tone"), ("light", "bright")],
-    "cat": [("cat", "mat"), ("sleep", "deep"), ("night", "bright")],
-    "winter": [("cold", "gold"), ("snow", "glow"), ("tea", "tree")],
-    "morning": [("dawn", "drawn"), ("tea", "free"), ("light", "bright")],
-    "moon": [("night", "light"), ("sky", "high"), ("glow", "slow")],
-    "night": [("night", "bright"), ("sky", "high"), ("glow", "slow")],
-    "school": [("day", "way"), ("read", "need"), ("test", "rest")],
-    "exam": [("test", "rest"), ("day", "way"), ("read", "need")],
-    "friend": [("day", "way"), ("hand", "stand"), ("true", "blue")],
-    "mountain": [("high", "sky"), ("cold", "gold"), ("far", "star")],
-    "river": [("flow", "glow"), ("deep", "keep"), ("wide", "tide")],
-    "city": [("street", "meet"), ("night", "light"), ("glow", "slow")],
-    "computer": [("code", "road"), ("screen", "green"), ("light", "bright")],
-    "india": [("day", "way"), ("land", "stand"), ("high", "sky")],
-    "freedom": [("free", "sea"), ("high", "sky"), ("day", "way")],
-    "holiday": [("day", "way"), ("tea", "free"), ("night", "light")],
-    "sun": [("sky", "high"), ("day", "way"), ("glow", "slow")],
-    "sea": [("sea", "free"), ("deep", "keep"), ("wide", "tide")],
+    "honey": [("sweet", "meet"), ("gold", "bold"), ("light", "bright"), ("glow", "flow")],
+    "monsoon": [("rain", "lane"), ("sky", "high"), ("flow", "glow"), ("shore", "more")],
+    "rain": [("rain", "pane"), ("lane", "train"), ("sky", "fly"), ("gray", "stay")],
+    "library": [("page", "sage"), ("book", "look"), ("still", "hill"), ("light", "night")],
+    "book": [("page", "sage"), ("book", "look"), ("read", "need"), ("light", "bright")],
+    "star": [("bright", "night"), ("high", "sky"), ("glow", "flow"), ("star", "far")],
+    "snow": [("snow", "glow"), ("cold", "hold"), ("slow", "flow"), ("light", "night")],
+    "tea": [("tea", "free"), ("day", "stay"), ("dawn", "drawn"), ("sweet", "meet")],
+    "lion": [("roar", "shore"), ("gold", "bold"), ("night", "light"), ("land", "stand")],
+    "code": [("code", "road"), ("phone", "tone"), ("light", "bright"), ("screen", "green")],
+    "cat": [("cat", "mat"), ("sleep", "deep"), ("night", "bright"), ("soft", "aloft")],
+    "winter": [("cold", "gold"), ("snow", "glow"), ("deep", "sleep"), ("keep", "sleep")],
+    "morning": [("dawn", "drawn"), ("light", "bright"), ("day", "way"), ("sky", "high")],
+    "ocean": [("sea", "free"), ("tide", "wide"), ("shore", "more"), ("blue", "true")],
+    "sea": [("sea", "free"), ("tide", "wide"), ("shore", "roar"), ("blue", "true")],
 }
 
 _POETIC_RHYME_WORDS = (
     "light", "night", "bright", "sight", "day", "way", "stay", "gray", "sky", "high", "fly",
-    "rain", "lane", "gold", "bold", "cold", "hold", "flow", "glow", "slow", "snow",
+    "rain", "lane", "pane", "train", "gold", "bold", "cold", "hold", "flow", "glow", "slow", "snow",
     "sea", "free", "tree", "deep", "sleep", "keep", "dawn", "drawn", "sunny", "funny",
     "honey", "sweet", "meet", "feet", "street", "dream", "stream", "gleam", "team",
     "heart", "start", "part", "art", "song", "long", "strong", "time", "rhyme", "chime",
     "wind", "mind", "kind", "find", "home", "roam", "star", "far", "stone", "alone",
     "shore", "more", "roar", "door", "sun", "run", "one", "done", "moon", "soon", "tune",
+    "book", "look", "page", "sage", "still", "hill", "read", "need", "wide", "tide",
+    "blue", "true", "green", "screen", "hand", "stand", "land", "rest", "test", "warm", "calm",
 )
 
 _CMU_CACHE: dict[str, tuple[str, ...]] | None = None
@@ -112,7 +123,7 @@ def rhyme_key(phones: tuple[str, ...]) -> tuple[str, ...] | None:
 
 
 def find_rhymes(word: str, *, limit: int = 8) -> list[str]:
-    """Find real ARPAbet rhyming words using CMUdict (preferring clean poetic vocabulary)."""
+    """Find real ARPAbet rhyming words, filtering obscure surnames via pyspellchecker frequency."""
     global _RHYME_INDEX
     cmu = get_cmudict()
     target = word.casefold().strip()
@@ -133,10 +144,11 @@ def find_rhymes(word: str, *, limit: int = 8) -> list[str]:
         _RHYME_INDEX = idx
     hits = [w for w in _RHYME_INDEX.get(rk, []) if w != target]
     if len(hits) < limit:
+        corrector = get_spell_corrector()
         for w, ph in cmu.items():
             if w == target or w in hits or not (3 <= len(w) <= 8) or not w.isascii():
                 continue
-            if rhyme_key(ph) == rk:
+            if rhyme_key(ph) == rk and corrector.is_common_word(w, min_count=4):
                 hits.append(w)
                 if len(hits) >= limit:
                     break
@@ -174,19 +186,20 @@ def load_cmudict(path: Path) -> dict[str, tuple[str, ...]]:
 _NOISE_TOPIC_WORDS = frozenset(
     {
         "write", "wirte", "compose", "draft", "tell", "give", "make", "create",
-        "me", "a", "an", "the", "short", "long", "more", "very", "poem", "story",
-        "haiku", "limerick", "rhyming", "tiny", "word", "words", "wrods", "about",
+        "me", "a", "an", "the", "another", "fresh", "new", "different",
+        "short", "long", "more", "very", "poem", "story", "haiku", "limerick",
+        "rhyming", "tiny", "word", "words", "wrods", "stanza", "stanzas", "about",
         "on", "for", "based", "character", "characters", "featuring", "with", "in",
         "of", "approx", "compulsory", "cunolosry", "exactly", "strictly", "under",
-        "limit", "between", "and", "or",
+        "limit", "between", "and", "or", "please",
     }
 )
 
 
 def _extract_topic(prompt: str) -> str:
     clean = re.sub(r"\b(?:setup|problem|attempt|complication|resolution)\s*:.*$", "", prompt, flags=re.IGNORECASE | re.DOTALL).strip()
-    clean = re.sub(r"\b\d+\s*(?:words?|wrods?|wrds?|sentences?|paragraphs?)\b", "", clean, flags=re.IGNORECASE).strip()
-    m = re.search(r"\b(?:about|on|for)\s+(?:a |an |the )?([A-Za-z][A-Za-z\s]{1,35}?)(?:\s+(?:in|with|under|between|approx|compulsory|strictly|exactly)\b|[?.!]*$)", clean, re.IGNORECASE)
+    clean = re.sub(r"\b\d+\s*(?:words?|wrods?|wrds?|sentences?|paragraphs?|stanzas?)\b", "", clean, flags=re.IGNORECASE).strip()
+    m = re.search(r"\b(?:about|on|for)\s+(?:a |an |the )?([A-Za-z][A-Za-z\s]{1,38}?)(?:\s+(?:in|with|under|between|approx|compulsory|strictly|exactly)\b|[?.!]*$)", clean, re.IGNORECASE)
     if m:
         cand = m.group(1).strip().lower()
         cand_words = [w for w in cand.split() if w not in _NOISE_TOPIC_WORDS]
@@ -208,18 +221,37 @@ def _extract_characters(prompt: str) -> list[str]:
     return [n.strip().title() for n in raw_names if n.strip().isalpha() and n.casefold() not in _NOISE_TOPIC_WORDS][:4]
 
 
-def _pick_rhyme_pairs(topic: str, rng: random.Random) -> list[tuple[str, str]]:
+def _pick_rhyme_pairs(topic: str, rng: random.Random, *, count: int = 2) -> list[tuple[str, str]]:
+    pool: list[tuple[str, str]] = []
     for key, pairs in _RHYME_PAIR_POOLS.items():
         if key in topic:
-            chosen = list(pairs)
-            rng.shuffle(chosen)
-            return chosen
-    # Dynamically query full CMUdict (126k entries!) for a real rhyme with the topic word.
-    first_word = topic.split()[0] if topic else ""
-    dyn = find_rhymes(first_word, limit=4)
-    if dyn:
-        return [(first_word, dyn[0]), ("light", "bright")]
-    return [("light", "night"), ("day", "way")]
+            pool.extend(pairs)
+    # Try dynamic common-word rhyme for the last noun word (never obscure surnames!).
+    for tok in reversed(topic.split()):
+        dyn = find_rhymes(tok, limit=4)
+        if dyn and get_spell_corrector().is_common_word(tok, min_count=4):
+            pair = (tok, dyn[0])
+            if pair not in pool:
+                pool.append(pair)
+                break
+    fallback = [("light", "night"), ("day", "way"), ("sky", "high"), ("glow", "flow"), ("gold", "hold"), ("time", "chime"), ("sea", "free"), ("deep", "sleep")]
+    for p in fallback:
+        if p not in pool:
+            pool.append(p)
+    chosen = list(pool)
+    rng.shuffle(chosen)
+    return chosen[: max(2, count)]
+
+
+def _extract_cue_words(topic: str, facts: list[str] | None) -> list[str]:
+    cues: list[str] = []
+    for f in (facts or []):
+        for w in re.findall(r"[a-z]{5,}", f.casefold()):
+            if w not in _NOISE_TOPIC_WORDS and w not in topic and w not in cues:
+                cues.append(w)
+            if len(cues) >= 6:
+                return cues
+    return cues
 
 
 def generate_poem(
@@ -230,140 +262,272 @@ def generate_poem(
     topic_override: str | None = None,
     facts: list[str] | None = None,
     stanzas: int = 1,
+    use_lm: bool = True,
 ) -> dict[str, object]:
-    """Generate a CMUdict rhyme-verified poem (optionally grounded in topic facts)."""
+    """Generate a CMUdict rhyme-verified, multi-stanza poem with natural phrasing & Markdown emphasis."""
     topic = (topic_override or _extract_topic(prompt)).strip().lower() or "morning"
+    tp = format_topic_phrase(topic)
     cmu = get_cmudict()
-    rng = random.Random(f"{seed}:{topic}")
-    pairs = _pick_rhyme_pairs(topic, rng)
-    (a1, a2), (b1, b2) = pairs[0], pairs[1] if len(pairs) > 1 else ("sky", "high")
+    n_stanzas = max(1, min(6, stanzas))
+    rng = random.Random(f"{seed}:{topic}:{n_stanzas}")
+    pairs = _pick_rhyme_pairs(topic, rng, count=n_stanzas * 2)
+    cues = _extract_cue_words(topic, facts)
 
-    a_ok = rhyme_key(cmu.get(a1, ())) == rhyme_key(cmu.get(a2, ())) and a1 != a2
-    b_ok = rhyme_key(cmu.get(b1, ())) == rhyme_key(cmu.get(b2, ())) and b1 != b2
-
-    all_lines: list[str] = []
-    if facts:
-        cue_word = next((w for w in re.findall(r"[a-z]{4,}", facts[0].casefold()) if w not in _NOISE_TOPIC_WORDS), topic)
-    else:
-        cue_word = topic
-
-    stanza_templates = [
-        (
-            f"Across the golden {topic} wakes the {a1}",
-            f"A gentle whisper turns from dusk to {b1}",
-            f"We gather quiet wonder in the {a2}",
-            f"While drifting moments linger softly {b2}",
+    templates = [
+        lambda w, a1, a2, b1, b2: (
+            f"Beneath the quiet hush of {w}, lingers the *{a1}*",
+            f"While shifting clouds unwind toward the {b1}",
+            f"Each fleeting moment opens soft and *{a2}*",
+            f"And leaves a gentle echo floating {b2}",
         ),
-        (
-            f"Through woven hues of {cue_word} glows the {a1}",
-            f"Each steady breath reminds the heart of {b1}",
-            f"No hurry spoils the measure of the {a2}",
-            f"As time unfolds its silver path to {b2}",
+        lambda w, a1, a2, b1, b2: (
+            f"Where evening brushes softly past {w}, shines the *{a1}*",
+            f"A steady murmur keeps the heart in {b1}",
+            f"No hurry dims the cadence of the *{a2}*",
+            f"As golden shadows curve around the {b2}",
+        ),
+        lambda w, a1, a2, b1, b2: (
+            f"I pause beside the stillness of {w}, drawn to the *{a1}*",
+            f"With open hands to meet the turning {b1}",
+            f"Small sparks of wonder gather in the *{a2}*",
+            f"And guide our quiet footsteps gently {b2}",
+        ),
+        lambda w, a1, a2, b1, b2: (
+            f"Across the open air of {w}, wakes the *{a1}*",
+            f"A silver ribbon drifting past the {b1}",
+            f"Old memories return to meet the *{a2}*",
+            f"Until the restless hour rests at {b2}",
+        ),
+        lambda w, a1, a2, b1, b2: (
+            f"Through every quiet corner touching {w}, glows the *{a1}*",
+            f"While patient rhythms hum beneath the {b1}",
+            f"We trace the faintest promise in the *{a2}*",
+            f"And carry half its quiet music {b2}",
+        ),
+        lambda w, a1, a2, b1, b2: (
+            f"When dusk leans softly over {w}, rises the *{a1}*",
+            f"And paints a calm horizon in the {b1}",
+            f"We hold the simple truth inside the *{a2}*",
+            f"As lantern whispers drift away so {b2}",
         ),
     ]
-    for si in range(max(1, min(4, stanzas))):
-        la1, lb1, la2, lb2 = stanza_templates[si % len(stanza_templates)]
+    rng.shuffle(templates)
+
+    all_lines: list[str] = []
+    all_rhymes_ok = True
+    for si in range(n_stanzas):
+        a1, a2 = pairs[(si * 2) % len(pairs)]
+        b1, b2 = pairs[(si * 2 + 1) % len(pairs)]
+        a_ok = rhyme_key(cmu.get(a1, ())) == rhyme_key(cmu.get(a2, ())) and a1 != a2
+        b_ok = rhyme_key(cmu.get(b1, ())) == rhyme_key(cmu.get(b2, ())) and b1 != b2
+        all_rhymes_ok = all_rhymes_ok and a_ok and b_ok
+
+        alt_images = ("the quiet hour", "that fleeting scene", "each waking thought", "the shifting light")
+        focus = f"**{tp}**" if si == 0 else (f"*{cues[(si - 1) % len(cues)]}*" if cues else f"*{alt_images[(si - 1) % len(alt_images)]}*")
+        la1, lb1, la2, lb2 = templates[si % len(templates)](focus, a1, a2, b1, b2)
         if scheme.upper() == "AABB":
             all_lines.extend([la1, la2, lb1, lb2])
         else:
             all_lines.extend([la1, lb1, la2, lb2])
-        if si + 1 < stanzas:
+        if si + 1 < n_stanzas:
             all_lines.append("")
 
     syllables = [
-        sum(count_syllables(w, cmu) for w in re.findall(r"[a-z]+", ln))
+        sum(count_syllables(w, cmu) for w in re.findall(r"[a-z]+", re.sub(r"[*_]", "", ln)))
         for ln in all_lines
         if ln
     ]
+    rendered = "\n".join(all_lines)
     return {
         "kind": "poem",
         "topic": topic,
         "scheme": scheme.upper(),
+        "stanzas": n_stanzas,
         "lines": all_lines,
-        "rhyme_verified": bool(a_ok and b_ok),
+        "rhyme_verified": bool(all_rhymes_ok),
         "syllables_per_line": syllables,
         "grounded_note": facts[0][:140] if facts else "",
+        "quality": measure_creative_quality(rendered) if use_lm else {},
     }
 
 
-def generate_haiku(prompt: str, *, topic_override: str | None = None) -> dict[str, object]:
+def generate_haiku(prompt: str, *, topic_override: str | None = None, seed: int = 7) -> dict[str, object]:
     topic = (topic_override or _extract_topic(prompt)).strip().lower() or "morning"
     cmu = get_cmudict()
-    lines = [
-        f"Soft light touches {topic}",
-        "Quiet steps cross morning stone",
-        "Still air holds the sky",
+    rng = random.Random(f"{seed}:{topic}:haiku")
+    options = [
+        (f"Soft light touches **{topic}**", "Quiet steps cross morning stone", "Still air holds the *sky*"),
+        (f"Cool hush over **{topic}**", "Silver shadows bend the reed", "Evening keeps its *breath*"),
+        (f"Small sparks wake **{topic}**", "Footprints fade along the lane", "Calm dusk folds the *day*"),
+        (f"Still breeze brushes **{topic}**", "Open windows drink the rain", "Night begins to *glow*"),
     ]
+    lines = list(rng.choice(options))
     return {
         "kind": "poem",
         "topic": topic,
         "scheme": "HAIKU",
+        "stanzas": 1,
         "lines": lines,
         "rhyme_verified": True,
-        "syllables_per_line": [sum(count_syllables(w, cmu) for w in re.findall(r"[a-z]+", ln)) for ln in lines],
+        "syllables_per_line": [sum(count_syllables(w, cmu) for w in re.findall(r"[a-z]+", re.sub(r"[*_]", "", ln))) for ln in lines],
     }
+
+
+def _weave_fact_paragraph(fact: str, topic: str, tp: str, duo: str, rng: random.Random) -> str:
+    clean = re.sub(r"\s+", " ", fact).strip()
+    if len(clean) > 260:
+        clean = clean[:257].rsplit(" ", 1)[0] + "…"
+    openers = (
+        f"Something {duo} had read earlier lingered in mind: ",
+        f"One margin note about {tp} suddenly seemed relevant: ",
+        f"Remembering an old field book helped place {topic} in context — ",
+        f"A clipped line tucked inside the notebook stayed accurate: ",
+    )
+    return rng.choice(openers) + clean
 
 
 def generate_story(
     prompt: str,
     *,
     seed: int = 7,
-    target_words: int = 180,
+    target_words: int = 200,
     topic_override: str | None = None,
     facts: list[str] | None = None,
     characters: list[str] | None = None,
     tone: str = "",
+    avoid_keys: set[str] | None = None,
+    use_lm: bool = True,
 ) -> dict[str, object]:
-    """Expandable multi-paragraph story honoring requested characters, topic facts, and word count."""
+    """Natural, non-repetitive Markdown-paragraph story using 6 archetypes + LM fluency ranker.
+
+    Never emits robotic beat headers ('**Setup:**', '**Climax:**', etc.). Tracks used
+    archetypes, settings, and fragment IDs so repeat prompts and long stories stay fresh.
+    """
     chars = characters or _extract_characters(prompt)
     topic = (topic_override or _extract_topic(prompt)).strip()
     if chars:
-        # Remove character names from topic if they leaked in.
         topic_tokens = [w for w in topic.split() if w.casefold() not in {c.casefold() for c in chars}]
         topic = " ".join(topic_tokens).strip() or "a forgotten map"
+    avoid = set(avoid_keys or set())
+    rng = random.Random(f"{seed}:{topic}:{len(avoid)}")
+
     if not chars:
-        rng = random.Random(f"{seed}:{topic}")
-        chars = [rng.choice(["Asha", "Rohan", "Maya", "Kiran"])]
+        pool_names = [n for n in ("Asha", "Rohan", "Maya", "Kiran", "Meera", "Aarav", "Dev", "Tara", "Kabir", "Elena") if f"char:{n}" not in avoid]
+        chars = [rng.choice(pool_names or ["Asha", "Rohan", "Maya", "Kiran"])]
 
     lead = chars[0]
     partner = chars[1] if len(chars) >= 2 else ""
     duo = f"{lead} and {partner}" if partner else lead
-    rng = random.Random(f"{seed}:{topic}:{duo}")
-    setting = rng.choice(["a quiet hill town", "a sunlit coastal village", "an old stone workshop", "the edge of a deep pine valley"])
-    fact_line = f"They recalled a real clue: {facts[0]}" if facts else f"Every trail pointed back toward {topic}, a mystery neither of them expected."
-    mood = f"in a {tone} mood" if tone else "with quiet determination"
+    pron = char_pronouns(chars)
+    tp = format_topic_phrase(topic)
 
-    beats = [
-        f"**Setup:** In {setting}, {duo} spent the afternoon studying clues connected to {topic}. {lead} packed a worn notebook and lantern while {partner + ' checked the compass and weather notes' if partner else 'double-checking the weather notes'}, moving {mood}.",
-        f"**Problem:** Just before dusk, the path shifted unexpectedly and a sudden gust scattered their records about {topic}. {fact_line} Without a clear landmark, continuing blindly would waste precious daylight.",
-        f"**Attempt:** Instead of panicking, {duo} divided the search carefully. {lead} traced the marks along the stone wall while {partner + ' listened for echoing footsteps near the bend and kept their signal ready' if partner else 'testing each turn calmly with small landmarks'}.",
-        f"**Complication:** Halfway through the effort, their lantern flickered dim and a fresh obstacle blocked the ridge. {partner + ' spotted a safer ledge above the brush and called ' + lead + ' over' if partner else lead + ' paused to scan the hillside for a safer route'}. Together they weighed what mattered most: accuracy over haste.",
-        f"**Climax:** Working in sync, {duo} rebuilt the missing clue piece by piece. The moment the final detail snapped into place, the whole puzzle surrounding {topic} finally made sense—revealing what everyone before them had overlooked.",
-        f"**Resolution:** By nightfall, {duo} returned to {setting} with complete notes and a clearer bond. They recorded every lesson honestly so the next traveler facing {topic} would have a reliable starting point.",
-    ]
+    # Pick an archetype & setting NOT recently used in this session.
+    fresh_archs = [a for a in ARCHETYPES if f"arch:{a.key}" not in avoid] or list(ARCHETYPES)
+    arch = rng.choice(fresh_archs)
+    fresh_settings = [s for s in arch.settings if f"set:{s}" not in avoid] or list(arch.settings)
+    setting = rng.choice(fresh_settings)
+    prop = rng.choice(arch.props)
+    mood = tone if tone else rng.choice(arch.moods)
 
-    # Expand smoothly when user requested a larger story (e.g. 400–2500 words).
-    expansion_pool = [
-        f"Along the ridge, {lead} noticed how small details shaped the bigger picture. {partner + ' remarked that patience always outlasted guesswork, especially when shadows stretched across the valley.' if partner else 'Patience clearly outlasted guesswork when shadows stretched across the valley.'}",
-        f"They paused beside a smooth boulder to catch their breath and compare sketches of {topic}. Every careful line on the page narrowed the search further.",
-        f"A distant bell echoed from {setting}, reminding {duo} that sunset was approaching. They double-checked their supplies, tied the loose straps tight, and stepped forward with renewed focus.",
-        f"Even the quiet breeze seemed to carry hints of earlier journeys. {lead} underlined two key observations while {partner + ' carefully folded the fragile note inside a dry sleeve.' if partner else 'folding the fragile note inside a dry sleeve.'}",
-        f"When doubts crept in, {duo} reviewed only what they could verify directly. Checking facts one step at a time turned an overwhelming tangle back into manageable choices.",
-    ]
-    if facts and len(facts) > 1:
-        for extra in facts[1:4]:
-            expansion_pool.insert(0, f"Their notes echoed another detail about {topic}: {extra}")
+    ranker = FluencyRanker() if use_lm else None
+    used_ids: set[str] = {k[5:] for k in avoid if k.startswith("frag:")}
+    used_tokens: list[set[str]] = []
+    used_bigrams: set[tuple[str, str]] = set()
+    picked_keys: list[str] = [f"arch:{arch.key}", f"set:{setting}", *(f"char:{c}" for c in chars)]
 
-    steps = list(beats)
-    cur_words = sum(len(s.split()) for s in steps)
-    ei = 0
-    while cur_words + 25 < min(target_words, 2500) and ei < 80:
-        line = expansion_pool[ei % len(expansion_pool)]
-        steps.insert(-1, line)
-        cur_words += len(line.split())
-        ei += 1
+    fmt_ctx = {
+        "duo": duo,
+        "lead": lead,
+        "setting": setting,
+        "topic": topic,
+        "tp": tp,
+        "prop": prop,
+        "mood": mood,
+        "subj": pron.subj,
+        "Subj": pron.subj.capitalize(),
+        "obj": pron.obj,
+        "poss": pron.poss,
+        "tp.capitalize()": tp[:1].upper() + tp[1:],
+    }
 
-    return {"kind": "story", "topic": topic, "characters": chars, "steps": steps}
+    def _render_tpl(tpl: str) -> str:
+        # Handle `{tp.capitalize()}` cleanly without eval.
+        return tpl.replace("{tp.capitalize()}", fmt_ctx["tp.capitalize()"]).format(**fmt_ctx)
+
+    def _choose_from(role: str) -> str | None:
+        raw_cands = SCENE_FRAGMENTS.get(role, ())
+        rendered_cands = [(fid, _render_tpl(tpl)) for fid, tpl in raw_cands]
+        if ranker is not None:
+            pick = ranker.pick_best(
+                rendered_cands,
+                used_ids=used_ids,
+                used_tokens=used_tokens,
+                used_bigrams=used_bigrams,
+                rng=rng,
+                max_jaccard=0.60,
+            )
+        else:
+            fresh = [(fid, txt) for fid, txt in rendered_cands if fid not in used_ids]
+            pick = rng.choice(fresh) if fresh else None
+        if pick is None:
+            return None
+        fid, txt = pick
+        used_ids.add(fid)
+        picked_keys.append(f"frag:{fid}")
+        used_tokens.append(_content_tokens(txt))
+        used_bigrams.update(_bigrams(txt))
+        return txt
+
+    # Build ordered scene sequence without ANY beat labels!
+    paragraphs: list[str] = []
+    ending_para: str | None = None
+    for role in arch.scene_order:
+        if role == "return":
+            ending_para = _choose_from("return")
+            continue
+        txt = _choose_from(role)
+        if txt:
+            paragraphs.append(txt)
+
+    # Weave unique grounded facts (at most once each — never repeat!).
+    fact_queue = list(facts or [])
+    if fact_queue:
+        insert_pos = min(2, len(paragraphs))
+        p_fact = _weave_fact_paragraph(fact_queue.pop(0), topic, tp, duo, rng)
+        paragraphs.insert(insert_pos, p_fact)
+        used_tokens.append(_content_tokens(p_fact))
+        used_bigrams.update(_bigrams(p_fact))
+
+    # Expand smoothly with UNIQUE unused facts and extra scenes — NEVER loop duplicates!
+    budget = min(max(120, target_words), 2500)
+    cur_words = sum(len(p.split()) for p in paragraphs) + (len(ending_para.split()) if ending_para else 0)
+    while cur_words + 20 < budget:
+        if fact_queue:
+            extra_p = _weave_fact_paragraph(fact_queue.pop(0), topic, tp, duo, rng)
+        else:
+            extra_p = _choose_from("extra_scene") or _choose_from("quiet_moment") or _choose_from("discovery") or ""
+        if not extra_p:
+            break
+        paragraphs.append(extra_p)
+        cur_words += len(extra_p.split())
+
+    if ending_para:
+        paragraphs.append(ending_para)
+
+    key_terms = list(_extract_cue_words(topic, facts)[:3])
+    styled = highlight_prose_md(paragraphs, topic=topic, characters=chars, key_terms=key_terms)
+    rendered_all = "\n\n".join(styled)
+
+    return {
+        "kind": "story",
+        "topic": topic,
+        "archetype": arch.label,
+        "setting": setting,
+        "characters": chars,
+        "steps": styled,
+        "used_keys": picked_keys,
+        "quality": measure_creative_quality(rendered_all) if use_lm else {},
+    }
 
 
 def markov_order2_blend(corpus_lines: list[str], *, max_words: int = 12, seed: int = 3) -> str:

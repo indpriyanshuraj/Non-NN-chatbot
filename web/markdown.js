@@ -4,8 +4,8 @@
 const SAFE_URL_PROTOCOLS = new Set(["http:", "https:"]);
 
 function appendInline(parent, text) {
-  // Tokenize inline code, bold, italic, and markdown links safely.
-  const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;
+  // Tokenize inline code, bold+italic, bold, underline, italic, and markdown links safely (zero innerHTML).
+  const pattern = /(`[^`\n]+`|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|\[[^\]\n]+\]\(([^)\s]+)\))/g;
   let lastIndex = 0;
   let match;
   while ((match = pattern.exec(text)) !== null) {
@@ -17,8 +17,18 @@ function appendInline(parent, text) {
       const el = document.createElement("code");
       el.textContent = token.slice(1, -1);
       parent.appendChild(el);
+    } else if (token.startsWith("***") && token.endsWith("***")) {
+      const strong = document.createElement("strong");
+      const em = document.createElement("em");
+      em.textContent = token.slice(3, -3);
+      strong.appendChild(em);
+      parent.appendChild(strong);
     } else if (token.startsWith("**") && token.endsWith("**")) {
       const el = document.createElement("strong");
+      el.textContent = token.slice(2, -2);
+      parent.appendChild(el);
+    } else if (token.startsWith("__") && token.endsWith("__")) {
+      const el = document.createElement("u");
       el.textContent = token.slice(2, -2);
       parent.appendChild(el);
     } else if (token.startsWith("*") && token.endsWith("*")) {
@@ -122,6 +132,16 @@ export function renderMarkdown(container, markdownText) {
       const h = document.createElement(`h${level}`);
       appendInline(h, headingMatch[2]);
       frag.appendChild(h);
+      continue;
+    }
+
+    const quoteMatch = /^>\s+(.+)$/.exec(trimmed);
+    if (quoteMatch) {
+      flushParagraph();
+      flushList();
+      const bq = document.createElement("blockquote");
+      appendInline(bq, quoteMatch[1]);
+      frag.appendChild(bq);
       continue;
     }
 

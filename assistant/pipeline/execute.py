@@ -9,7 +9,9 @@ import time
 from typing import Any
 
 from assistant.lm.loader import load_language_layer
+from assistant.models import resolve_model_profile
 from assistant.nlp.length_control import LengthSpec, cap_text_words, compute_length_spec
+from assistant.nlp.numbers import normalize_word_numbers
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.textrank import summarize_text, textrank_summarize, top_terms
 from assistant.nlp.wordnet_lite import lesk_disambiguate, lookup_senses
@@ -50,6 +52,28 @@ from assistant.types import (
 
 _PENDING_ADAPTER_MILESTONE: dict[str, str] = {}
 _SYMBOLIC_ENGINE = SymbolicEngine(max_depth=4)
+_RECENT_CREATIVE_KEYS: dict[str, list[str]] = {}
+_MAX_RECENT_CREATIVE = 36
+
+
+def _get_recent_creative(session_id: str) -> set[str]:
+    return set(_RECENT_CREATIVE_KEYS.get(session_id, ()))
+
+
+def _record_recent_creative(session_id: str, keys: list[str]) -> None:
+    if not keys:
+        return
+    existing = _RECENT_CREATIVE_KEYS.setdefault(session_id, [])
+    for k in keys:
+        if k in existing:
+            existing.remove(k)
+        existing.append(k)
+    if len(existing) > _MAX_RECENT_CREATIVE:
+        _RECENT_CREATIVE_KEYS[session_id] = existing[-_MAX_RECENT_CREATIVE:]
+    # Bound global session count to keep RAM flat.
+    if len(_RECENT_CREATIVE_KEYS) > 128:
+        oldest = next(iter(_RECENT_CREATIVE_KEYS))
+        _RECENT_CREATIVE_KEYS.pop(oldest, None)
 
 _STOPWORDS = frozenset(
     {
@@ -1013,29 +1037,48 @@ async def _run_single_task(
         )
     elif intent == "creative":
         low_q = frame.target.casefold()
+        model_prof = resolve_model_profile(str((options or {}).get("model") or "auto"))
         ls = compute_length_spec(frame.target, default_max_words=280, options=options)
         topic_guess = _extract_topic(frame.target)
+        avoid_keys = _get_recent_creative(session.session_id)
         facts: list[str] = []
         cites: list[Citation] = []
         if sources is not None and sources.wikipedia is not None and topic_guess not in {"morning", "the topic"}:
-            facts, cites = await fetch_topic_facts(topic_guess, sources, max_sentences=4)
+            prev_titles = {k[5:] for k in avoid_keys if k.startswith("wiki:")}
+            want_more = "story" in low_q and (ls.whole_max_words >= 300 or any(k == f"topic:{topic_guess}" for k in avoid_keys))
+            extra_q = [f"{topic_guess} history", f"{topic_guess} culture"] if (want_more and model_prof.search_again) else None
+            facts, cites = await fetch_topic_facts(
+                topic_guess,
+                sources,
+                max_sentences=6 if want_more else 4,
+                skip_titles=prev_titles if (want_more and prev_titles) else None,
+                extra_queries=extra_q,
+            )
+            if cites:
+                _record_recent_creative(session.session_id, [f"wiki:{c.title}" for c in cites if c.title])
         if "haiku" in low_q:
-            value = generate_haiku(frame.target, topic_override=topic_guess)
+            value = generate_haiku(frame.target, topic_override=topic_guess, seed=session.turn_count + len(avoid_keys) + 7)
             src = "creative_haiku"
         elif "story" in low_q:
             target_w = (
                 int(sum(ls.approx_band_words) / 2)
                 if ls.approx_band_words
-                else (ls.whole_max_words if ls.mode != "auto" else (480 if ls.detail_requested else 220))
+                else (ls.whole_max_words if ls.mode != "auto" else (480 if ls.detail_requested else 240))
             )
             chars = _extract_characters(frame.target)
             value = generate_story(
                 frame.target,
-                seed=session.turn_count + 7,
+                seed=session.turn_count + len(avoid_keys) + 7,
                 target_words=target_w,
                 topic_override=topic_guess,
                 facts=facts,
                 characters=chars,
+                avoid_keys=avoid_keys,
+                use_lm=model_prof.use_lm,
+            )
+            _record_recent_creative(
+                session.session_id,
+                list(value.get("used_keys") or []) + [f"topic:{topic_guess}"],
             )
             if ls.capped_notice:
                 value["capped_notice"] = ls.capped_notice
@@ -1043,15 +1086,21 @@ async def _run_single_task(
             src = "story_grammar+wikipedia" if facts else "story_grammar"
         else:
             scheme = "AABB" if "aabb" in low_q else "ABAB"
-            stanzas = 1 if ls.mode == "auto" else max(1, min(4, round(ls.whole_max_words / 40)))
+            m_st = re.search(r"\b(\d+)\s+stanzas?\b", normalize_word_numbers(low_q))
+            if m_st:
+                stanzas = max(1, min(6, int(m_st.group(1))))
+            else:
+                stanzas = 1 if ls.mode == "auto" else max(1, min(5, round(ls.whole_max_words / 36)))
             value = generate_poem(
                 frame.target,
                 scheme=scheme,
-                seed=session.turn_count + 7,
+                seed=session.turn_count + len(avoid_keys) + 7,
                 topic_override=topic_guess,
                 facts=facts,
                 stanzas=stanzas,
+                use_lm=model_prof.use_lm,
             )
+            _record_recent_creative(session.session_id, [f"topic:{topic_guess}"])
             src = "poem_cmudict+wikipedia" if facts else "poem_cmudict"
         return TaskResult(
             task_id=task_id,

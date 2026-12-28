@@ -637,10 +637,12 @@ def solve_maths(
     m_prime = re.search(r"\bis\s+(\d+)\s+(?:a\s+)?prime\b", low)
     if m_prime:
         n = int(m_prime.group(1))
-        res = sp.isprime(n)
+        ans = bool(sp.isprime(n))
+        factors = sp.factorint(n) if not ans and n > 1 else {n: 1}
+        fstr = " × ".join(f"{p}^{e}" if e > 1 else str(p) for p, e in sorted(factors.items()))
         return ToolOutput(
-            ok=True, kind="maths", value={"result": str(res)},
-            formatted=f"**{n} is {'prime' if res else 'not prime'}**.",
+            ok=True, kind="maths", value={"result": str(ans), "is_prime": ans},
+            formatted=f"**{n}** is **{'prime' if ans else 'not prime'}**" + (f" (factors: `{fstr}`)." if not ans and n > 1 else "."),
             recomputed_ok=True,
             expression=f"isprime({n})",
         )

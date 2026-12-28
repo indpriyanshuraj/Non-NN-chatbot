@@ -7,6 +7,14 @@
       <div class="comp-row">
         <button type="button" id="btnMic" class="icon-btn" aria-label="Dictate" data-i18n-attr="aria-label:composer.dictate" data-hint="Dictate — transcribe your voice into the message box" hidden></button>
         <button type="button" id="btnAttach" class="icon-btn" aria-label="Attach files" data-i18n-attr="aria-label:composer.attach" data-hint="Attach files — images render inline, text is indexed"></button>
+        <select id="modelSelect" class="model-select" aria-label="Server model profile" title="Select server reasoning profile">
+          <option value="auto">Auto</option>
+          <option value="creative-lm">Creative</option>
+          <option value="maths-tutor">Maths</option>
+          <option value="strict-verified">Strict</option>
+          <option value="fast-classical">Fast</option>
+          <option value="offline-only">Offline</option>
+        </select>
         <textarea id="input" rows="1" placeholder="Message… (Shift+Enter for newline)" data-i18n-attr="placeholder:composer.placeholder" aria-label="Message"></textarea>
         <button type="button" id="btnSend" class="send-btn" aria-label="Send" data-i18n-attr="aria-label:composer.send" data-hint="Send (Enter)" disabled></button>
       </div>

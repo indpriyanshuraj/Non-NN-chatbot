@@ -174,6 +174,7 @@ class AssistantApp:
         app.router.add_post("/api/session/{session_id}/files", self.handle_upload_session_files)
         app.router.add_delete("/api/session/{session_id}/files/{filename}", self.handle_delete_session_file)
         app.router.add_get("/api/cache/stats", self.handle_cache_stats)
+        app.router.add_get("/api/models", self.handle_models)
         app.router.add_get("/api/skills", self.handle_skills)
         app.router.add_get("/api/sessions", self.handle_list_sessions)
         app.router.add_patch("/api/sessions/{session_id}", self.handle_rename_session)
@@ -531,6 +532,7 @@ class AssistantApp:
                 "models_disk_bytes": load_language_layer().disk_bytes,
             },
             "adapters": self.sources.status(),
+            "models": __import__("assistant.models", fromlist=["list_model_profiles"]).list_model_profiles(),
             "extractors": extractor_status(),
             "cache": cache_stats,
             "metrics": {
@@ -1015,6 +1017,11 @@ class AssistantApp:
             },
             status=405,
         )
+
+    async def handle_models(self, _request: web.Request) -> web.Response:
+        from assistant.models import list_model_profiles
+
+        return web.json_response(list_model_profiles())
 
     async def handle_skills(self, _request: web.Request) -> web.Response:
         return web.json_response({"skills": SKILLS})
