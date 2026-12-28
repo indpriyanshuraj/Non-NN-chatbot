@@ -76,11 +76,12 @@ export function wireEvents() {
   $('#btnCloseSb').onclick = closeSidebar;
   $('#overlay').onclick = closeSidebar;
   $('#btnNewChat').onclick = () => newChat(true);
-  $('#btnSettings').onclick = () => openSettings('profile');
+  $('#btnSettings').onclick = () => openSettings('appearance');
   $('#btnOthers').onclick = openOthers;
   $('#profBtn').onclick = openProfileMenu;
   $('#wsBtn').onclick = openWorkspaceMenu;
-  $('#projBtn').onclick = openProjectMenu;
+  const projBtn = $('#projBtn');
+  if (projBtn) projBtn.onclick = openProjectMenu;
   $('#btnPalette').onclick = openPalette;
   $('#btnDetails').onclick = () => openDetails();      // (was `= openDetails` — the click event was being read as the target chat)
   $('#chatTitleWrap').onclick = () => openDetails();

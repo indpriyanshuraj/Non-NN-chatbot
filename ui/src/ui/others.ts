@@ -24,7 +24,7 @@ const FAQ: [string, string][] = [
 ];
 
 const PRIVACY: string[] = [
-  'Aira runs entirely in your browser. There is no account, no server and no telemetry.',
+  'Non-NN runs in your browser and talks only to the server URL you set. There is no account and no telemetry.',
   'Nothing you type, upload or teach it leaves this device — unless you use a web tool, and only after you allow it the first time. When you do, the browser contacts a public, keyless API directly; the request carries no identity.',
   'Everything is stored locally: chats, uploaded files, memory and settings. Clearing site data, or Reset in Settings → Storage, removes it.',
   'If you set a password, your data is encrypted at rest with a key derived from it. The password is never stored — there is nothing in storage to compare a guess against, only ciphertext.',

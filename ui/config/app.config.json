@@ -1,19 +1,19 @@
 {
-  "name": "Aira Assistant",
-  "shortName": "Aira",
+  "name": "Non-NN Assistant",
+  "shortName": "Non-NN",
   "version": "1.26.0",
-  "description": "Aira is a frontend-only assistant: local maths, hashing, TOTP, AES, unit and chemistry tools, inline branches, inspectable memory, and a zero-training rule engine. No account, no server, nothing leaves your browser.",
+  "description": "Non-NN Assistant: a classical-NLP assistant with a local daemon backend — retrieval, maths, text tools, news, weather and MCP tools, no neural networks.",
   "base": "",
   "lang": "en",
   "locale": "en-IN",
-  "themeColor": "#000000",
-  "backgroundColor": "#000000",
+  "themeColor": "#4f8cff",
+  "backgroundColor": "#12141a",
   "display": "standalone",
   "orientation": "any",
   "frozen": {
     "backupFormat": "aira-backup",
     "debugNamespace": "AIRA",
     "dbName": "aira-db",
-    "_why": "Storage and compatibility identifiers. These are stable from here on: renaming one orphans existing profiles, backups or passkeys, and the project has a no-migration rule. They were renamed once, before release, when the app became Aira \u2014 that was a deliberate one-time break, not a precedent. Display names may change freely; these may not."
+    "_why": "Storage and compatibility identifiers. These are stable from here on: renaming one orphans existing profiles, backups or passkeys, and the project has a no-migration rule. They were renamed once, before release, when the app became Aira — that was a deliberate one-time break, not a precedent. Display names may change freely; these may not."
   }
 }

@@ -47,7 +47,7 @@ export function startWelcome() {
   back.innerHTML =
     '<div class="setup-sheet">' +
     '<div class="setup-main">' +
-    '<p class="setup-lede">' + esc(APP_SHORT + ' stays in this browser — no account, no server.') + '</p>' +
+    '<p class="setup-lede">' + esc(APP_SHORT + ' stays in this browser — no account, and answers come from your own Non-NN server.') + '</p>' +
     '<label class="setup-label" for="obName">What should I call you?</label>' +
     '<input class="setup-input" id="obName" placeholder="What should I call you?" ' +
     'autocomplete="off" maxlength="28" aria-describedby="obNameHelp">' +

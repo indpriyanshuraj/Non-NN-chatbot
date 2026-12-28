@@ -31,6 +31,12 @@ registerRoute(
   new CacheFirst({ cacheName: 'aira-plugins-v1' }),
 );
 
+/* Icons and locale bundles are content-stable: cache-first keeps them instant. */
+registerRoute(
+  ({ url }) => url.pathname.startsWith(at('/icons/')) || url.pathname.startsWith(at('/locales/')),
+  new CacheFirst({ cacheName: 'aira-static-v1' }),
+);
+
 /* The API is NEVER cached and never handled here: local mode answers in-process,
    and a real backend must always be reached live. */
 registerRoute(
@@ -47,5 +53,11 @@ registerRoute(new NavigationRoute(async () => {
 /* The page asks for this when the user accepts an update, so the new worker takes
    over at a moment they chose rather than mid-typing. */
 self.addEventListener('message', (event: any) => {
-  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (!event.data) return;
+  if (event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  if (event.data.type === 'CLEAR_CACHES') {
+    event.waitUntil(
+      caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))),
+    );
+  }
 });

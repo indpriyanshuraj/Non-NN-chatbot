@@ -23,7 +23,8 @@
     "validate": "node scripts/validate-catalogs.mjs",
     "lint:html": "html-validate dist/index.html",
     "check": "node scripts/verify-build.mjs && html-validate dist/index.html",
-    "check:imports": "node scripts/check-imports.mjs"
+    "check:imports": "node scripts/check-imports.mjs",
+    "pretest": "node scripts/build-standalone.mjs"
   },
   "devDependencies": {
     "@valibot/to-json-schema": "^1.8.0",

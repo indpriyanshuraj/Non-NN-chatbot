@@ -11,4 +11,3 @@ ulimit -v unlimited 2>/dev/null || true
 export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=1024"
 node scripts/validate-catalogs.mjs
 npx vite build
-node scripts/build-standalone.mjs
