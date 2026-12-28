@@ -134,6 +134,18 @@ Derived from [build-plan.md](build-plan.md). Track progress by flipping `[ ]` to
 
 ---
 
+## Continuity & Internal Architecture Plan (Planned)
+
+Detailed design, gap analysis, and acceptance targets live in [CONTINUITY_PLAN.md](CONTINUITY_PLAN.md) (expands [sarvam](sarvam)).
+
+- [x] **P0:** Typed `TurnIR` / `DiscourseState` ([assistant/types.py](assistant/types.py)), unified SQLite `memory_items` + `discourse` migration ([assistant/storage/session.py](assistant/storage/session.py)), source detection & deferred `"wait"` mode ([assistant/pipeline/source_detect.py](assistant/pipeline/source_detect.py), [assistant/pipeline/continuity.py](assistant/pipeline/continuity.py)), 4 unwired `suggestions.py` chip handlers, persisted creative anti-repetition keys, and `eval/continuity_dialogue.jsonl` (42 dialogues)
+- [ ] **P1:** Emoji & special-symbol semantic layer (`assistant/nlp/symbols.py`, reusing `EMOJI_RE` in [assistant/tools/texttools.py](assistant/tools/texttools.py)) wired into `normalise → understand → pragmatics → maths → feedback`
+- [ ] **P2:** Bounded re-entrant back-routing loop in [assistant/pipeline/engine.py](assistant/pipeline/engine.py) (`max_hops=3`, `visited_routes`, `deadline_ms`, `back_route` trace events; pending-task merge, compound sub-task split, verification-triggered fallback replan)
+- [ ] **P3:** Section-aware aspect RAG (`pros`/`cons`/`mechanism`/`examples`/`history`/`cost_scale`): Wikipedia `== Heading ==` split + on-demand `action=parse&prop=sections` & `section=N`, `article_sections` FTS5 inside 100 MB LRU cap, unified across Wikipedia + `session_chunks_fts` + inline text, unread-sentence cursor
+- [ ] **P4:** Heading-driven MMR question planner, local `feedback_log` + eval-gated ranker tuning, offline retrieval fixture benchmark (`retrieval_hit_at_1 > 0`), lazy `sympy` import, and decomposition of `execute.py` / `session.py`
+
+---
+
 ## Deferred — Translation (Not Scheduled)
 
 - [ ] Transliteration subsystem (kept separate from translation)

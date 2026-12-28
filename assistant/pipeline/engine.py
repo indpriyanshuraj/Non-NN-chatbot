@@ -8,21 +8,34 @@ from typing import Awaitable, Callable
 from assistant.config import Config
 from assistant.nlp.length_control import compute_length_spec
 from assistant.nlp.slots import split_multi_questions
+from assistant.pipeline.continuity import (
+    handle_chip_followup,
+    handle_inline_aspect,
+    handle_inline_summary,
+    handle_memory_op,
+    handle_wait_or_cancel,
+    update_discourse_after_turn,
+)
 from assistant.pipeline.execute import execute_plan
 from assistant.pipeline.format import format_reply
 from assistant.pipeline.language import identify_language_and_script
 from assistant.pipeline.normalise import normalise
 from assistant.pipeline.plan import plan as build_plan
-from assistant.pipeline.suggestions import build_suggestions
 from assistant.pipeline.realise import realise
-from assistant.pipeline.thinking import build_thinking
 from assistant.pipeline.route import route
+from assistant.pipeline.source_detect import (
+    detect_aspect,
+    detect_input_topology,
+    parse_memory_ops,
+)
+from assistant.pipeline.suggestions import build_suggestions
+from assistant.pipeline.thinking import build_thinking
 from assistant.pipeline.understand import understand
 from assistant.pipeline.verify import verify
 from assistant.sources.registry import SourceRegistry
 from assistant.storage.cache import CacheStore
 from assistant.storage.session import SessionStore
-from assistant.types import AnswerRequest, AnswerResponse, Citation, TraceEvent
+from assistant.types import AnswerRequest, AnswerResponse, Citation, TraceEvent, TurnIR
 
 TraceCallback = Callable[[TraceEvent], Awaitable[None]]
 EventCallback = Callable[[str, dict[str, object]], Awaitable[None]]
@@ -50,14 +63,32 @@ class PipelineEngine:
         on_trace: TraceCallback | None = None,
         on_event: EventCallback | None = None,
     ) -> AnswerResponse:
-        # Multi-question splitting (build-plan §14): split only when below long-input threshold.
+        # Multi-question splitting (build-plan §14): skip for attachments, multiline pastes,
+        # waiting/pending-input phrases, or chip follow-ups so continuity turns stay intact.
         raw_words = len(request.text.split())
-        if not request.attachments and 0 < raw_words <= self.config.long_input_word_threshold:
-            sub_questions = split_multi_questions(request.text, max_parts=5)
-            if len(sub_questions) > 1:
-                return await self._run_multi(
-                    request, sub_questions, on_trace=on_trace, on_event=on_event
-                )
+        if (
+            not request.attachments
+            and 0 < raw_words <= self.config.long_input_word_threshold
+        ):
+            session_peek = self.session_store.load(request.session_id)
+            disc_peek = self.session_store.get_discourse(request.session_id)
+            sd_peek = detect_input_topology(
+                request.text,
+                attachments=request.attachments,
+                session=session_peek,
+                discourse=disc_peek,
+            )
+            if (
+                sd_peek.pending_action in {"none", "pause"}
+                and not sd_peek.chip_action
+                and sd_peek.input_topology == "plain_query"
+                and not parse_memory_ops(request.text, session_peek)
+            ):
+                sub_questions = split_multi_questions(request.text, max_parts=5)
+                if len(sub_questions) > 1:
+                    return await self._run_multi(
+                        request, sub_questions, on_trace=on_trace, on_event=on_event
+                    )
         return await self._run_single(request, on_trace=on_trace, on_event=on_event)
 
     async def _run_multi(
@@ -134,15 +165,288 @@ class PipelineEngine:
         total_start = time.perf_counter()
         trace: list[TraceEvent] = []
         session = self.session_store.load(request.session_id)
+        discourse = self.session_store.get_discourse(request.session_id)
+        persisted_names = {f["name"] for f in self.session_store.list_files(request.session_id)}
 
         async def emit(event: TraceEvent) -> None:
             trace.append(event)
             if on_trace is not None:
                 await on_trace(event)
 
+        from assistant.models import resolve_model_profile
+
+        model_profile = resolve_model_profile(
+            str((request.options or {}).get("model") or "auto")
+        )
+
+        # Continuity P0: source topology, pending/wait slot, aspect, and memory ops.
+        sd = detect_input_topology(
+            request.text,
+            attachments=request.attachments,
+            session=session,
+            discourse=discourse,
+            persisted_file_names=persisted_names,
+        )
+        aspect = detect_aspect(sd.instruction_text or request.text, discourse)
+        mem_ops = parse_memory_ops(request.text, session)
+        relevant_memories = (
+            self.session_store.search_memories(request.session_id, request.text, limit=8)
+            if request.text.strip()
+            else []
+        )
+        ir = TurnIR(
+            raw_text=request.text,
+            source_bindings=list(sd.source_bindings),
+            input_topology=sd.input_topology,
+            aspect=aspect,
+            memory_ops=list(mem_ops),
+            relevant_memories=relevant_memories,
+            resolved_topic=discourse.active_topic.topic if (aspect.is_elliptical and discourse.active_topic) else None,
+            pending_action=sd.pending_action,
+            effective_text=sd.effective_text or request.text,
+        )
+
+        async def finish_shortcut(
+            answer_text: str,
+            route_class: str,
+            confidence: float,
+            *,
+            source_tag: str,
+            decision_tag: str,
+            citations: list[Citation] | None = None,
+            primary_kind: str = "",
+            persist_discourse_update: bool = True,
+        ) -> AnswerResponse:
+            cites = list(citations or [])
+            lang_sc = identify_language_and_script(request.text) if request.text.strip() else identify_language_and_script("ok")
+            ir.language = lang_sc
+            await emit(
+                TraceEvent(
+                    stage="understand",
+                    decision=decision_tag,
+                    score=confidence,
+                    evidence=ir.to_dict(),
+                    elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                )
+            )
+            await emit(
+                TraceEvent(
+                    stage="route",
+                    decision=route_class,
+                    score=confidence,
+                    evidence={"default_sources": [source_tag]},
+                    elapsed_ms=0.0,
+                )
+            )
+            await emit(
+                TraceEvent(
+                    stage="execute",
+                    decision=source_tag,
+                    score=confidence,
+                    evidence={"shortcut": decision_tag},
+                    elapsed_ms=0.0,
+                )
+            )
+            await emit(
+                TraceEvent(
+                    stage="verify",
+                    decision="pass" if confidence >= 0.6 else "abstain",
+                    score=confidence,
+                    evidence={"reasons": [decision_tag]},
+                    elapsed_ms=0.0,
+                )
+            )
+            final_answer = answer_text.strip()
+            total_ms = (time.perf_counter() - total_start) * 1000.0
+            sugs = build_suggestions(
+                question=request.text,
+                answer=final_answer,
+                route_class=route_class,
+                citations=cites,
+            )
+            if request.text.strip() or request.attachments:
+                user_log = request.text.strip() or f"[attached: {', '.join(a.name for a in request.attachments)}]"
+                session.last_intent = decision_tag
+                # Sync latest discourse onto session so append_turn's save_state never clobbers pending/topics!
+                session.discourse = self.session_store.get_discourse(request.session_id).to_dict()
+                self.session_store.append_turn(session, "user", user_log, decision_tag, lang_sc.language)
+                self.session_store.append_turn(session, "assistant", final_answer, route_class, "en")
+            turn_id = session.turns[-1].turn_id if session.turns else ""
+            if persist_discourse_update:
+                updated_disc = update_discourse_after_turn(
+                    discourse,
+                    ir=ir,
+                    session=session,
+                    final_answer=final_answer,
+                    citations=cites,
+                    suggestions=sugs,
+                    route_class=route_class,
+                    primary_kind=primary_kind or decision_tag,
+                    turn_id=turn_id,
+                )
+                self.session_store.save_discourse(request.session_id, updated_disc)
+            return AnswerResponse(
+                answer=final_answer,
+                trace=trace,
+                citations=cites,
+                confidence=confidence,
+                language=lang_sc,
+                session_id=request.session_id,
+                elapsed_ms=total_ms,
+                route_class=route_class,
+                thinking=build_thinking(trace),
+                model=model_profile.id,
+                suggestions=sugs,
+            )
+
+        # P0 Shortcut 1: explicit wait / ask-first-supply-later Turn 1 / file-attached-only / cancel.
+        if sd.pending_action in {"wait", "clear"}:
+            reply_txt, rc, conf = handle_wait_or_cancel(
+                sd,
+                attachments=request.attachments,
+                session_store=self.session_store,
+                session_id=request.session_id,
+                discourse=discourse,
+            )
+            # Pending slot was just saved/cleared inside handle_wait_or_cancel; keep it intact!
+            return await finish_shortcut(
+                reply_txt,
+                rc,
+                conf,
+                source_tag="discourse_pending",
+                decision_tag=sd.input_topology,
+                primary_kind=sd.input_topology,
+                persist_discourse_update=False,
+            )
+
+        # P0 Shortcut 2: 4 previously unwired suggestions.py chip handlers.
+        if sd.chip_action:
+            reply_txt, chip_cites, rc, conf = handle_chip_followup(sd.chip_action, discourse, session)
+            return await finish_shortcut(
+                reply_txt,
+                rc,
+                conf,
+                source_tag="discourse_chip",
+                decision_tag=sd.chip_action,
+                citations=chip_cites,
+                primary_kind=sd.chip_action,
+            )
+
+        # P0 Shortcut 3: structured memory mutations/recall (supersede, forget, clear_except, list).
+        consume_turn_scope = False
+        effective_input = request.text
+        if mem_ops and sd.pending_action != "bind":
+            first_op = mem_ops[0]
+            if first_op.op == "turn_set":
+                self.session_store.upsert_memory(
+                    session.session_id,
+                    category=first_op.category,
+                    key=first_op.key,
+                    value=first_op.value,
+                    scope="turn",
+                    explicit=True,
+                )
+                session = self.session_store.load(request.session_id)
+                import re as _re
+
+                m_trail = _re.match(
+                    r"^\s*(?:for\s+this\s+(?:question|turn|message|calculation)|temporarily|just\s+for\s+now)\s*[,:\s]+"
+                    r"(?:assume|let|set|suppose)?\s*[A-Za-z][A-Za-z0-9_]{0,18}\s*(?:=|is)\s*[^,;\n?!]{1,40}(?:[.,;]\s*(.+))?$",
+                    request.text.strip(),
+                    _re.IGNORECASE,
+                )
+                trailing = (m_trail.group(1) or "").strip() if m_trail else ""
+                if trailing:
+                    effective_input = trailing
+                    consume_turn_scope = True
+                else:
+                    return await finish_shortcut(
+                        f"Okay — for the next turn I'll temporarily assume **`{first_op.key}`** = `{first_op.value}`.",
+                        "memory",
+                        0.95,
+                        source_tag="memory_store",
+                        decision_tag="turn_scope_set",
+                        primary_kind="turn_scope_set",
+                    )
+            else:
+                reply_txt, rc, conf = handle_memory_op(first_op, self.session_store, session)
+                return await finish_shortcut(
+                    reply_txt,
+                    rc,
+                    conf,
+                    source_tag="memory_store",
+                    decision_tag=f"memory_{first_op.op}",
+                    primary_kind=f"memory_{first_op.op}",
+                )
+
+        # P0 Binding: Turn 2 fulfilled a pending waiting task (ask-first/paste-later or file-first/ask-later).
+        if sd.pending_action == "bind":
+            discourse.pending = None
+            self.session_store.save_discourse(request.session_id, discourse)
+            effective_input = sd.effective_text or request.text
+            await emit(
+                TraceEvent(
+                    stage="understand",
+                    decision="pending_fulfilled",
+                    score=1.0,
+                    evidence={
+                        "topology": sd.input_topology,
+                        "bound_sources": [b.to_dict() for b in sd.source_bindings],
+                        "instruction": sd.instruction_text[:120],
+                    },
+                    elapsed_ms=(time.perf_counter() - total_start) * 1000.0,
+                )
+            )
+            if sd.payload_text and not request.attachments and "@" not in sd.effective_text:
+                if aspect.primary in {"pros", "cons", "pros_and_cons"}:
+                    asp_res = handle_inline_aspect(sd.payload_text, sd.instruction_text, aspect.primary)
+                    if asp_res is not None:
+                        return await finish_shortcut(
+                            asp_res[0],
+                            "memory",
+                            asp_res[1],
+                            source_tag="inline_aspect",
+                            decision_tag=f"pending_inline_{aspect.primary}",
+                            primary_kind="inline_summary",
+                        )
+                sum_txt, sum_conf = handle_inline_summary(sd.payload_text, auto_bound=True)
+                return await finish_shortcut(
+                    sum_txt,
+                    "memory",
+                    sum_conf,
+                    source_tag="local_textrank",
+                    decision_tag="pending_inline_summary",
+                    primary_kind="inline_summary",
+                )
+        elif sd.input_topology in {"inline_text_then_query", "query_then_inline_text"} and sd.payload_text:
+            effective_input = sd.effective_text
+            if aspect.primary in {"pros", "cons", "pros_and_cons"}:
+                asp_res = handle_inline_aspect(sd.payload_text, sd.instruction_text, aspect.primary)
+                if asp_res is not None:
+                    return await finish_shortcut(
+                        asp_res[0],
+                        "memory",
+                        asp_res[1],
+                        source_tag="inline_aspect",
+                        decision_tag=f"inline_{aspect.primary}",
+                        primary_kind="inline_summary",
+                    )
+            sum_txt, sum_conf = handle_inline_summary(sd.payload_text, auto_bound=False)
+            return await finish_shortcut(
+                sum_txt,
+                "memory",
+                sum_conf,
+                source_tag="local_textrank",
+                decision_tag="inline_summary",
+                primary_kind="inline_summary",
+            )
+
         # 1. normalise
         t0 = time.perf_counter()
-        norm = normalise(request.text, long_word_threshold=self.config.long_input_word_threshold)
+        norm = normalise(effective_input, long_word_threshold=self.config.long_input_word_threshold)
+        ir.clean_text = norm.cleaned
+        ir.sentences = list(norm.sentences)
+        ir.tokens = list(norm.tokens)
         await emit(
             TraceEvent(
                 stage="normalise",
@@ -152,6 +456,7 @@ class PipelineEngine:
                     "word_count": norm.word_count,
                     "sentence_count": len(norm.sentences),
                     "tokens_preview": norm.tokens[:12],
+                    "input_topology": ir.input_topology,
                 },
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
@@ -160,6 +465,7 @@ class PipelineEngine:
         # 2. identify_language_and_script
         t0 = time.perf_counter()
         lang = identify_language_and_script(norm.raw)
+        ir.language = lang
         await emit(
             TraceEvent(
                 stage="identify_language_and_script",
@@ -184,12 +490,13 @@ class PipelineEngine:
         # 3. understand
         t0 = time.perf_counter()
         frame = understand(norm, lang, session)
+        ir.frame = frame
         await emit(
             TraceEvent(
                 stage="understand",
                 decision=frame.intent,
                 score=frame.confidence,
-                evidence=frame.to_dict(),
+                evidence={**frame.to_dict(), "turn_ir": ir.to_dict()},
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
         )
@@ -228,11 +535,6 @@ class PipelineEngine:
 
         # 6. execute (with Milestone 6 case-base lookup & selectable model profile)
         t0 = time.perf_counter()
-        from assistant.models import resolve_model_profile
-
-        model_profile = resolve_model_profile(
-            str((request.options or {}).get("model") or "auto")
-        )
         effective_options = dict(request.options or {})
         effective_options["model"] = model_profile.id
         if model_profile.force_math_steps and "show_steps" not in effective_options:
@@ -248,6 +550,9 @@ class PipelineEngine:
             self.cache is not None
             and not request.attachments
             and "@" not in request.text
+            and sd.input_topology == "plain_query"
+            and sd.pending_action not in {"bind", "wait", "clear"}
+            and not consume_turn_scope
             and ls_req.mode == "auto"
             and not ls_req.detail_requested
             and routing.question_class in {"factoid", "definition"}
@@ -432,12 +737,39 @@ class PipelineEngine:
 
         if not norm.is_empty:
             session.last_intent = frame.intent
+            # Preserve any discourse updates written during execute_plan (e.g. recent_creative_keys).
+            session.discourse = self.session_store.get_discourse(request.session_id).to_dict()
             self.session_store.append_turn(
-                session, "user", norm.raw.strip(), frame.intent, lang.language
+                session, "user", request.text.strip() or norm.raw.strip(), frame.intent, lang.language
             )
             self.session_store.append_turn(
                 session, "assistant", final_answer, effective_route, "en"
             )
+
+        if consume_turn_scope:
+            self.session_store.decay_turn_memories(request.session_id)
+
+        sugs = build_suggestions(
+            question=norm.raw,
+            answer=final_answer,
+            route_class=effective_route,
+            citations=citations,
+        )
+        # Re-read discourse so creative keys persisted during execute_plan are never clobbered.
+        latest_disc = self.session_store.get_discourse(request.session_id)
+        turn_id = session.turns[-1].turn_id if session.turns else ""
+        updated_disc = update_discourse_after_turn(
+            latest_disc,
+            ir=ir,
+            session=session,
+            final_answer=final_answer,
+            citations=citations,
+            suggestions=sugs,
+            route_class=effective_route,
+            primary_kind=str(primary_kind or ""),
+            turn_id=turn_id,
+        )
+        self.session_store.save_discourse(request.session_id, updated_disc)
 
         return AnswerResponse(
             answer=final_answer,
@@ -450,10 +782,5 @@ class PipelineEngine:
             route_class=effective_route,
             thinking=build_thinking(trace),
             model=model_profile.id,
-            suggestions=build_suggestions(
-                question=norm.raw,
-                answer=final_answer,
-                route_class=effective_route,
-                citations=citations,
-            ),
+            suggestions=sugs,
         )

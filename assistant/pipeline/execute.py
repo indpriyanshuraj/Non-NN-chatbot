@@ -56,13 +56,37 @@ _RECENT_CREATIVE_KEYS: dict[str, list[str]] = {}
 _MAX_RECENT_CREATIVE = 36
 
 
-def _get_recent_creative(session_id: str) -> set[str]:
+def _get_recent_creative(session_id: str, session_store: SessionStore | None = None) -> set[str]:
+    if session_store is not None and hasattr(session_store, "get_discourse"):
+        try:
+            disc = session_store.get_discourse(session_id)
+            if disc.recent_creative_keys:
+                return set(disc.recent_creative_keys)
+        except Exception:
+            pass
     return set(_RECENT_CREATIVE_KEYS.get(session_id, ()))
 
 
-def _record_recent_creative(session_id: str, keys: list[str]) -> None:
+def _record_recent_creative(
+    session_id: str,
+    keys: list[str],
+    session_store: SessionStore | None = None,
+) -> None:
     if not keys:
         return
+    if session_store is not None and hasattr(session_store, "get_discourse") and hasattr(session_store, "save_discourse"):
+        try:
+            disc = session_store.get_discourse(session_id)
+            existing = list(disc.recent_creative_keys)
+            for k in keys:
+                if k in existing:
+                    existing.remove(k)
+                existing.append(k)
+            disc.recent_creative_keys = existing[-_MAX_RECENT_CREATIVE:]
+            session_store.save_discourse(session_id, disc)
+            return
+        except Exception:
+            pass
     existing = _RECENT_CREATIVE_KEYS.setdefault(session_id, [])
     for k in keys:
         if k in existing:
@@ -1085,7 +1109,7 @@ async def _run_single_task(
         model_prof = resolve_model_profile(str((options or {}).get("model") or "auto"))
         ls = compute_length_spec(frame.target, default_max_words=280, options=options)
         topic_guess = _extract_topic(frame.target)
-        avoid_keys = _get_recent_creative(session.session_id)
+        avoid_keys = _get_recent_creative(session.session_id, session_store)
         facts: list[str] = []
         cites: list[Citation] = []
         if sources is not None and sources.wikipedia is not None and topic_guess not in {"morning", "the topic"}:
@@ -1100,7 +1124,7 @@ async def _run_single_task(
                 extra_queries=extra_q,
             )
             if cites:
-                _record_recent_creative(session.session_id, [f"wiki:{c.title}" for c in cites if c.title])
+                _record_recent_creative(session.session_id, [f"wiki:{c.title}" for c in cites if c.title], session_store)
         if "haiku" in low_q:
             value = generate_haiku(frame.target, topic_override=topic_guess, seed=session.turn_count + len(avoid_keys) + 7)
             src = "creative_haiku"
@@ -1124,6 +1148,7 @@ async def _run_single_task(
             _record_recent_creative(
                 session.session_id,
                 list(value.get("used_keys") or []) + [f"topic:{topic_guess}"],  # type: ignore[call-overload]
+                session_store,
             )
             if ls.capped_notice:
                 value["capped_notice"] = ls.capped_notice
@@ -1145,7 +1170,7 @@ async def _run_single_task(
                 stanzas=stanzas,
                 use_lm=model_prof.use_lm,
             )
-            _record_recent_creative(session.session_id, [f"topic:{topic_guess}"])
+            _record_recent_creative(session.session_id, [f"topic:{topic_guess}"], session_store)
             src = "poem_cmudict+wikipedia" if facts else "poem_cmudict"
         return TaskResult(
             task_id=task_id,

@@ -72,7 +72,7 @@ _REMEMBER_ME_RE = re.compile(
 _SET_NAME_RE = re.compile(r"\bmy name is\s+([A-Za-z][A-Za-z0-9 '\-]{0,40})", re.IGNORECASE)
 _SET_CITY_RE = re.compile(r"\bi live in\s+([A-Za-z][A-Za-z '\-]{1,40})", re.IGNORECASE)
 _SET_ATTR_RE = re.compile(
-    r"\b(?:remember(?:\s+that)?\s+)?my\s+(age|school|class|grade|birthday|pet|hobby|job|role|country|email|phone|favorite\s+\w+|favourite\s+\w+)\s+is\s+([^?.!\n]{1,60})",
+    r"\b(?:remember(?:\s+that)?\s+)?my\s+(age|city|school|class|grade|birthday|pet|hobby|job|role|country|email|phone|favorite\s+\w+|favourite\s+\w+)\s+is\s+([^?.!\n]{1,60})",
     re.IGNORECASE,
 )
 _REMEMBER_FACT_RE = re.compile(

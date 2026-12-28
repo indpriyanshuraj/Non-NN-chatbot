@@ -11,7 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from assistant.types import SessionState, TurnRecord
+from assistant.types import DiscourseState, MemoryRecord, SessionState, TurnRecord
 
 MAX_SESSION_FILES = 10
 MAX_FILE_BYTES = 200 * 1024
@@ -45,6 +45,7 @@ class SessionStore:
         self.max_turns = max_turns
         self._conn: sqlite3.Connection | None = None
         self._file_fts_initialized = False
+        self._memory_fts_available: bool | None = None
 
     def open(self) -> None:
         if self._conn is not None:
@@ -83,6 +84,32 @@ class SessionStore:
             conn.execute("ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''")
         if "vars" not in cols:
             conn.execute("ALTER TABLE sessions ADD COLUMN vars TEXT NOT NULL DEFAULT '{}'")
+        if "discourse" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN discourse TEXT NOT NULL DEFAULT '{}'")
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS memory_items (
+              id             TEXT PRIMARY KEY,
+              session_id     TEXT NOT NULL,
+              category       TEXT NOT NULL,
+              key            TEXT NOT NULL,
+              value          TEXT NOT NULL,
+              scope          TEXT NOT NULL DEFAULT 'persistent',
+              explicit       INTEGER NOT NULL DEFAULT 1,
+              confidence     REAL NOT NULL DEFAULT 1.0,
+              pinned         INTEGER NOT NULL DEFAULT 0,
+              supersedes     TEXT,
+              source_turn_id TEXT NOT NULL DEFAULT '',
+              created_at     INTEGER NOT NULL,
+              updated_at     INTEGER NOT NULL,
+              expires_at     INTEGER,
+              active         INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_memory_session_active ON memory_items(session_id, active, category, key)"
+        )
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS turns (
@@ -146,6 +173,7 @@ class SessionStore:
             self._conn.close()
             self._conn = None
             self._file_fts_initialized = False
+            self._memory_fts_available = None
 
     def ensure_file_fts(self) -> None:
         """Lazily initialize per-session chunked FTS5 index on first file upload/query."""
@@ -440,6 +468,7 @@ class SessionStore:
             turns=turns,
             profile=json.loads(row["profile"]),
             vars=json.loads(row["vars"]) if "vars" in row.keys() and row["vars"] else {},
+            discourse=json.loads(row["discourse"]) if "discourse" in row.keys() and row["discourse"] else {},
             turn_count=int(row["turn_count"]),
         )
 
@@ -448,14 +477,15 @@ class SessionStore:
         now = int(time.time())
         conn.execute(
             """
-            INSERT INTO sessions (session_id, last_entities, last_intent, topic, profile, vars, turn_count, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO sessions (session_id, last_entities, last_intent, topic, profile, vars, discourse, turn_count, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(session_id) DO UPDATE SET
               last_entities = excluded.last_entities,
               last_intent = excluded.last_intent,
               topic = excluded.topic,
               profile = excluded.profile,
               vars = excluded.vars,
+              discourse = excluded.discourse,
               turn_count = excluded.turn_count,
               updated_at = excluded.updated_at
             """,
@@ -466,6 +496,7 @@ class SessionStore:
                 json.dumps(state.topic, ensure_ascii=False),
                 json.dumps(state.profile, ensure_ascii=False),
                 json.dumps(state.vars, ensure_ascii=False),
+                json.dumps(state.discourse or {}, ensure_ascii=False),
                 state.turn_count,
                 now,
             ),
@@ -522,8 +553,8 @@ class SessionStore:
         ).fetchone()
         return (row["title"] or "") if row else ""
 
-    def set_var(self, session_id: str, key: str, value: str) -> SessionState:
-        """Persist a session math variable (e.g. a = 190, ans = 200)."""
+    def set_var(self, session_id: str, key: str, value: str, *, scope: str = "session") -> SessionState:
+        """Persist a session math variable (e.g. a = 190, ans = 200) and mirror to memory_items."""
         state = self.load(session_id)
         state.vars[key] = str(value)
         # Keep bounded (last 40 vars).
@@ -531,18 +562,29 @@ class SessionStore:
             oldest = next(iter(state.vars))
             state.vars.pop(oldest, None)
         self.save_state(state)
+        self.upsert_memory(
+            session_id,
+            category="math_var",
+            key=key,
+            value=str(value),
+            scope=scope,
+            explicit=True,
+            mirror_session=False,
+        )
         return state
 
     def delete_var(self, session_id: str, key: str) -> SessionState:
         state = self.load(session_id)
         state.vars.pop(key, None)
         self.save_state(state)
+        self.forget_memory(session_id, key, category="math_var", mirror_session=False)
         return state
 
     def clear_vars(self, session_id: str) -> SessionState:
         state = self.load(session_id)
         state.vars = {}
         self.save_state(state)
+        self.clear_memories(session_id, category="math_var", mirror_session=False)
         return state
 
     def append_turn(
@@ -655,10 +697,20 @@ class SessionStore:
         return int(cur.rowcount or 0)
 
     def set_profile_fact(self, session_id: str, key: str, value: str) -> SessionState:
-        """Record an explicitly stated user profile fact (never inferred)."""
+        """Record an explicitly stated user profile fact (never inferred) and mirror to memory_items."""
         state = self.load(session_id)
         state.profile[key] = value
         self.save_state(state)
+        self.upsert_memory(
+            session_id,
+            category="profile",
+            key=key,
+            value=value,
+            scope="persistent",
+            explicit=True,
+            pinned=key in {"name", "city"},
+            mirror_session=False,
+        )
         return state
 
     def delete_profile_fact(self, session_id: str, key: str) -> SessionState:
@@ -666,7 +718,393 @@ class SessionStore:
         state = self.load(session_id)
         state.profile.pop(key, None)
         self.save_state(state)
+        self.forget_memory(session_id, key, category="profile", mirror_session=False)
         return state
+
+    # --- Unified structured memory & discourse store (Continuity P0) ---
+
+    def _row_to_memory(self, row: sqlite3.Row) -> MemoryRecord:
+        return MemoryRecord(
+            id=str(row["id"]),
+            category=str(row["category"]),
+            key=str(row["key"]),
+            value=str(row["value"]),
+            scope=str(row["scope"]),
+            explicit=bool(row["explicit"]),
+            confidence=float(row["confidence"]),
+            created_at=int(row["created_at"]),
+            updated_at=int(row["updated_at"]),
+            expires_at=int(row["expires_at"]) if row["expires_at"] is not None else None,
+            pinned=bool(row["pinned"]),
+            supersedes=str(row["supersedes"]) if row["supersedes"] else None,
+            source_turn_id=str(row["source_turn_id"] or ""),
+            active=bool(row["active"]),
+        )
+
+    def _ensure_memory_fts(self) -> bool:
+        if self._memory_fts_available is not None:
+            return self._memory_fts_available
+        conn = self._require_conn()
+        try:
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+                  item_id UNINDEXED,
+                  session_id UNINDEXED,
+                  category UNINDEXED,
+                  key,
+                  value,
+                  tokenize = 'porter unicode61'
+                )
+                """
+            )
+            conn.commit()
+            self._memory_fts_available = True
+        except sqlite3.OperationalError:
+            self._memory_fts_available = False
+        return self._memory_fts_available
+
+    def _sync_legacy_memories(self, session_id: str) -> None:
+        """Backfill memory_items once from legacy profile/vars JSON if empty."""
+        conn = self._require_conn()
+        cnt = conn.execute(
+            "SELECT COUNT(*) AS c FROM memory_items WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if cnt and int(cnt["c"]) > 0:
+            return
+        row = conn.execute(
+            "SELECT profile, vars FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if row is None:
+            return
+        profile = json.loads(row["profile"]) if row["profile"] else {}
+        vars_map = json.loads(row["vars"]) if "vars" in row.keys() and row["vars"] else {}
+        for k, v in profile.items():
+            self.upsert_memory(
+                session_id,
+                category="profile",
+                key=str(k),
+                value=str(v),
+                scope="persistent",
+                explicit=True,
+                pinned=str(k) in {"name", "city"},
+                mirror_session=False,
+            )
+        for k, v in vars_map.items():
+            self.upsert_memory(
+                session_id,
+                category="math_var",
+                key=str(k),
+                value=str(v),
+                scope="session",
+                explicit=True,
+                mirror_session=False,
+            )
+
+    def upsert_memory(
+        self,
+        session_id: str,
+        *,
+        category: str,
+        key: str,
+        value: str,
+        scope: str = "persistent",
+        explicit: bool = True,
+        confidence: float = 1.0,
+        pinned: bool = False,
+        expires_at: int | None = None,
+        source_turn_id: str = "",
+        mirror_session: bool = True,
+    ) -> tuple[MemoryRecord, MemoryRecord | None]:
+        """Insert or supersede an active memory item; keeps legacy profile/vars mirrored."""
+        conn = self._require_conn()
+        clean_key = " ".join(str(key).strip().split())[:60]
+        clean_val = str(value).strip()[:240]
+        if not clean_key or not clean_val:
+            raise ValueError("Memory key and value must be non-empty.")
+        now = int(time.time())
+        prev_row = conn.execute(
+            """
+            SELECT * FROM memory_items
+            WHERE session_id = ? AND active = 1 AND LOWER(category) = LOWER(?) AND LOWER(key) = LOWER(?)
+            ORDER BY updated_at DESC LIMIT 1
+            """,
+            (session_id, category, clean_key),
+        ).fetchone()
+        superseded: MemoryRecord | None = self._row_to_memory(prev_row) if prev_row is not None else None
+        if prev_row is not None:
+            conn.execute("UPDATE memory_items SET active = 0, updated_at = ? WHERE id = ?", (now, prev_row["id"]))
+            if self._memory_fts_available:
+                conn.execute("DELETE FROM memory_fts WHERE item_id = ?", (prev_row["id"],))
+        item_id = uuid.uuid4().hex[:16]
+        rec = MemoryRecord(
+            id=item_id,
+            category=category,
+            key=clean_key,
+            value=clean_val,
+            scope=scope,
+            explicit=explicit,
+            confidence=confidence,
+            created_at=now,
+            updated_at=now,
+            expires_at=expires_at,
+            pinned=pinned,
+            supersedes=superseded.id if superseded else None,
+            source_turn_id=source_turn_id,
+            active=True,
+        )
+        conn.execute(
+            """
+            INSERT INTO memory_items
+              (id, session_id, category, key, value, scope, explicit, confidence, pinned,
+               supersedes, source_turn_id, created_at, updated_at, expires_at, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+            """,
+            (
+                rec.id, session_id, rec.category, rec.key, rec.value, rec.scope,
+                1 if rec.explicit else 0, rec.confidence, 1 if rec.pinned else 0,
+                rec.supersedes, rec.source_turn_id, rec.created_at, rec.updated_at, rec.expires_at,
+            ),
+        )
+        if self._ensure_memory_fts():
+            conn.execute(
+                "INSERT INTO memory_fts (item_id, session_id, category, key, value) VALUES (?, ?, ?, ?, ?)",
+                (rec.id, session_id, rec.category, rec.key, rec.value),
+            )
+        conn.commit()
+        if mirror_session:
+            state = self.load(session_id)
+            if category in {"profile", "fact", "preference"} and scope != "turn":
+                state.profile[clean_key] = clean_val
+                self.save_state(state)
+            elif category == "math_var":
+                state.vars[clean_key] = clean_val
+                self.save_state(state)
+        return rec, superseded
+
+    def list_memories(
+        self,
+        session_id: str,
+        *,
+        category: str | None = None,
+        active_only: bool = True,
+    ) -> list[MemoryRecord]:
+        self._sync_legacy_memories(session_id)
+        conn = self._require_conn()
+        now = int(time.time())
+        clauses = ["session_id = ?"]
+        params: list[Any] = [session_id]
+        if active_only:
+            clauses.append("active = 1")
+            clauses.append("(expires_at IS NULL OR expires_at > ?)")
+            params.append(now)
+        if category:
+            clauses.append("LOWER(category) = LOWER(?)")
+            params.append(category)
+        sql = f"SELECT * FROM memory_items WHERE {' AND '.join(clauses)} ORDER BY pinned DESC, updated_at DESC"
+        rows = conn.execute(sql, params).fetchall()
+        return [self._row_to_memory(r) for r in rows]
+
+    def search_memories(self, session_id: str, query: str, *, limit: int = 8) -> list[MemoryRecord]:
+        """Retrieve relevant active memories (FTS5 BM25 + pinned basics fallback)."""
+        self._sync_legacy_memories(session_id)
+        conn = self._require_conn()
+        now = int(time.time())
+        out: list[MemoryRecord] = []
+        seen: set[str] = set()
+        tokens = [t for t in re.findall(r"[^\W_]+", query, re.UNICODE) if len(t) >= 2]
+        if tokens and self._ensure_memory_fts():
+            fts_q = " OR ".join(f'"{t}"' for t in tokens[:12])
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT m.* FROM memory_fts f
+                    JOIN memory_items m ON m.id = f.item_id
+                    WHERE memory_fts MATCH ? AND f.session_id = ? AND m.active = 1
+                      AND (m.expires_at IS NULL OR m.expires_at > ?)
+                    ORDER BY bm25(memory_fts) ASC
+                    LIMIT ?
+                    """,
+                    (fts_q, session_id, now, max(1, limit)),
+                ).fetchall()
+                for r in rows:
+                    rec = self._row_to_memory(r)
+                    out.append(rec)
+                    seen.add(rec.id)
+            except sqlite3.OperationalError:
+                pass
+        # Always include pinned profile items and active math_vars up to limit.
+        if len(out) < limit:
+            extras = conn.execute(
+                """
+                SELECT * FROM memory_items
+                WHERE session_id = ? AND active = 1
+                  AND (expires_at IS NULL OR expires_at > ?)
+                  AND (pinned = 1 OR category = 'math_var' OR scope = 'turn')
+                ORDER BY pinned DESC, updated_at DESC
+                LIMIT ?
+                """,
+                (session_id, now, max(1, limit)),
+            ).fetchall()
+            for r in extras:
+                if r["id"] not in seen and len(out) < limit:
+                    out.append(self._row_to_memory(r))
+                    seen.add(str(r["id"]))
+        return out
+
+    def forget_memory(
+        self,
+        session_id: str,
+        key: str,
+        *,
+        category: str | None = None,
+        mirror_session: bool = True,
+    ) -> list[MemoryRecord]:
+        """Deactivate matching memory items by exact/normalized key and mirror removal."""
+        self._sync_legacy_memories(session_id)
+        conn = self._require_conn()
+        target = " ".join(str(key).strip().casefold().split())
+        if not target:
+            return []
+        clauses = ["session_id = ?", "active = 1"]
+        params: list[Any] = [session_id]
+        if category:
+            clauses.append("LOWER(category) = LOWER(?)")
+            params.append(category)
+        rows = conn.execute(
+            f"SELECT * FROM memory_items WHERE {' AND '.join(clauses)}", params
+        ).fetchall()
+        matched = [
+            self._row_to_memory(r)
+            for r in rows
+            if r["key"].strip().casefold() == target
+            or target in r["key"].strip().casefold()
+        ]
+        now = int(time.time())
+        for rec in matched:
+            conn.execute("UPDATE memory_items SET active = 0, updated_at = ? WHERE id = ?", (now, rec.id))
+            if self._memory_fts_available:
+                conn.execute("DELETE FROM memory_fts WHERE item_id = ?", (rec.id,))
+        conn.commit()
+        if mirror_session and matched:
+            state = self.load(session_id)
+            changed = False
+            for rec in matched:
+                if rec.category in {"profile", "fact", "preference"}:
+                    pk = next((k for k in state.profile if k.casefold() == rec.key.casefold()), None)
+                    if pk is not None:
+                        state.profile.pop(pk, None)
+                        changed = True
+                elif rec.category == "math_var":
+                    vk = next((k for k in state.vars if k.casefold() == rec.key.casefold()), None)
+                    if vk is not None:
+                        state.vars.pop(vk, None)
+                        changed = True
+            if changed:
+                self.save_state(state)
+        return matched
+
+    def clear_memories(
+        self,
+        session_id: str,
+        *,
+        keep_keys: set[str] | None = None,
+        category: str | None = None,
+        mirror_session: bool = True,
+    ) -> int:
+        """Deactivate all active memories (optionally preserving keep_keys or restricting category)."""
+        self._sync_legacy_memories(session_id)
+        conn = self._require_conn()
+        keep_norm = {" ".join(k.strip().casefold().split()) for k in (keep_keys or set()) if k.strip()}
+        clauses = ["session_id = ?", "active = 1"]
+        params: list[Any] = [session_id]
+        if category:
+            clauses.append("LOWER(category) = LOWER(?)")
+            params.append(category)
+        rows = conn.execute(
+            f"SELECT * FROM memory_items WHERE {' AND '.join(clauses)}", params
+        ).fetchall()
+        now = int(time.time())
+        removed: list[MemoryRecord] = []
+        for r in rows:
+            if r["key"].strip().casefold() in keep_norm:
+                continue
+            conn.execute("UPDATE memory_items SET active = 0, updated_at = ? WHERE id = ?", (now, r["id"]))
+            if self._memory_fts_available:
+                conn.execute("DELETE FROM memory_fts WHERE item_id = ?", (r["id"],))
+            removed.append(self._row_to_memory(r))
+        conn.commit()
+        if mirror_session and removed:
+            state = self.load(session_id)
+            if category is None or category in {"profile", "fact", "preference"}:
+                state.profile = {k: v for k, v in state.profile.items() if k.casefold() in keep_norm}
+            if category is None or category == "math_var":
+                state.vars = {k: v for k, v in state.vars.items() if k.casefold() in keep_norm}
+            self.save_state(state)
+        return len(removed)
+
+    def decay_turn_memories(self, session_id: str) -> int:
+        """Expire turn-scoped assumptions and past-TTL memories after the turn finishes."""
+        conn = self._require_conn()
+        now = int(time.time())
+        rows = conn.execute(
+            """
+            SELECT id, category, key FROM memory_items
+            WHERE session_id = ? AND active = 1
+              AND (scope = 'turn' OR (expires_at IS NOT NULL AND expires_at <= ?))
+            """,
+            (session_id, now),
+        ).fetchall()
+        if not rows:
+            return 0
+        for r in rows:
+            conn.execute("UPDATE memory_items SET active = 0, updated_at = ? WHERE id = ?", (now, r["id"]))
+            if self._memory_fts_available:
+                conn.execute("DELETE FROM memory_fts WHERE item_id = ?", (r["id"],))
+        conn.commit()
+        # Clean mirrored temp vars if any.
+        temp_vars = {r["key"].casefold() for r in rows if r["category"] == "math_var"}
+        if temp_vars:
+            state = self.load(session_id)
+            state.vars = {k: v for k, v in state.vars.items() if k.casefold() not in temp_vars}
+            self.save_state(state)
+        return len(rows)
+
+    def get_discourse(self, session_id: str) -> DiscourseState:
+        conn = self._require_conn()
+        row = conn.execute(
+            "SELECT discourse FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if row is None or not row["discourse"]:
+            return DiscourseState()
+        try:
+            raw = json.loads(row["discourse"])
+        except (TypeError, ValueError):
+            return DiscourseState()
+        return DiscourseState.from_dict(raw)
+
+    def save_discourse(self, session_id: str, discourse: DiscourseState) -> None:
+        conn = self._require_conn()
+        now = int(time.time())
+        discourse.updated_at = now
+        payload = json.dumps(discourse.to_dict(), ensure_ascii=False)
+        existing = conn.execute(
+            "SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)
+        ).fetchone()
+        if existing is None:
+            conn.execute(
+                """
+                INSERT INTO sessions (session_id, last_entities, last_intent, topic, profile, vars, discourse, turn_count, updated_at)
+                VALUES (?, '[]', '', '[]', '{}', '{}', ?, 0, ?)
+                """,
+                (session_id, payload, now),
+            )
+        else:
+            conn.execute(
+                "UPDATE sessions SET discourse = ?, updated_at = ? WHERE session_id = ?",
+                (payload, now, session_id),
+            )
+        conn.commit()
 
     def prune(self, *, max_sessions: int = 200, max_age_days: int = 90) -> int:
         """Drop the oldest sessions beyond the cap or older than the age limit."""
@@ -704,5 +1142,11 @@ class SessionStore:
         ).fetchone()
         if has_fts is not None:
             conn.execute("DELETE FROM session_chunks_fts WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM memory_items WHERE session_id = ?", (session_id,))
+        has_mem_fts = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_fts'"
+        ).fetchone()
+        if has_mem_fts is not None:
+            conn.execute("DELETE FROM memory_fts WHERE session_id = ?", (session_id,))
         conn.execute("DELETE FROM sessions WHERE session_id = ?", (session_id,))
         conn.commit()
