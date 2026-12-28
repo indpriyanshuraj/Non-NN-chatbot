@@ -1,0 +1,19 @@
+{
+  "name": "Aira Assistant",
+  "shortName": "Aira",
+  "version": "1.26.0",
+  "description": "Aira is a frontend-only assistant: local maths, hashing, TOTP, AES, unit and chemistry tools, inline branches, inspectable memory, and a zero-training rule engine. No account, no server, nothing leaves your browser.",
+  "base": "",
+  "lang": "en",
+  "locale": "en-IN",
+  "themeColor": "#000000",
+  "backgroundColor": "#000000",
+  "display": "standalone",
+  "orientation": "any",
+  "frozen": {
+    "backupFormat": "aira-backup",
+    "debugNamespace": "AIRA",
+    "dbName": "aira-db",
+    "_why": "Storage and compatibility identifiers. These are stable from here on: renaming one orphans existing profiles, backups or passkeys, and the project has a no-migration rule. They were renamed once, before release, when the app became Aira \u2014 that was a deliberate one-time break, not a precedent. Display names may change freely; these may not."
+  }
+}

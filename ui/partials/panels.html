@@ -1,0 +1,22 @@
+<aside id="params" aria-label="Bot engine settings">
+  <header class="p-head"><b>⚙️ Bot engine</b><button type="button" id="btnCloseParams" class="icon-btn" aria-label="Close"></button></header>
+  <p class="p-sub">Rule engine parameters &mdash; like picking a model, but here you tune my patterns.</p>
+  <div class="p-presets">
+    <button type="button" class="chip" data-preset="precise">Precise</button>
+    <button type="button" class="chip" data-preset="balanced">Balanced</button>
+    <button type="button" class="chip" data-preset="chatty">Chatty</button>
+  </div>
+  <div id="paramSliders"></div>
+  <h2 class="p-sec">Behaviour</h2>
+  <div id="paramToggles"></div>
+  <p class="p-kb"><span id="kbStat"></span></p>
+  <p class="p-kb"><span id="learnStat"></span></p>
+  <p class="p-kb" style="opacity:.75;font-size:11.5px">Teach me: <code>learn: X is Y</code> &middot; <code>learn element: name Sym 74 183.84</code> &middot; memory <code>remember: &hellip;</code></p>
+  <button type="button" id="btnClearKB" class="btn danger" style="width:100%">Clear knowledge base</button>
+</aside>
+
+<div id="pwaBar" hidden></div>
+<div id="menu"></div>
+<div id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="lightbox" hidden></div>
+<input type="file" id="fileInput" multiple hidden>

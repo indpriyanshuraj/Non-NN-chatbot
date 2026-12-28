@@ -228,10 +228,15 @@ class Config:
             data_dir
             or os.environ.get("ASSISTANT_DATA_DIR", str(repo_root / "data" / "runtime"))
         )
-        resolved_web = Path(
-            web_dir
-            or os.environ.get("ASSISTANT_WEB_DIR", str(repo_root / "web"))
-        )
+        if web_dir is not None:
+            resolved_web = Path(web_dir)
+        elif os.environ.get("ASSISTANT_WEB_DIR"):
+            resolved_web = Path(os.environ["ASSISTANT_WEB_DIR"])
+        else:
+            # The Aira-based UI (ui/dist, built with `npm run build` in ui/) wins
+            # when it exists; otherwise fall back to the bundled web/ frontend.
+            built_ui = repo_root / "ui" / "dist"
+            resolved_web = built_ui if (built_ui / "index.html").is_file() else repo_root / "web"
         resolved_ua = os.environ.get("ASSISTANT_USER_AGENT", DEFAULT_USER_AGENT).strip()
         if not resolved_ua:
             resolved_ua = DEFAULT_USER_AGENT

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      # A root build, then a subpath build — the deployment shape must work too.
+      - name: Build (root)
+        run: npm run build
+      - name: Verify the emitted integrity manifest
+        run: npm run verify
+      - name: Validate the composed HTML
+        run: npm run lint:html
+      - name: Build (subpath, as GitHub Pages serves it)
+        run: BASE=/talvaar-chatbot npm run build
+      - name: Verify the subpath build is self-consistent
+        run: BASE=/talvaar-chatbot npm run verify
+      - name: Rebuild (root) for the test run
+        run: npm run build
+      - name: Tests (Vitest: engine in Node, UI in jsdom)
+        run: npm test
+      - name: Coverage report
+        run: npm run coverage
+        continue-on-error: true
+      # The two proofs jsdom cannot give: SRI actually refusing a tampered plugin,
+      # and the app booting with no 404s. Soft-gated while the Chrome path settles.
+      - name: Browser proof (soft)
+        continue-on-error: true
+        env:
+          PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+        run: npm run test:browser
+      - name: PWA proof (soft) — the guard, the worker, offline
+        continue-on-error: true
+        env:
+          PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+        run: npm run test:pwa
+      - name: Typecheck (advisory)
+        run: npm run typecheck
+        continue-on-error: true

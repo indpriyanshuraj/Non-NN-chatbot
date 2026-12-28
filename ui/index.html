@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="__APP_LOCALE__">
+<head>
+  <include src="head.html"></include>
+</head>
+<body>
+<!-- Phase I: visible by default, hidden the moment JS takes control. The inline script in
+     <head> adds `js` to <html> BEFORE first paint, so it never flickers for anyone with
+     scripts on, and still appears for anyone without. -->
+<div id="nojs" class="nojs">
+  <h2>Aira needs JavaScript</h2>
+  <p>Aira runs entirely in your browser — there is no server to fall back to, so with
+     scripts turned off there is nothing to run. Turn JavaScript on for this site and
+     reload, and everything will be here.</p>
+  <p class="nojs-note">Nothing is sent anywhere either way.</p>
+</div>
+<!-- The one place app-level messages live: an available update, the install offer, and
+     the first-visit suggestions. -->
+<div id="appBar" class="app-bar" role="status" aria-live="polite"></div>
+<div id="app">
+  <div id="overlay"></div>
+  <include src="sidebar.html"></include>
+  <include src="main.html"></include>
+</div>
+<include src="panels.html"></include>
+</body>
+</html>

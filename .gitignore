@@ -36,3 +36,7 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Aira-based UI build artifacts
+ui/node_modules/
+ui/dist/

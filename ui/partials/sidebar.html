@@ -1,0 +1,25 @@
+<aside id="sidebar" aria-label="Chats and scope">
+    <header class="sb-head">
+      <button type="button" id="profBtn" class="prof-chip" aria-label="Profile" data-hint="Profiles — switch, edit, lock, memory"></button>
+      <button type="button" id="btnCloseSb" class="icon-btn" aria-label="Close sidebar"></button>
+    </header>
+
+    <section class="sb-scope" aria-label="Workspace and project">
+      <button type="button" id="wsBtn" class="sc-btn" aria-label="Workspace" data-hint="Workspaces — each has its own knowledge, memory and instructions"></button>
+    </section>
+
+    <section class="sb-tools" aria-label="Search chats">
+      <div id="searchWrap">
+        <input id="searchChats" type="search" placeholder="Search chats…" autocomplete="off" aria-label="Search chats" data-i18n-attr="placeholder:nav.searchChats,aria-label:nav.searchChats">
+      </div>
+    </section>
+
+    <button type="button" id="btnNewChat" class="new-chat" data-hint="Start a new chat"><span id="ncIcon"></span><span data-i18n="nav.newChat">New chat</span></button>
+
+    <nav id="chatList" aria-label="Your chats"></nav>
+
+    <footer class="sb-foot">
+      <button type="button" id="btnOthers" class="btn ghost" style="width:100%;margin-bottom:6px" data-hint="Help, FAQ, privacy and the guided tour"><span id="helpIcon"></span>Help</button>
+      <button type="button" id="btnSettings" class="btn ghost" style="width:100%" data-hint="Upload limits, drafts, export / import, reset"><span id="setIcon"></span>Settings</button>
+    </footer>
+  </aside>

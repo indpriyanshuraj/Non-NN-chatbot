@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Aira logo">
+  <!-- Aira — privacy-first, offline-capable browser assistant -->
+  <!-- Mark: sword/dagger forming the letter T, lightning chat-spark accent -->
+  <defs>
+    <linearGradient id="accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8F73FF"/>
+      <stop offset="1" stop-color="#7C5CFF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- True-black OLED background -->
+  <rect width="512" height="512" fill="#000000"/>
+
+  <!-- Mark (scaled to fit above the wordmark) -->
+  <g transform="translate(256,218) scale(0.60) translate(-256,-260)">
+    <!-- pommel gem -->
+    <path d="M256 66 L282 92 L256 118 L230 92 Z" fill="url(#accent)"/>
+    <!-- crossguard / top bar of the T -->
+    <rect x="112" y="130" width="288" height="48" rx="24" fill="#FFFFFF"/>
+    <!-- blade / stem of the T -->
+    <polygon points="222,178 290,178 256,462" fill="#FFFFFF"/>
+    <!-- lightning chat-spark slashing out of the blade -->
+    <polygon points="288,189 242,269 258,269 249,331 297,255 281,255" fill="url(#accent)"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="256" y="404" text-anchor="middle"
+        font-family="'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+        font-size="58" font-weight="700" letter-spacing="10" fill="#FFFFFF">TALVAAR</text>
+  <text x="256" y="448" text-anchor="middle"
+        font-family="'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+        font-size="19" font-weight="500" letter-spacing="12" fill="#7C5CFF">TVAARBOT</text>
+</svg>

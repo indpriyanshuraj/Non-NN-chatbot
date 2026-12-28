@@ -1,0 +1,13 @@
+{
+  "extends": ["html-validate:recommended"],
+  "rules": {
+    "no-inline-style": "off",
+    "long-title": "off",
+    "attribute-empty-style": "off",
+    "attribute-boolean-style": "off",
+    "wcag/h30": "error",
+    "wcag/h32": "error",
+    "wcag/h63": "error",
+    "require-sri": "error"
+  }
+}
