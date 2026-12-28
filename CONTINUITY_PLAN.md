@@ -241,9 +241,10 @@ flowchart LR
   - Implemented [assistant/pipeline/source_detect.py](assistant/pipeline/source_detect.py) & [assistant/pipeline/continuity.py](assistant/pipeline/continuity.py) covering all 8 input topologies, `waiting_mode`, cancel/override rules, and the 4 `suggestions.py` chip handlers
   - Fixed `"My city is ..."` in [assistant/pipeline/understand.py](assistant/pipeline/understand.py)
   - Added [eval/continuity_dialogue.jsonl](eval/continuity_dialogue.jsonl) (42 multi-turn dialogues) and [tests/test_continuity_p0.py](tests/test_continuity_p0.py) (7/7 passing; `route_accuracy=0.981`, `p50=1.381 ms`)
-- [ ] **P1 — Emoji & Special-Symbol Semantic Layer**
-  - Implement `assistant/nlp/symbols.py` reusing `EMOJI_RE` from [texttools.py](assistant/tools/texttools.py)
-  - Surface `SymbolSignals` in [normalise.py](assistant/pipeline/normalise.py) (without stripping raw symbols/operators) and wire into `understand`, `pragmatics` (sarcasm/anger/humor), `maths` (Unicode operators), `source_detect` (`⏳`, `🛑`, `❌`), and `feedback_log` (`👍`, `👎`)
+- [x] **P1 — Emoji & Special-Symbol Semantic Layer**
+  - Implemented [assistant/nlp/symbols.py](assistant/nlp/symbols.py) reusing `EMOJI_RE` from [assistant/tools/texttools.py](assistant/tools/texttools.py) (emojis, emoticons, irony markers, wait/cancel cues, Unicode math/logic/arrow operators, currencies, units, `@`/`#`/`/`/`??` markers)
+  - Surfaced `SymbolSignals` in [assistant/pipeline/normalise.py](assistant/pipeline/normalise.py) (preserving raw text/symbols) and wired into [assistant/pipeline/engine.py](assistant/pipeline/engine.py), [assistant/pipeline/continuity.py](assistant/pipeline/continuity.py), [assistant/nonfact/pragmatics.py](assistant/nonfact/pragmatics.py), [assistant/tools/safe_expr.py](assistant/tools/safe_expr.py), and `discourse.last_user_feedback`
+  - Added [tests/test_symbols_p1.py](tests/test_symbols_p1.py) (4/4 passing)
 - [ ] **P2 — Bounded Re-Entrant Back-Routing Engine**
   - Refactor [engine.py](assistant/pipeline/engine.py) into a bounded loop (`max_hops=3`, `visited_routes`, `deadline_ms`, `back_route` trace events)
   - Support `understand → understand` (pending merge), `understand/route → plan` (compound sub-task split forwarding `attachments` & live `on_trace`), `execute → route/plan`, `verify → plan` (escalation ladder), and `verify → understand` (one safe re-resolution)

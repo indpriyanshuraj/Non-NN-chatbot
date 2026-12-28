@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nlp.stemmer import tokenize_for_language
+from assistant.nlp.symbols import extract_symbols
+from assistant.types import SymbolSignals
 
 _CONTRACTIONS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bcan't\b", re.IGNORECASE), "cannot"),
@@ -50,10 +52,12 @@ class NormalisedInput:
     is_empty: bool
     is_too_long: bool
     spell_changes: list[tuple[str, str]] = field(default_factory=list)
+    symbols: SymbolSignals = field(default_factory=SymbolSignals)
 
 
 def normalise(raw_text: str, *, long_word_threshold: int = 500) -> NormalisedInput:
     raw = raw_text if isinstance(raw_text, str) else ""
+    symbols = extract_symbols(raw)
     stripped = unicodedata.normalize("NFKC", raw).strip()
     if not stripped:
         return NormalisedInput(
@@ -64,6 +68,7 @@ def normalise(raw_text: str, *, long_word_threshold: int = 500) -> NormalisedInp
             word_count=0,
             is_empty=True,
             is_too_long=False,
+            symbols=symbols,
         )
 
     expanded = stripped
@@ -83,6 +88,7 @@ def normalise(raw_text: str, *, long_word_threshold: int = 500) -> NormalisedInp
         word_count=word_count,
         is_empty=word_count == 0,
         is_too_long=word_count > long_word_threshold,
+        symbols=symbols,
     )
 
 
@@ -107,4 +113,5 @@ def apply_spell_correction(norm: NormalisedInput, language: str) -> NormalisedIn
         is_empty=norm.is_empty,
         is_too_long=norm.is_too_long,
         spell_changes=changes,
+        symbols=norm.symbols,
     )

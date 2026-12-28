@@ -144,7 +144,9 @@ def _find_matching_colon(s: str, start: int) -> int:
 
 
 def _preprocess_expr(raw: str) -> str:
-    s = raw.strip().replace(",", "").replace("×", "*").replace("÷", "/").replace("−", "-")
+    from assistant.nlp.symbols import normalize_math_symbols
+
+    s = normalize_math_symbols(raw.strip().replace(",", ""))
     # Strip trailing standalone question mark (not C ternary).
     if s.endswith("?") and ":" not in s:
         s = s[:-1].strip()

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import re
+from assistant.nlp.symbols import extract_symbols
+
 from dataclasses import dataclass
+
 
 # Expanded NRC/WordNet-Affect-style emotion & effort lexicon.
 _POSITIVE_LEX = frozenset(
@@ -99,6 +102,26 @@ def analyze_pragmatics(text: str) -> PragmaticReading:
     qty = len(_TIME_QTY_RE.findall(raw))
     phrase_hit = _SARCASM_PHRASE_RE.search(raw)
     hyper_hit = _HYPERBOLE_RE.search(raw)
+    sym = extract_symbols(raw)
+    emoji_irony = sym.reaction in {"sarcasm", "anger", "reject"}
+    star_praise = bool(re.search(r"\b(?:5|five|10|ten)\s*(?:stars?|/5|/10)\b", low))
+
+    # Emoji/emoticon irony: positive words or "5 stars" paired with 😡 / 🙄 / 👎 / 🙃.
+    if emoji_irony and (pos or star_praise or sym.reaction == "sarcasm"):
+        cue_em = next((e.char for e in sym.emojis if e.category in {"sarcasm", "anger", "reject"}), sym.reaction or "emoji")
+        return PragmaticReading(
+            cue="sarcasm_emoji",
+            positive_hits=pos,
+            negative_hits=neg,
+            effort_hits=eff,
+            break_hits=brk,
+            quantity_hits=qty,
+            confidence=0.88,
+            response=(
+                f"I noticed an irony/frustration cue (`{cue_em}`) alongside positive wording — "
+                "it sounds like something actually fell short. Tell me what went wrong and I'll help fix or compare options."
+            ),
+        )
 
     # Disproportion rule (build-plan §11.3): effort + break (+ quantities/time).
     short_dur_hit = re.search(

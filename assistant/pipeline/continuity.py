@@ -314,6 +314,58 @@ def handle_inline_summary(payload: str, *, auto_bound: bool = False) -> tuple[st
     return f"{body}\n\n*(summary · local inline text, {words} words){note}*", 0.91
 
 
+def handle_symbol_reaction(
+    symbols: Any,
+    discourse: DiscourseState,
+) -> tuple[str, str, float] | None:
+    """Handle standalone emoji/emoticon/punctuation turns and record feedback polarity."""
+    reaction = getattr(symbols, "reaction", None)
+    is_sym_only = bool(getattr(symbols, "is_symbol_only", False))
+    if not is_sym_only or not reaction:
+        return None
+
+    if reaction in {"confirm", "thanks", "humor", "emphasis"}:
+        discourse.last_user_feedback = "positive"
+        if reaction == "confirm":
+            return ("Glad that helped! Let me know what you'd like to do next.", "social", 0.94)
+        if reaction == "thanks":
+            return ("You're welcome! Happy to help anytime.", "social", 0.94)
+        if reaction == "humor":
+            return ("Glad you enjoyed that! Want another joke or something else?", "social", 0.92)
+        return ("Thanks! Ready whenever you want to explore further.", "social", 0.92)
+
+    if reaction == "reject":
+        discourse.last_user_feedback = "negative"
+        return (
+            "Got it — looks like that missed the mark. Tell me what was wrong or what aspect you want (e.g. simpler explanation, steps, or a different source) and I'll try again.",
+            "pragmatic",
+            0.90,
+        )
+    if reaction == "anger":
+        discourse.last_user_feedback = "negative"
+        return (
+            "That looks frustrating — sorry if something broke or missed what you needed. Tell me the concrete issue and I'll help solve it directly.",
+            "pragmatic",
+            0.90,
+        )
+    if reaction == "sadness":
+        discourse.last_user_feedback = "negative"
+        return (
+            "I hear you — sorry things feel rough right now. Let me know if there's something practical I can help with.",
+            "pragmatic",
+            0.88,
+        )
+    if reaction in {"thinking", "question"}:
+        if discourse.active_topic and discourse.active_topic.topic:
+            return (
+                f"Want me to clarify my last reply about **{discourse.active_topic.topic}**? You can ask me to *explain that more simply*, *walk through the steps*, or *show sources*.",
+                "social",
+                0.88,
+            )
+        return ("What would you like me to clarify or look up?", "ambiguous", 0.85)
+    return None
+
+
 def update_discourse_after_turn(
     discourse: DiscourseState,
     *,

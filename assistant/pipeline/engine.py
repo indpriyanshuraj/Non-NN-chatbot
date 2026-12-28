@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Awaitable, Callable
 
 from assistant.config import Config
 from assistant.nlp.length_control import compute_length_spec
 from assistant.nlp.slots import split_multi_questions
+from assistant.nlp.symbols import extract_symbols, normalize_math_symbols
 from assistant.pipeline.continuity import (
     handle_chip_followup,
     handle_inline_aspect,
     handle_inline_summary,
     handle_memory_op,
+    handle_symbol_reaction,
     handle_wait_or_cancel,
     update_discourse_after_turn,
 )
@@ -78,10 +81,12 @@ class PipelineEngine:
                 session=session_peek,
                 discourse=disc_peek,
             )
+            sym_peek = extract_symbols(request.text)
             if (
                 sd_peek.pending_action in {"none", "pause"}
                 and not sd_peek.chip_action
                 and sd_peek.input_topology == "plain_query"
+                and not sym_peek.is_symbol_only
                 and not parse_memory_ops(request.text, session_peek)
             ):
                 sub_questions = split_multi_questions(request.text, max_parts=5)
@@ -194,8 +199,15 @@ class PipelineEngine:
             if request.text.strip()
             else []
         )
+        sym_signals = extract_symbols(request.text)
+        # Keep passive emoji feedback even on mixed text+emoji turns.
+        if sym_signals.reaction in {"confirm", "thanks", "humor", "emphasis"}:
+            discourse.last_user_feedback = "positive"
+        elif sym_signals.reaction in {"reject", "anger", "sarcasm"}:
+            discourse.last_user_feedback = "negative"
         ir = TurnIR(
             raw_text=request.text,
+            symbols=sym_signals,
             source_bindings=list(sd.source_bindings),
             input_topology=sd.input_topology,
             aspect=aspect,
@@ -319,6 +331,41 @@ class PipelineEngine:
                 persist_discourse_update=False,
             )
 
+        # P1 Shortcut: standalone emoji/emoticon/symbol-only turns (never fall through to empty/unknown).
+        if not request.attachments and sym_signals.is_symbol_only:
+            sym_res = handle_symbol_reaction(sym_signals, discourse)
+            if sym_res is not None:
+                self.session_store.save_discourse(request.session_id, discourse)
+                return await finish_shortcut(
+                    sym_res[0],
+                    sym_res[1],
+                    sym_res[2],
+                    source_tag="symbol_layer",
+                    decision_tag=f"symbol_{sym_signals.reaction}",
+                    primary_kind=f"symbol_{sym_signals.reaction}",
+                    persist_discourse_update=False,
+                )
+
+        # P1 Shortcut: emoji/emoticon irony ("Great 😡", "5 stars 🙄") routed to pragmatics cleanly.
+        if (
+            not request.attachments
+            and sym_signals.reaction in {"sarcasm", "anger", "reject"}
+            and len(request.text.split()) <= 18
+            and sd.input_topology == "plain_query"
+        ):
+            from assistant.nonfact.pragmatics import analyze_pragmatics
+
+            prag = analyze_pragmatics(request.text)
+            if prag.cue == "sarcasm_emoji":
+                return await finish_shortcut(
+                    prag.response,
+                    "pragmatic",
+                    prag.confidence,
+                    source_tag="pragmatic_layer+symbols",
+                    decision_tag="sarcasm_emoji",
+                    primary_kind="pragmatic",
+                )
+
         # P0 Shortcut 2: 4 previously unwired suggestions.py chip handlers.
         if sd.chip_action:
             reply_txt, chip_cites, rc, conf = handle_chip_followup(sd.chip_action, discourse, session)
@@ -441,12 +488,19 @@ class PipelineEngine:
                 primary_kind="inline_summary",
             )
 
+        # Normalize Unicode math operators cleanly for pure math turns while keeping raw text intact.
+        if sym_signals.operators and re.search(r"\d", effective_input):
+            cand_math = normalize_math_symbols(effective_input)
+            if not re.search(r"\b(?:what is the|who|when|where|explain|write|summarize)\b", effective_input, re.IGNORECASE):
+                effective_input = cand_math
+
         # 1. normalise
         t0 = time.perf_counter()
         norm = normalise(effective_input, long_word_threshold=self.config.long_input_word_threshold)
         ir.clean_text = norm.cleaned
         ir.sentences = list(norm.sentences)
         ir.tokens = list(norm.tokens)
+        ir.symbols = sym_signals
         await emit(
             TraceEvent(
                 stage="normalise",
@@ -457,6 +511,7 @@ class PipelineEngine:
                     "sentence_count": len(norm.sentences),
                     "tokens_preview": norm.tokens[:12],
                     "input_topology": ir.input_topology,
+                    "symbols": sym_signals.to_dict(),
                 },
                 elapsed_ms=(time.perf_counter() - t0) * 1000.0,
             )
