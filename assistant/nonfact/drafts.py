@@ -85,17 +85,25 @@ def extract_email_headers(raw_text: str) -> dict[str, Any]:
         if m_to_nat:
             out["to"] = parse_recipient_list(m_to_nat.group(1))
 
-    m_cc = re.search(r"\bcc\s*[:=]?\s*(.+?)(?=\s+(?:bcc|to|from|subject|reply[\s\-]?to|about|regarding|with|without|tone|in\s+\d+)\b|[;\n]|$)", raw_text, re.IGNORECASE)
-    if m_cc and not re.search(r"\b(?:include|with|add)\s+(?:a\s+)?cc\s*$", m_cc.group(0), re.IGNORECASE):
-        cand = m_cc.group(1).strip()
-        if cand and cand.casefold() not in {"a", "field", "line", "section"}:
-            out["cc"] = parse_recipient_list(cand)
+    m_cc_pre = re.search(r"\b(?:add|put|include|copy)\s+([^,;\n]+?)\s+(?:in|to|on)\s+cc\b", raw_text, re.IGNORECASE)
+    if m_cc_pre:
+        out["cc"] = parse_recipient_list(m_cc_pre.group(1))
+    else:
+        m_cc = re.search(r"\bcc\s*[:=]?\s*(?!in\b|and\b|or\b)(.+?)(?=\s+(?:bcc|to|from|subject|reply[\s\-]?to|about|regarding|with|without|tone|in\s+\d+)\b|[;\n]|$)", raw_text, re.IGNORECASE)
+        if m_cc and not re.search(r"\b(?:include|with|add)\s+(?:a\s+)?cc\s*$", m_cc.group(0), re.IGNORECASE):
+            cand = m_cc.group(1).strip()
+            if cand and cand.casefold() not in {"a", "field", "line", "section"}:
+                out["cc"] = parse_recipient_list(cand)
 
-    m_bcc = re.search(r"\bbcc\s*[:=]?\s*(.+?)(?=\s+(?:cc|to|from|subject|reply[\s\-]?to|about|regarding|with|without|tone|in\s+\d+)\b|[;\n]|$)", raw_text, re.IGNORECASE)
-    if m_bcc:
-        cand = m_bcc.group(1).strip()
-        if cand and cand.casefold() not in {"a", "field", "line", "section"}:
-            out["bcc"] = parse_recipient_list(cand)
+    m_bcc_pre = re.search(r"\b(?:add|put|include|copy)\s+([^,;\n]+?)\s+(?:in|to|on)\s+bcc\b", raw_text, re.IGNORECASE)
+    if m_bcc_pre:
+        out["bcc"] = parse_recipient_list(m_bcc_pre.group(1))
+    else:
+        m_bcc = re.search(r"\bbcc\s*[:=]?\s*(?!in\b|and\b|or\b)(.+?)(?=\s+(?:cc|to|from|subject|reply[\s\-]?to|about|regarding|with|without|tone|in\s+\d+)\b|[;\n]|$)", raw_text, re.IGNORECASE)
+        if m_bcc:
+            cand = m_bcc.group(1).strip()
+            if cand and cand.casefold() not in {"a", "field", "line", "section"}:
+                out["bcc"] = parse_recipient_list(cand)
 
     m_rt = re.search(r"\breply[\s\-]?to\s*[:=]\s*([^\s,;\n]+)", raw_text, re.IGNORECASE)
     if m_rt:
@@ -108,6 +116,21 @@ def extract_email_headers(raw_text: str) -> dict[str, Any]:
     m_subj = re.search(r"\bsubject\s*:\s*([^,;\n]+?)(?=\s+(?:to|cc|bcc|from|with|without|tone)\s*:|\s+(?:about|regarding)\s+|[,;\n]|$)", raw_text, re.IGNORECASE)
     if m_subj:
         out["subject"] = m_subj.group(1).strip(" .,;")
+
+    # Linear-Chain CRF fallback (Phase B) when regex misses recipients on unusual phrasings.
+    if (not out["to"] or not out["cc"] or not out["bcc"]) and re.search(r"@|\b(?:cc|bcc|email|mail|sms|message)\b", raw_text, re.IGNORECASE):
+        try:
+            from assistant.nlp.crf_slots import get_crf_slot_tagger
+
+            for sp in get_crf_slot_tagger().extract_spans(raw_text):
+                if sp.label == "RECIP" and not out["to"]:
+                    out["to"].extend(parse_recipient_list(sp.text))
+                elif sp.label == "CC" and not out["cc"]:
+                    out["cc"].extend(parse_recipient_list(sp.text))
+                elif sp.label == "BCC" and not out["bcc"]:
+                    out["bcc"].extend(parse_recipient_list(sp.text))
+        except Exception:
+            pass
     return out
 
 
@@ -487,6 +510,26 @@ def detect_draft_revision(text: str, draft: DraftArtifact | None) -> DraftRevisi
         return DraftRevisionOp(op="revise_length", values=[], target_words=int(m_len.group(1)))
     if re.match(r"^\s*(?:make\s+it\s+(?:shorter|brief|concise)|shorten\s+it)\s*[.!]*$", raw, re.IGNORECASE):
         return DraftRevisionOp(op="revise_length", values=[], target_words=70)
+
+    # 8. Multi-draft inspection, diffing & version restore ("list drafts", "diff drafts", "restore draft v1")
+    if re.match(r"^\s*(?:list|show)\s+(?:all\s+)?(?:my\s+)?drafts?\s*[?.!]*$", raw, re.IGNORECASE):
+        return DraftRevisionOp(op="list_drafts", values=[])
+    m_diff = re.match(
+        r"^\s*(?:diff|compare)\s+(?:drafts?|versions?)(?:\s+(v\d+)\s+(?:and|vs\.?|with)\s+(v\d+))?\s*[?.!]*$",
+        raw,
+        re.IGNORECASE,
+    )
+    if m_diff:
+        vals = [g.lower() for g in m_diff.groups() if g]
+        return DraftRevisionOp(op="diff_drafts", values=vals)
+    m_rest = re.match(
+        r"^\s*(?:restore|switch\s+to|revert\s+to)\s+(?:the\s+)?(?:(previous|last)\s+draft|draft\s+(v\d+))\s*[?.!]*$",
+        raw,
+        re.IGNORECASE,
+    )
+    if m_rest:
+        ver = "" if m_rest.group(1) else m_rest.group(2).lower()
+        return DraftRevisionOp(op="restore_draft", values=[ver] if ver else [])
 
     return None
 

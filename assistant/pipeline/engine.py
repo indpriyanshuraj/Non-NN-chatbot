@@ -581,8 +581,91 @@ class PipelineEngine:
                         model=model_profile.id,
                         suggestions=regen.suggestions,
                     )
+                if draft_op.op == "list_drafts":
+                    if not discourse.draft_history and discourse.active_draft is not None:
+                        discourse.draft_history[f"v{discourse.active_draft.version}"] = discourse.active_draft
+                    rows_md = [
+                        f"- **`{k}`** — {v.kind.replace('_', ' ')} · `{v.subject}` (tone: `{v.tone}`)"
+                        + (" *(active)*" if discourse.active_draft and v.version == discourse.active_draft.version else "")
+                        for k, v in discourse.draft_history.items()
+                    ]
+                    reply_list = "### Saved Draft Versions\n\n" + ("\n".join(rows_md) if rows_md else "*No saved drafts yet.*")
+                    return await finish_shortcut(
+                        reply_list,
+                        "composition",
+                        0.95,
+                        source_tag="draft_history",
+                        decision_tag="draft_list",
+                        primary_kind="draft_list",
+                        persist_discourse_update=False,
+                    )
+                if draft_op.op == "diff_drafts":
+                    from assistant.nonfact.coherence import diff_drafts
+
+                    keys = list(discourse.draft_history.keys())
+                    if len(draft_op.values) >= 2 and all(v in discourse.draft_history for v in draft_op.values[:2]):
+                        ka, kb = draft_op.values[0], draft_op.values[1]
+                    elif len(keys) >= 2:
+                        ka, kb = keys[-2], keys[-1]
+                    else:
+                        return await finish_shortcut(
+                            "Need at least two saved draft versions to compare — make an edit first (e.g. `add ... in cc` or `change subject to ...`).",
+                            "composition",
+                            0.80,
+                            source_tag="draft_history",
+                            decision_tag="draft_diff",
+                            primary_kind="draft_diff",
+                            persist_discourse_update=False,
+                        )
+                    diff_md = f"### Draft Diff (`{ka}` → `{kb}`)\n\n" + diff_drafts(
+                        discourse.draft_history[ka],
+                        discourse.draft_history[kb],
+                        label_a=ka,
+                        label_b=kb,
+                    )
+                    return await finish_shortcut(
+                        diff_md,
+                        "composition",
+                        0.94,
+                        source_tag="draft_history",
+                        decision_tag="draft_diff",
+                        primary_kind="draft_diff",
+                        persist_discourse_update=False,
+                    )
+                if draft_op.op == "restore_draft":
+                    keys = list(discourse.draft_history.keys())
+                    target_k = draft_op.values[0] if draft_op.values else (keys[-2] if len(keys) >= 2 else "")
+                    if not target_k or target_k not in discourse.draft_history:
+                        return await finish_shortcut(
+                            f"Could not find draft `{target_k or 'previous'}`. Available: {', '.join(f'`{k}`' for k in keys) or 'none'}.",
+                            "composition",
+                            0.72,
+                            source_tag="draft_history",
+                            decision_tag="draft_restore_miss",
+                            primary_kind="draft_restore",
+                            persist_discourse_update=False,
+                        )
+                    restored = discourse.draft_history[target_k]
+                    discourse.active_draft = restored
+                    self.session_store.save_discourse(request.session_id, discourse)
+                    return await finish_shortcut(
+                        f"{render_draft(restored)}\n\n*(restored draft `{target_k}`)*",
+                        "composition",
+                        0.94,
+                        source_tag="draft_history",
+                        decision_tag="draft_restore",
+                        primary_kind="draft_restore",
+                        persist_discourse_update=False,
+                    )
                 updated_draft, rev_note = apply_draft_revision(discourse.active_draft, draft_op)
+                # Ensure v1 is archived before overwriting active_draft with v2+.
+                prev_k = f"v{discourse.active_draft.version}"
+                if prev_k not in discourse.draft_history:
+                    discourse.draft_history[prev_k] = discourse.active_draft
                 discourse.active_draft = updated_draft
+                discourse.draft_history[f"v{updated_draft.version}"] = updated_draft
+                while len(discourse.draft_history) > 4:
+                    discourse.draft_history.pop(next(iter(discourse.draft_history)), None)
                 self.session_store.save_discourse(request.session_id, discourse)
                 rendered_draft = render_draft(updated_draft)
                 meta = f"*(draft v{updated_draft.version} · {rev_note} · tone: {updated_draft.tone})*"
@@ -1589,6 +1672,86 @@ class PipelineEngine:
         # Re-read discourse so creative keys persisted during execute_plan are never clobbered.
         turn_id = session.turns[-1].turn_id if session.turns else ""
         latest_disc.last_answer_status = verification.answer_status
+
+        # Phase C: Live 2-slice DBN, factored POMDP belief update, ToolBudgetMDP telemetry,
+        # and narrow 1D scalar Kalman smoothing for explicit user word-count targets.
+        from assistant.pipeline.dialogue_bayes import (
+            Dialogue2TBN,
+            DialoguePOMDP,
+            ScalarKalmanFilter,
+            ToolBudgetMDP,
+        )
+
+        bs = dict(latest_disc.bayes_state or {})
+        dbn_prev = bs.get("dbn") or {}
+        dbn = Dialogue2TBN(
+            topic_continuity=float(dbn_prev.get("topic_continuity", 0.5)),
+            draft_active=float(dbn_prev.get("draft_active", 0.0)),
+            user_frustration=float(dbn_prev.get("user_frustration", 0.05)),
+            pending_mode=float(dbn_prev.get("pending_mode", 0.0)),
+        )
+        dbn_out = dbn.step(
+            has_topic_overlap=bool(latest_disc.active_topic and latest_disc.active_topic.topic and latest_disc.active_topic.topic.casefold() in norm.raw.casefold()),
+            is_draft_turn=(effective_route == "composition"),
+            is_draft_revision=str(primary_kind or "").startswith("draft_"),
+            negative_signal=(latest_disc.last_user_feedback == "negative"),
+            positive_signal=(latest_disc.last_user_feedback == "positive"),
+            waiting_signal=(latest_disc.pending is not None),
+            pending_fulfilled=(ir.pending_action == "bind"),
+        )
+        pomdp_prev = bs.get("pomdp")
+        pomdp = DialoguePOMDP(belief=dict(pomdp_prev)) if isinstance(pomdp_prev, dict) and pomdp_prev else DialoguePOMDP()
+        lik = {
+            "answer_direct": 0.85 if verification.passed and effective_route not in {"composition", "ambiguous", "files"} else 0.15,
+            "revise_draft": 0.85 if (effective_route == "composition" or dbn_out["draft_active"] > 0.65) else 0.10,
+            "clarify_meaning": 0.85 if effective_route == "ambiguous" else 0.08,
+            "wait_for_source": 0.90 if latest_disc.pending is not None else 0.05,
+            "use_file": 0.90 if effective_route == "files" else 0.08,
+            "abstain": 0.85 if verification.confidence < 0.4 else 0.08,
+        }
+        pomdp_belief = pomdp.update(lik)
+        pomdp_act, pomdp_ev, _ = pomdp.choose_action()
+
+        kf_prev = bs.get("kalman_length") or {}
+        kf = ScalarKalmanFilter(
+            estimate=float(kf_prev.get("estimate", 180.0)),
+            variance=float(kf_prev.get("variance", 2500.0)),
+        )
+        if ls_req.mode != "auto" and ls_req.whole_max_words > 0:
+            est_len, sd_len = kf.update(float(ls_req.whole_max_words))
+        else:
+            est_len, sd_len = round(kf.estimate, 2), round(kf.variance ** 0.5, 2)
+
+        mdp_tool = ToolBudgetMDP.select_tool(
+            remaining_hops=max(0, 3 - len(ir.control.history)),
+            remaining_ms=max(0.0, float(self.config.request_deadline_ms) - total_ms),
+            has_files=bool(request.attachments or persisted_names),
+            offline_only=model_profile.offline_only,
+            aspect_query=(aspect.primary != "overview"),
+            local_hit_confidence=verification.confidence if citations else 0.0,
+        )
+        latest_disc.bayes_state = {
+            "dbn": dbn_out,
+            "pomdp": {k: round(v, 4) for k, v in pomdp_belief.items()},
+            "pomdp_action": pomdp_act,
+            "pomdp_ev": pomdp_ev,
+            "mdp_next_tool": mdp_tool,
+            "kalman_length": {"estimate": est_len, "variance": round(kf.variance, 2), "sd": sd_len},
+        }
+        # Attach Bayes telemetry to the existing `format` stage event to preserve the 9-stage trace invariant.
+        bayes_ev = {
+            "dbn": dbn_out,
+            "pomdp_action": pomdp_act,
+            "pomdp_ev": pomdp_ev,
+            "mdp_next_tool": mdp_tool,
+            "preferred_length_est": est_len,
+            "preferred_length_sd": sd_len,
+        }
+        for ev in reversed(trace):
+            if ev.stage == "format":
+                ev.evidence["dialogue_bayes"] = bayes_ev
+                break
+
         updated_disc = update_discourse_after_turn(
             latest_disc,
             ir=ir,

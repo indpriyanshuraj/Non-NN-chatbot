@@ -1,0 +1,16 @@
+{
+  "status": "proposed_for_human_review",
+  "source": "eval/retrieval_fixture.json",
+  "triple_count": 13,
+  "note": "Auto-proposed Horn clauses; NOT promoted to runtime SymbolicEngine without human approval.",
+  "proposed_rules": [
+    {
+      "metarule": "inverse",
+      "head_rel": "located_in",
+      "body": "contains(Y, X)",
+      "support": 3,
+      "total_body": 3,
+      "precision": 1.0
+    }
+  ]
+}

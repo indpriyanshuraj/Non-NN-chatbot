@@ -1122,7 +1122,12 @@ async def _run_single_task(
                 from assistant.types import DraftArtifact
 
                 disc = session_store.get_discourse(session.session_id)
-                disc.active_draft = DraftArtifact.from_dict(comp_val["draft"])
+                new_draft = DraftArtifact.from_dict(comp_val["draft"])
+                disc.active_draft = new_draft
+                disc.draft_history[f"v{new_draft.version}"] = new_draft
+                if len(disc.draft_history) > 4:
+                    oldest_k = next(iter(disc.draft_history))
+                    disc.draft_history.pop(oldest_k, None)
                 session_store.save_discourse(session.session_id, disc)
             except Exception:
                 pass

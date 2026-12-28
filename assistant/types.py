@@ -584,6 +584,8 @@ class DiscourseState:
     last_route: str = ""
     last_answer_status: str = ""
     active_draft: DraftArtifact | None = None
+    draft_history: dict[str, DraftArtifact] = field(default_factory=dict)
+    bayes_state: dict[str, Any] = field(default_factory=dict)
     recent_names: list[str] = field(default_factory=list)
     updated_at: int = 0
 
@@ -601,6 +603,10 @@ class DiscourseState:
             "last_route": self.last_route,
             "last_answer_status": self.last_answer_status,
             "active_draft": self.active_draft.to_dict() if self.active_draft else None,
+            "draft_history": {
+                k: v.to_dict() for k, v in list(self.draft_history.items())[-4:]
+            },
+            "bayes_state": dict(self.bayes_state),
             "recent_names": list(self.recent_names[-24:]),
             "updated_at": self.updated_at,
         }
@@ -612,6 +618,8 @@ class DiscourseState:
         active_raw = data.get("active_topic")
         pend_raw = data.get("pending")
         draft_raw = data.get("active_draft")
+        hist_raw = data.get("draft_history") or {}
+        bayes_raw = data.get("bayes_state")
         return cls(
             active_topic=TopicFrame.from_dict(active_raw) if isinstance(active_raw, dict) else None,
             topic_stack=[
@@ -633,6 +641,12 @@ class DiscourseState:
             last_route=str(data.get("last_route") or ""),
             last_answer_status=str(data.get("last_answer_status") or ""),
             active_draft=DraftArtifact.from_dict(draft_raw) if isinstance(draft_raw, dict) else None,
+            draft_history={
+                str(k): DraftArtifact.from_dict(v)
+                for k, v in list(hist_raw.items())[-4:]
+                if isinstance(v, dict)
+            } if isinstance(hist_raw, dict) else {},
+            bayes_state=dict(bayes_raw) if isinstance(bayes_raw, dict) else {},
             recent_names=[str(x) for x in (data.get("recent_names") or [])][-24:],
             updated_at=int(data.get("updated_at") or 0),
         )

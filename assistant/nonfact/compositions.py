@@ -364,10 +364,19 @@ def _expand_to_target(
 
     rng = _rnd.Random(f"{kind}:{topic}:{len(paragraphs)}")
     out = list(paragraphs)
+    from assistant.nonfact.coherence import rank_by_coherence
+
     while cur_words + 14 < target_words:
+        # Gently boost entity-grid coherence with the preceding paragraph alongside LM fluency!
+        ordered_cands = cands
+        if out:
+            fresh_pool = [(cid, txt) for cid, txt in cands if cid not in used_ids]
+            if len(fresh_pool) >= 2:
+                coh_map = dict(rank_by_coherence(out[-1], [txt for _, txt in fresh_pool]))
+                ordered_cands = sorted(fresh_pool, key=lambda kv: -coh_map.get(kv[1], 0.0))
         if ranker is not None:
             pick = ranker.pick_best(
-                cands,
+                ordered_cands,
                 used_ids=used_ids,
                 used_tokens=used_tokens,
                 used_bigrams=used_bigrams,
