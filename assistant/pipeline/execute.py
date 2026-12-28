@@ -463,6 +463,47 @@ async def _execute_factoid(
                 ],
             )
 
+    # 5. Keyless API catalogue fallback (mods, papers, books, packages, ...).
+    from assistant.sources.keyless import detect_category
+
+    keyless_category = detect_category(raw_query)
+    if keyless_category is not None and sources.keyless is not None:
+        try:
+            found = await sources.keyless.lookup(keyless_category, subject or raw_query)
+        except SourceError:
+            found = None
+        if found and found.get("items"):
+            items = found["items"][:3]
+            top = items[0]
+            lines = []
+            for it in items:
+                title = str(it.get("title") or "").strip()
+                text = str(it.get("text") or "").strip()
+                lines.append(f"**{title}** — {text}" if title and text else (title or text))
+            summary = " · ".join(line for line in lines if line)[:900]
+            return TaskResult(
+                task_id=task_id,
+                value={
+                    "kind": "factoid_wiki",
+                    "title": str(top.get("title") or keyless_category),
+                    "summary": summary,
+                    "description": "",
+                    "stale": False,
+                    "injection_flagged": False,
+                    "conflicts": conflicts,
+                },
+                confidence=0.6,
+                source="keyless:" + str(found.get("source") or ""),
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[
+                    Citation(
+                        source=str(found.get("source") or "keyless"),
+                        title=str(top.get("title") or keyless_category),
+                        url=str(top.get("url") or ""),
+                    )
+                ],
+            )
+
     elapsed = (time.perf_counter() - started) * 1000.0
     if had_source_error:
         return TaskResult(

@@ -135,6 +135,7 @@ no SSE): `initialize`, `notifications/initialized`, `ping`, `tools/list` and
 | `joke` | — |
 | `weather` | `place`, `day_offset` |
 | `time` | — |
+| `lookup` | `category`, `query`, `limit` (keyless APIs: paper, mod, fact, quote, book, dictionary, package, anime, country, chemical) |
 
 
 ## Typing and native speedups
@@ -146,3 +147,27 @@ no SSE): `initialize`, `notifications/initialized`, `ping`, `tools/list` and
   when mypyc, setuptools and a C compiler are present (falls back to clang).
 - `assistant/uvloop_setup.py` swaps in uvloop when installed; set
   `ASSISTANT_UVLOOP=0` to keep the default asyncio loop.
+
+
+## Keyless APIs
+
+`assistant/sources/keyless.py` is a declarative catalogue of free, keyless JSON
+APIs with a per-category fallback chain. One `ApiEntry(...)` line adds an API;
+the MCP `lookup` tool, its JSON Schema enum and the factoid fallback all read
+the catalogue, so nothing is wired by hand.
+
+| Category | Fallback order |
+|---|---|
+| paper | Semantic Scholar → OpenAlex → Crossref |
+| mod | Modrinth |
+| fact | uselessfacts → catfact |
+| quote | zenquotes |
+| book | Gutendex |
+| dictionary | dictionaryapi.dev |
+| package | npm → PyPI |
+| anime | Jikan |
+| country | REST Countries |
+| chemical | PubChem |
+
+An entry may carry `sunset=date(...)`; past that date it is skipped. The client
+remembers which provider answered last per category and tries it first.

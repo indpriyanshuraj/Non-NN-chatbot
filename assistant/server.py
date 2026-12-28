@@ -31,6 +31,7 @@ from assistant.pipeline.engine import PipelineEngine
 from assistant.sources.base import HttpSourceClient
 from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
+from assistant.sources.keyless import KeylessClient
 from assistant.sources.reference import (
     DuckDuckGoClient,
     JokeClient,
@@ -138,6 +139,7 @@ class AssistantApp:
                 crossref=CrossrefClient(self.http_client),
                 open_library=OpenLibraryClient(self.http_client),
                 duckduckgo=DuckDuckGoClient(self.http_client),
+                keyless=KeylessClient(self.http_client),
             )
         self.engine = PipelineEngine(
             config, self.sessions, sources=self.sources, cache=self.cache
@@ -534,6 +536,7 @@ class AssistantApp:
                     "joke",
                     "weather",
                     "time",
+                    "lookup",
                 ],
             },
             "streaming": {

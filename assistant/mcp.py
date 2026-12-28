@@ -12,6 +12,7 @@ import datetime as dt
 from typing import Any
 
 from assistant import __version__
+from assistant.sources.keyless import category_names, categories
 from assistant.sources.reference import NEWS_FEEDS
 from assistant.tools.maths import solve_maths
 from assistant.tools.texttools import parse_text_tool
@@ -94,6 +95,23 @@ def tool_catalogue() -> list[dict[str, Any]]:
             "name": "time",
             "description": "Current local date and time (server clock).",
             "inputSchema": _schema({}),
+        },
+        {
+            "name": "lookup",
+            "description": (
+                "Keyless API lookup by category, with automatic fallback across providers. "
+                "Categories: " + ", ".join(
+                    f"{cat} ({', '.join(e.name for e in entries)})" for cat, entries in sorted(categories().items())
+                )
+            ),
+            "inputSchema": _schema(
+                {
+                    "category": {"type": "string", "enum": category_names()},
+                    "query": {"type": "string", "description": "What to search for (may be empty for random facts/quotes)"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
+                },
+                ["category"],
+            ),
         },
     ]
 
@@ -208,6 +226,20 @@ async def call_tool(name: str, arguments: dict[str, Any], *, sources: Any) -> di
         if not data:
             return _text(f"No weather found for {place}", is_error=True)
         return _json_content(data)
+
+    if name == "lookup":
+        category = str(arguments.get("category") or "").strip()
+        query = str(arguments.get("query") or "").strip()
+        limit = int(arguments.get("limit") or 5)
+        if not category:
+            return _text("category is required; one of: " + ", ".join(category_names()), is_error=True)
+        if sources is None or sources.keyless is None:
+            return _text("Keyless APIs are not available (offline mode)", is_error=True)
+        try:
+            result = await sources.keyless.lookup(category, query, limit=limit)
+        except Exception as exc:  # SourceError and friends
+            return _text(f"Lookup failed: {exc}", is_error=True)
+        return _json_content(result)
 
     if name == "time":
         now = dt.datetime.now()

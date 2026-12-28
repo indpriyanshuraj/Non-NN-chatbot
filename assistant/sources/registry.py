@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from assistant.sources.geo import NominatimClient, OsrmClient, OverpassClient
 from assistant.sources.open_meteo import OpenMeteoClient
+from assistant.sources.keyless import KeylessClient
 from assistant.sources.reference import (
     CrossrefClient,
     DuckDuckGoClient,
@@ -34,6 +35,7 @@ class SourceRegistry:
     crossref: CrossrefClient | None = None
     open_library: OpenLibraryClient | None = None
     duckduckgo: DuckDuckGoClient | None = None
+    keyless: KeylessClient | None = None
 
     def status(self) -> dict[str, bool]:
         return {
@@ -50,4 +52,5 @@ class SourceRegistry:
             "crossref": self.crossref is not None,
             "open_library": self.open_library is not None,
             "duckduckgo": self.duckduckgo is not None,
+            "keyless": self.keyless is not None,
         }

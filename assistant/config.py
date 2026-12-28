@@ -158,6 +158,14 @@ def default_source_policies() -> dict[str, SourcePolicy]:
             stale_ttl_seconds=30 * day,
             requires_user_agent=True,
         ),
+        "keyless": SourcePolicy(
+            name="keyless",
+            rate_per_sec=0.8,
+            burst=3,
+            max_concurrent=2,
+            ttl_seconds=7 * day,
+            stale_ttl_seconds=30 * day,
+        ),
         "duckduckgo": SourcePolicy(
             name="duckduckgo",
             rate_per_sec=0.5,
