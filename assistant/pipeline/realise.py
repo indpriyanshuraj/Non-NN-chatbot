@@ -356,7 +356,7 @@ def realise(
         mode = ls.get("mode", "auto")
         cap = ls.get("whole_max_words", 0)
         note = " *(auto-detected pasted text)*" if data.get("auto_pasted") else ""
-        return f"{data.get('summary', '')}\n\n*(summary · {mode} cap {cap}w){note}*"
+        return f"### Summary\n\n{data.get('summary', '')}\n\n*(summary · {mode} cap {cap}w){note}*"
     if kind == "factoid_wikidata":
         opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
         closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
@@ -366,30 +366,31 @@ def realise(
             f"{stale_note}{closer}"
         )
     if kind in {"factoid_wiki", "factoid_ddg"}:
-        opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
-        stale_note = " *(served from stale cache)*" if data.get("stale") else ""
-        inj_note = " *(instruction-like text in source neutralized)*" if data.get("injection_flagged") else ""
-        conflict_note = (
-            f" *(conflict noted: {'; '.join(data['conflicts'])})*"
-            if data.get("conflicts")
-            else ""
-        )
-        return (
-            f"{opener}**{data['title']}** — {data['summary']}"
-            f"{stale_note}{inj_note}{conflict_note}"
-        )
+        notes: list[str] = []
+        if data.get("stale"):
+            notes.append("served from stale cache")
+        if data.get("injection_flagged"):
+            notes.append("instruction-like text in source neutralized")
+        if data.get("conflicts"):
+            notes.append(f"conflict noted: {'; '.join(data['conflicts'])}")
+        footer = f"\n\n*({'; '.join(notes)})*" if notes else ""
+        title = str(data.get("title") or "").strip()
+        summary = str(data.get("summary") or "").strip()
+        if title:
+            return f"### {title}\n\n{summary}{footer}"
+        return f"{summary}{footer}"
     if kind == "definition_wiktionary":
         senses = data.get("senses") or []
         corr = f" *(matched from `{data['corrected_from']}`)*" if data.get("corrected_from") else ""
         stale_note = " *(stale cache)*" if data.get("stale") else ""
         if len(senses) == 1:
-            return f"**{data['word']}**{corr}: {senses[0]}{stale_note}"
+            return f"### {data['word']}\n\n{senses[0]}{corr}{stale_note}"
         lines = "\n".join(f"- {s}" for s in senses)
-        return f"**{data['word']}**{corr}{stale_note}:\n{lines}"
+        return f"### {data['word']}\n\n{lines}{corr}{stale_note}"
     if kind == "definition_wordnet":
         syns = ", ".join(data.get("synonyms") or [])
-        syn_note = f" (synonyms: {syns})" if syns else ""
-        return f"**{data['word']}** *({data['pos']})*: {data['gloss']}{syn_note}."
+        syn_note = f"\n\n**Related:** *{syns}*" if syns else ""
+        return f"### {data['word']}\n\n*({data['pos']})* {data['gloss']}.{syn_note}"
     if kind == "place_route":
         stale_note = " *(stale cache)*" if data.get("stale") else ""
         return (

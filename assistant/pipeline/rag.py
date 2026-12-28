@@ -203,25 +203,24 @@ def _render_aspect_answer(
     if aspect.primary == "pros_and_cons" and (pros_sents or cons_sents):
         parts: list[str] = []
         if pros_sents:
-            parts.append(f"**Pros / advantages of {topic}:**\n" + "\n".join(f"- {s}" for s in pros_sents))
+            parts.append(f"### Pros & Advantages of {topic}\n\n" + "\n".join(f"- {s}" for s in pros_sents))
         if cons_sents:
-            parts.append(f"**Cons / risks of {topic}:**\n" + "\n".join(f"- {s}" for s in cons_sents))
+            parts.append(f"### Cons & Risks of {topic}\n\n" + "\n".join(f"- {s}" for s in cons_sents))
         return "\n\n".join(parts)
 
     label_map = {
-        "pros": f"**Pros / advantages of {topic}:**",
-        "cons": f"**Cons / risks of {topic}:**",
-        "mechanism": f"**How {topic} works:**",
-        "examples": f"**Examples of {topic}:**",
-        "history": f"**History of {topic}:**",
-        "cost_scale": f"**Cost and scale of {topic}:**",
-        "expand": f"**More about {topic}:**",
+        "pros": f"### Pros & Advantages of {topic}",
+        "cons": f"### Cons & Risks of {topic}",
+        "mechanism": f"### How {topic} Works",
+        "examples": f"### Examples of {topic}",
+        "history": f"### History of {topic}",
+        "cost_scale": f"### Cost & Scale of {topic}",
+        "expand": f"### More About {topic}",
     }
-    header = label_map.get(aspect.primary, f"**About {topic}:**")
+    header = label_map.get(aspect.primary, f"### About {topic}")
     body = " ".join(sents) if len(sents) <= 2 else "\n".join(f"- {s}" for s in sents)
-    sep = " " if len(sents) <= 2 else "\n"
     head_note = f"\n\n*(from section: {', '.join(matched_headings[:2])})*" if matched_headings else ""
-    return f"{header}{sep}{body}{head_note}"
+    return f"{header}\n\n{body}{head_note}"
 
 
 async def retrieve_aspect_answer(

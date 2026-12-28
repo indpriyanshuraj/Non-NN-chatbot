@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import difflib
 import html as html_lib
+import io
 import json
 import re
 import time
@@ -15,7 +17,72 @@ from assistant.pipeline.claims import sanitize_external_text
 from assistant.storage.session import SessionStore
 from assistant.types import Attachment, Citation, TaskResult
 
-_MENTION_RE = re.compile(r"@([A-Za-z0-9._\-]+)")
+KNOWN_FILE_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        "json", "csv", "tsv", "md", "markdown", "txt", "log", "py", "js", "mjs", "cjs",
+        "ts", "tsx", "jsx", "html", "htm", "css", "scss", "xml", "yaml", "yml", "toml",
+        "ini", "cfg", "conf", "sql", "docx", "pdf", "sh", "bash", "rs", "go", "java",
+        "c", "cc", "cpp", "h", "hpp", "rb", "php", "env", "jsonl", "ndjson",
+    }
+)
+# Ignore emails (alice@gmail.com), decorators (@dataclass), CSS (@media), npm (@types/node),
+# social handles (@openai) unless token matches a known file or has a recognized file extension.
+_RAW_MENTION_RE = re.compile(r"(?<![A-Za-z0-9._%+\-])@([A-Za-z0-9._\-/]+)")
+_MENTION_RE = _RAW_MENTION_RE
+_NON_FILE_AT_PREFIXES: frozenset[str] = frozenset(
+    {
+        "media", "import", "keyframes", "supports", "layer", "font-face", "charset", "apply",
+        "page", "namespace", "property", "container", "scope",
+        "param", "returns", "return", "throws", "author", "deprecated", "see", "type", "typedef",
+        "dataclass", "staticmethod", "classmethod", "override", "lru_cache", "cached_property",
+        "abstractmethod", "pytest", "app", "router", "click", "validator",
+    }
+)
+
+
+def extract_file_mentions(text: str, known_files: set[str] | None = None) -> list[str]:
+    """Extract genuine `@filename` references while ignoring emails, handles, decorators, CSS & npm scopes."""
+    if not text or "@" not in text:
+        return []
+    known_low = {k.casefold() for k in (known_files or set()) if k}
+    out: list[str] = []
+    seen: set[str] = set()
+    for m in _RAW_MENTION_RE.finditer(text):
+        tok = m.group(1).rstrip(".,;:!?)\"'")
+        if not tok:
+            continue
+        low = tok.casefold()
+        # 1. Exact or prefix match against attached/persisted session files always counts.
+        if low in known_low or any(k.startswith(low) for k in known_low if len(low) >= 3):
+            if tok not in seen:
+                out.append(tok)
+                seen.add(tok)
+            continue
+        # 2. Ignore npm scopes (@types/node) when not a known file.
+        if "/" in tok:
+            continue
+        # 3. Ignore decorators / CSS at-rules / JSDoc tags (e.g. @app.route, @media, @param).
+        head = low.split(".", 1)[0]
+        if head in _NON_FILE_AT_PREFIXES:
+            continue
+        # 4. Require a recognized file extension when not already in session_files.
+        if "." in tok:
+            ext = low.rsplit(".", 1)[-1]
+            if ext in KNOWN_FILE_EXTENSIONS and tok not in seen:
+                out.append(tok)
+                seen.add(tok)
+    return out
+
+
+def strip_file_mentions(text: str, known_files: set[str] | None = None) -> str:
+    """Remove only genuine `@filename` tokens while keeping emails/handles/decorators intact."""
+    mentions = set(extract_file_mentions(text, known_files))
+    if not mentions:
+        return text
+    out = text
+    for m in sorted(mentions, key=len, reverse=True):
+        out = re.sub(rf"(?<![A-Za-z0-9._%+\-])@{re.escape(m)}\b", " ", out)
+    return re.sub(r"\s+", " ", out).strip()
 _STYLE_SCRIPT_RE = re.compile(
     r"<(?:script|style|noscript|svg)[^>]*>.*?</(?:script|style|noscript|svg)>",
     re.IGNORECASE | re.DOTALL,
@@ -114,11 +181,220 @@ def _content_vocab(text: str) -> set[str]:
     }
 
 
-def _file_qa_query_terms(raw_query: str) -> list[str]:
-    no_mentions = _MENTION_RE.sub(" ", raw_query)
+def _file_qa_query_terms(raw_query: str, known_files: set[str] | None = None) -> list[str]:
+    no_mentions = strip_file_mentions(raw_query, known_files)
     toks = [t for t in re.findall(r"[^\W_]+", no_mentions.casefold(), re.UNICODE) if len(t) >= 2]
     filtered = [t for t in toks if t not in _QA_STOPWORDS]
     return filtered or toks
+
+
+def _lookup_json_path(parsed: Any, raw_query: str) -> tuple[str, Any] | None:
+    """Support dotted JSON key paths such as `server.port` or `meta.version`."""
+    for m in re.finditer(r"\b([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+)\b", raw_query):
+        path = m.group(1)
+        cur = parsed
+        ok = True
+        for part in path.split("."):
+            if isinstance(cur, dict) and part in cur:
+                cur = cur[part]
+            elif isinstance(cur, dict):
+                match_k = next((k for k in cur if str(k).casefold() == part.casefold()), None)
+                if match_k is None:
+                    ok = False
+                    break
+                cur = cur[match_k]
+            else:
+                ok = False
+                break
+        if ok:
+            return path, cur
+    return None
+
+
+def _summarize_json_file(file_obj: dict[str, Any]) -> tuple[str, int] | None:
+    """Structured Markdown overview for JSON files (schema, counts, sample keys)."""
+    if not file_obj["name"].casefold().endswith((".json", ".jsonl")):
+        return None
+    raw_text = file_obj["text"]
+    lines = max(1, len(raw_text.splitlines()))
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(parsed, list):
+        count = len(parsed)
+        dict_items = [x for x in parsed if isinstance(x, dict)]
+        if dict_items:
+            keys = list(dict.fromkeys(k for d in dict_items[:10] for k in d.keys()))[:12]
+            sample = dict_items[0]
+            sample_pairs = [
+                f"**{k}**: `{str(v)[:60]}`"
+                for k, v in list(sample.items())[:6]
+                if isinstance(v, (str, int, float, bool))
+            ]
+            body = (
+                f"### `{file_obj['name']}` (JSON Array)\n\n"
+                f"Contains **{count}** record{'s' if count != 1 else ''} with fields: "
+                f"{', '.join(f'`{k}`' for k in keys)}.\n\n"
+                + (f"**First record:** {', '.join(sample_pairs)}." if sample_pairs else "")
+            )
+            return body, lines
+        preview = ", ".join(f"`{str(x)[:40]}`" for x in parsed[:8])
+        return f"### `{file_obj['name']}` (JSON Array)\n\nContains **{count}** item(s): {preview}.", lines
+    if isinstance(parsed, dict):
+        top_keys = list(parsed.keys())[:15]
+        rows: list[str] = []
+        for k in top_keys[:8]:
+            v = parsed[k]
+            if isinstance(v, list):
+                rows.append(f"- **`{k}`**: list of **{len(v)}** item(s)")
+            elif isinstance(v, dict):
+                rows.append(f"- **`{k}`**: object with keys {', '.join(f'`{sk}`' for sk in list(v.keys())[:5])}")
+            else:
+                rows.append(f"- **`{k}`**: `{str(v)[:80]}`")
+        body = (
+            f"### `{file_obj['name']}` (JSON Object)\n\n"
+            f"Top-level keys (**{len(parsed)}**): {', '.join(f'`{k}`' for k in top_keys)}.\n\n"
+            + "\n".join(rows)
+        )
+        return body, lines
+    return None
+
+
+def _parse_csv_rows(file_obj: dict[str, Any]) -> tuple[list[str], list[list[str]], int] | None:
+    name_l = file_obj["name"].casefold()
+    if not name_l.endswith((".csv", ".tsv")):
+        return None
+    delim = "\t" if name_l.endswith(".tsv") else ","
+    raw = file_obj["text"]
+    lines = max(1, len(raw.splitlines()))
+    try:
+        reader = list(csv.reader(io.StringIO(raw), delimiter=delim))
+    except csv.Error:
+        return None
+    clean_rows = [r for r in reader if any(cell.strip() for cell in r)]
+    if not clean_rows:
+        return None
+    header = [h.strip() or f"col_{i+1}" for i, h in enumerate(clean_rows[0])]
+    data_rows = clean_rows[1:]
+    return header, data_rows, lines
+
+
+def _summarize_csv_file(file_obj: dict[str, Any]) -> tuple[str, int] | None:
+    parsed = _parse_csv_rows(file_obj)
+    if parsed is None:
+        return None
+    header, data_rows, lines = parsed
+    kind_lbl = "TSV" if file_obj["name"].casefold().endswith(".tsv") else "CSV"
+    cols_show = header[:8]
+    parts = [
+        f"### `{file_obj['name']}` ({kind_lbl} Table)",
+        f"**{len(data_rows)}** row{'s' if len(data_rows) != 1 else ''} × **{len(header)}** column{'s' if len(header) != 1 else ''}: "
+        + ", ".join(f"`{c}`" for c in cols_show) + ("…" if len(header) > 8 else "") + ".",
+    ]
+    if data_rows:
+        tbl = ["| " + " | ".join(cols_show) + " |", "|" + "|".join("---" for _ in cols_show) + "|"]
+        for r in data_rows[:5]:
+            cells = [(r[i].strip().replace("|", "\\|")[:40] if i < len(r) else "") for i in range(len(cols_show))]
+            tbl.append("| " + " | ".join(cells) + " |")
+        parts.append("\n".join(tbl))
+    # Quick stats for numeric columns.
+    stats: list[str] = []
+    for i, col in enumerate(header):
+        nums: list[float] = []
+        for r in data_rows:
+            if i >= len(r):
+                continue
+            val_s = r[i].strip().replace(",", "").lstrip("$€£₹")
+            try:
+                nums.append(float(val_s))
+            except ValueError:
+                continue
+        if len(nums) >= 2 and len(nums) >= max(2, len(data_rows) // 2):
+            tot = sum(nums)
+            avg = tot / len(nums)
+            stats.append(f"- **`{col}`**: sum **`{tot:g}`**, avg **`{avg:.2f}`**, min `{min(nums):g}`, max `{max(nums):g}`")
+        if len(stats) >= 4:
+            break
+    if stats:
+        parts.append("**Numeric column summary:**\n" + "\n".join(stats))
+    return "\n\n".join(parts), lines
+
+
+def _find_csv_record_answer(
+    file_obj: dict[str, Any],
+    q_terms: list[str],
+    raw_query: str,
+) -> tuple[str, int, int] | None:
+    parsed = _parse_csv_rows(file_obj)
+    if parsed is None:
+        return None
+    header, data_rows, total_lines = parsed
+    if not data_rows:
+        return None
+    q_low = raw_query.casefold()
+
+    # Numeric aggregation queries ("total revenue", "average score", "highest price", "count rows").
+    if re.search(r"\b(?:how many rows|row count|number of rows|count rows)\b", q_low):
+        return f"**`{file_obj['name']}`** has **{len(data_rows)}** data row(s) across **{len(header)}** columns.", 1, total_lines
+
+    agg_mode = (
+        "sum" if re.search(r"\b(?:total|sum)\b", q_low)
+        else "avg" if re.search(r"\b(?:average|avg|mean)\b", q_low)
+        else "max" if re.search(r"\b(?:max|maximum|highest|largest|top)\b", q_low)
+        else "min" if re.search(r"\b(?:min|minimum|lowest|smallest)\b", q_low)
+        else ""
+    )
+    if agg_mode:
+        for i, col in enumerate(header):
+            col_words = set(re.findall(r"[a-z0-9]+", col.casefold()))
+            if not (col_words & set(q_terms)):
+                continue
+            pairs: list[tuple[float, list[str]]] = []
+            for r in data_rows:
+                if i >= len(r):
+                    continue
+                val_s = r[i].strip().replace(",", "").lstrip("$€£₹")
+                try:
+                    pairs.append((float(val_s), r))
+                except ValueError:
+                    continue
+            if not pairs:
+                continue
+            if agg_mode == "sum":
+                return f"### `{file_obj['name']}` — `{col}` Total\n\nThe total **`{col}`** across **{len(pairs)}** rows is **`{sum(p[0] for p in pairs):g}`**.", 1, total_lines
+            if agg_mode == "avg":
+                avg = sum(p[0] for p in pairs) / len(pairs)
+                return f"### `{file_obj['name']}` — `{col}` Average\n\nThe average **`{col}`** across **{len(pairs)}** rows is **`{avg:.2f}`**.", 1, total_lines
+            best_val, best_row = (max(pairs, key=lambda p: p[0]) if agg_mode == "max" else min(pairs, key=lambda p: p[0]))
+            label_row = ", ".join(f"**{header[j]}**: `{best_row[j].strip()}`" for j in range(min(len(header), len(best_row), 6)))
+            return f"### `{file_obj['name']}` — {'Highest' if agg_mode == 'max' else 'Lowest'} `{col}`\n\nValue: **`{best_val:g}`** — {label_row}.", 1, total_lines
+
+    # Rarest-term row match.
+    term_df: dict[str, int] = {}
+    blobs = [" ".join(r).casefold() for r in data_rows]
+    for b in blobs:
+        for t in q_terms:
+            if re.search(rf"\b{re.escape(t)}\b", b):
+                term_df[t] = term_df.get(t, 0) + 1
+    if not term_df:
+        return None
+    min_df = min(term_df.values())
+    anchors = [t for t, df in term_df.items() if df == min_df]
+    best: list[tuple[int, int, list[str]]] = []
+    for idx, (r, b) in enumerate(zip(data_rows, blobs), start=2):
+        hits = sum(1 for t in anchors if re.search(rf"\b{re.escape(t)}\b", b))
+        if hits:
+            total_hits = sum(1 for t in q_terms if re.search(rf"\b{re.escape(t)}\b", b))
+            best.append((hits * 5 + total_hits, idx, r))
+    if not best:
+        return None
+    best.sort(key=lambda item: -item[0])
+    chosen_lines: list[str] = []
+    for _, ln_no, row in best[:4]:
+        kv = ", ".join(f"**{header[j]}**: `{row[j].strip()}`" for j in range(min(len(header), len(row), 8)))
+        chosen_lines.append(f"- Row {ln_no}: {kv}")
+    return f"### Matching row(s) in `{file_obj['name']}`\n\n" + "\n".join(chosen_lines), best[0][1], best[0][1]
 
 
 def _find_json_record_answer(
@@ -287,7 +563,8 @@ def try_execute_file_task(
             }
     all_files = list(pool_by_name.values())
 
-    mentions = _MENTION_RE.findall(raw_query)
+    known_names = {f["name"] for f in all_files}
+    mentions = extract_file_mentions(raw_query, known_names)
     wants_diff = bool(_DIFF_RE.search(raw_query))
     wants_compare = bool(_COMPARE_RE.search(raw_query))
     wants_summary = bool(_SUMMARY_RE.search(raw_query))
@@ -426,9 +703,43 @@ def try_execute_file_task(
         )
 
     # 3. Summarization (explicit summary request OR bare "@file.md" with no question words)
-    stripped_q = _MENTION_RE.sub("", raw_query).strip(" ?!.,:;-")
+    stripped_q = strip_file_mentions(raw_query, known_names).strip(" ?!.,:;-")
     is_bare_mention = not stripped_q
     if wants_summary or is_bare_mention:
+        # Structured summary shortcut for CSV/TSV/JSON files (shows table/schema/stats instead of raw TextRank!).
+        if len(selected) == 1:
+            struct_sum = _summarize_csv_file(selected[0]) or _summarize_json_file(selected[0])
+            if struct_sum is not None:
+                body_md, ln_cnt = struct_sum
+                return TaskResult(
+                    task_id=task_id,
+                    value={
+                        "kind": "file_qa",
+                        "query": "summary",
+                        "matches": [
+                            {
+                                "file_name": selected[0]["name"],
+                                "chunk_index": 1,
+                                "start_line": 1,
+                                "end_line": ln_cnt,
+                                "excerpt": body_md,
+                                "bm25": -100.0,
+                            }
+                        ],
+                        "length_spec": compute_length_spec(raw_query, source_words=len(body_md.split()), options=options).to_dict(),
+                        "injection_flagged": False,
+                    },
+                    confidence=0.95,
+                    source="session_file_structured",
+                    elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                    citations=[
+                        Citation(
+                            source="session_file",
+                            title=f"{selected[0]['name']} (lines 1–{ln_cnt})",
+                            snippet=body_md[:200],
+                        )
+                    ],
+                )
         cleaned_entries: list[tuple[dict[str, Any], str, bool, int]] = []
         total_src_words = 0
         for f in selected:
@@ -507,16 +818,28 @@ def try_execute_file_task(
             citations=citations,
         )
 
-    # 4. Cross-file / single-file Q&A: structured JSON record lookup first, then chunked FTS5 BM25
-    q_terms = _file_qa_query_terms(raw_query)
-    json_matches: list[dict[str, Any]] = []
-    json_citations: list[Citation] = []
+    # 4. Cross-file / single-file Q&A: structured JSON/CSV lookup first, then chunked FTS5 BM25
+    q_terms = _file_qa_query_terms(raw_query, known_names)
+    struct_matches: list[dict[str, Any]] = []
+    struct_citations: list[Citation] = []
     for f in selected:
-        ans = _find_json_record_answer(f, q_terms, raw_query)
+        ans = None
+        if f["name"].casefold().endswith(".json"):
+            try:
+                dot_hit = _lookup_json_path(json.loads(f["text"]), raw_query)
+            except json.JSONDecodeError:
+                dot_hit = None
+            if dot_hit is not None:
+                dpath, dval = dot_hit
+                formatted_v = json.dumps(dval, ensure_ascii=False) if isinstance(dval, (dict, list)) else str(dval)
+                ans = (f"### `{f['name']}` — `{dpath}`\n\n**`{dpath}`** = `{formatted_v[:400]}`", 1, max(1, len(f["text"].splitlines())))
+        if ans is None:
+            ans = _find_json_record_answer(f, q_terms, raw_query) or _find_csv_record_answer(f, q_terms, raw_query)
         if ans is not None:
             prose, s_line, e_line = ans
             scan = sanitize_external_text(prose)
-            json_matches.append(
+            src_kind = "session_file_csv" if f["name"].casefold().endswith((".csv", ".tsv")) else "session_file_json"
+            struct_matches.append(
                 {
                     "file_name": f["name"],
                     "chunk_index": 1,
@@ -526,30 +849,30 @@ def try_execute_file_task(
                     "bm25": -100.0,
                 }
             )
-            json_citations.append(
+            struct_citations.append(
                 Citation(
-                    source="session_file_json",
+                    source=src_kind,
                     title=f"{f['name']} (lines {s_line}–{e_line})",
                     snippet=scan.sanitized[:200],
                 )
             )
-    if json_matches:
-        ls = compute_length_spec(raw_query, source_words=sum(len(m["excerpt"].split()) for m in json_matches), options=options)
-        for m in json_matches:
+    if struct_matches:
+        ls = compute_length_spec(raw_query, source_words=sum(len(m["excerpt"].split()) for m in struct_matches), options=options)
+        for m in struct_matches:
             m["excerpt"] = cap_text_words(m["excerpt"], ls.whole_max_words, hard=(ls.mode == "compulsory"))
         return TaskResult(
             task_id=task_id,
             value={
                 "kind": "file_qa",
                 "query": " ".join(q_terms),
-                "matches": json_matches[:3],
+                "matches": struct_matches[:3],
                 "length_spec": ls.to_dict(),
                 "injection_flagged": False,
             },
             confidence=0.94,
-            source="session_file_json",
+            source=struct_citations[0].source,
             elapsed_ms=(time.perf_counter() - started) * 1000.0,
-            citations=json_citations[:3],
+            citations=struct_citations[:3],
         )
 
     fts_query = " ".join(q_terms)

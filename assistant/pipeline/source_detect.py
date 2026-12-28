@@ -22,7 +22,7 @@ from assistant.types import (
     SourceBinding,
 )
 
-_MENTION_RE = re.compile(r"@([A-Za-z0-9._\-/]+)")
+from assistant.pipeline.files import extract_file_mentions
 
 # Explicit wait / deferred-input cues ("wait, I'll paste it next message", "hold on uploading").
 _DEFERRED_WAIT_RE = re.compile(
@@ -362,7 +362,8 @@ def detect_input_topology(
     """Determine input topology, source bindings, and wait-mode transitions."""
     text = (raw_text or "").strip()
     low = text.casefold().rstrip("?.! ")
-    mentions = [m.group(1) for m in _MENTION_RE.finditer(text)]
+    known_names = set(persisted_file_names or set()) | {a.name for a in attachments}
+    mentions = extract_file_mentions(text, known_names)
     persisted = persisted_file_names or set()
     pending = discourse.pending if (discourse.pending and discourse.pending.waiting_mode and discourse.pending.ttl_turns > 0) else None
     chip = detect_chip_followup(text)
