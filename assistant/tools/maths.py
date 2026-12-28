@@ -235,6 +235,43 @@ def try_date_arithmetic(text: str, *, today: dt.date | None = None) -> ToolOutpu
             expression=f"|{d2} - {d1}|",
         )
 
+    # "days until YYYY-MM-DD" / "how many days left until ..."
+    m_until = re.search(r"\bdays?\s+(?:left\s+)?until\s+(\d{4}-\d{2}-\d{2})\b", low)
+    if m_until:
+        target = dt.date.fromisoformat(m_until.group(1))
+        diff = (target - ref).days
+        when = "from now" if diff >= 0 else "ago"
+        return ToolOutput(
+            ok=True,
+            kind="date_arithmetic",
+            value={"days": diff, "target": target.isoformat(), "today": ref.isoformat()},
+            formatted=f"**{abs(diff)} days** {when} ({target.strftime('%A, %d %B %Y')}).",
+            recomputed_ok=(ref + dt.timedelta(days=diff)) == target,
+            expression=f"{target.isoformat()} - {ref.isoformat()}",
+        )
+
+    # "how old is someone born in 2000" / "age if born on 2000-05-01"
+    m_age = re.search(
+        r"\bhow old\b.*?\bborn\s+(?:in\s+|on\s+)?(\d{4})(?:-(\d{2})-(\d{2}))?", low
+    )
+    if m_age:
+        year = int(m_age.group(1))
+        month = int(m_age.group(2) or 1)
+        day = int(m_age.group(3) or 1)
+        try:
+            born = dt.date(year, month, day)
+        except ValueError:
+            return None
+        age = ref.year - born.year - ((ref.month, ref.day) < (born.month, born.day))
+        return ToolOutput(
+            ok=True,
+            kind="date_arithmetic",
+            value={"age": age, "born": born.isoformat(), "today": ref.isoformat()},
+            formatted=f"Born on `{born.isoformat()}`, that is **{age} years** old on `{ref.isoformat()}`.",
+            recomputed_ok=(born.year + age) == ref.year or (born.year + age + 1) == ref.year,
+            expression=f"{ref.isoformat()} - {born.isoformat()}",
+        )
+
     # "10 days from today / ago"
     m_rel = re.search(r"\b(\d+)\s+days?\s+(from today|from now|after today|ago)\b", low)
     if m_rel:

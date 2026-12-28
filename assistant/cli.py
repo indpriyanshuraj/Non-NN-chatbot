@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sqlite3
 from pathlib import Path
 
@@ -127,6 +128,10 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     configure_logging(level=args.log_level, log_file=args.log_file)
+    from assistant.uvloop_setup import install_uvloop
+
+    if install_uvloop():
+        logging.getLogger("assistant.cli").info("using uvloop as the event loop policy")
     app = AssistantApp(config)
     print(f"Non-NN Assistant listening on http://{config.host}:{config.port}")
     web.run_app(app.web_app, host=config.host, port=config.port, print=None)

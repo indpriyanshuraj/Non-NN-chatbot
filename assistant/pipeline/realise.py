@@ -304,7 +304,7 @@ def realise(
             f"{opener}The {data['property']} of **{data['entity']}** is **{data['value']}**."
             f"{stale_note}{closer}"
         )
-    if kind == "factoid_wiki":
+    if kind in {"factoid_wiki", "factoid_ddg"}:
         opener = _FACT_OPENERS[idx % len(_FACT_OPENERS)]
         closer = _FACT_CLOSERS[idx % len(_FACT_CLOSERS)]
         stale_note = " *(served from stale cache)*" if data.get("stale") else ""

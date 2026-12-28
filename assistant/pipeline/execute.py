@@ -390,6 +390,45 @@ async def _execute_factoid(
                     citations=[hit["citation"]],
                 )
 
+    # 3b. DuckDuckGo Instant Answer fallback when Wikipedia has nothing.
+    if sources.duckduckgo is not None:
+        try:
+            ddg = await sources.duckduckgo.instant_answer(raw_query)
+        except SourceError as exc:
+            had_source_error = True
+            last_error = str(exc)
+            ddg = None
+        if ddg and (ddg.get("abstract") or ddg.get("related")):
+            text = ddg.get("abstract") or ""
+            if not text and ddg.get("related"):
+                text = str(ddg["related"][0].get("text") or "")
+            scan = sanitize_external_text(text)
+            title = str(ddg.get("heading") or subject or raw_query)
+            session.last_entities = [{"name": title, "type": "article"}]
+            return TaskResult(
+                task_id=task_id,
+                value={
+                    "kind": "factoid_ddg",
+                    "title": title,
+                    "summary": scan.sanitized,
+                    "description": "",
+                    "stale": bool(ddg.get("stale")),
+                    "injection_flagged": scan.flagged,
+                    "conflicts": conflicts,
+                },
+                confidence=0.55 if ddg.get("stale") else 0.62,
+                source="duckduckgo",
+                elapsed_ms=(time.perf_counter() - started) * 1000.0,
+                citations=[
+                    Citation(
+                        source="duckduckgo",
+                        title=title,
+                        url=str(ddg.get("url") or ""),
+                        stale=bool(ddg.get("stale")),
+                    )
+                ],
+            )
+
     # 4. Offline FTS5 cache fallback when network fails.
     if had_source_error and sources.wikipedia is not None:
         try:
