@@ -65,3 +65,24 @@ tests/               # unittest suite for storage, rate limits, pipeline, server
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+
+## Operations
+
+| Flag | Purpose |
+|---|---|
+| `--log-file PATH` | Rotating log file (2 MB × 3) alongside the console log |
+| `--log-level LEVEL` | Log level, default `INFO` |
+| `--cache-stats` / `--cache-purge` / `--cache-evict` | Inspect, purge or evict cache entries and exit |
+| `--cache-renew` | Renew the freshness window of popular expiring entries |
+| `--sessions-prune N` | Keep only the N most recent sessions |
+| `--backup DIR` | Copy both SQLite databases with the SQLite backup API |
+
+`/health` now also reports `metrics`: request count, error count, cache hits and
+misses, and the hit rate. Every response carries an `X-Request-Id` header, and an
+unhandled exception returns `{"error": "internal_error", "request_id": ...}` with
+status 500 instead of an empty page.
+
+`scripts/install_termux.sh` installs the packages, takes a wake lock and starts
+the daemon on port 8080. CI (`.github/workflows/ci.yml`) runs the unit tests,
+mypy and a smoke start of the daemon on every push.

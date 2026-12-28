@@ -99,6 +99,8 @@ class CacheStore:
         self._conn: sqlite3.Connection | None = None
         self._fts_initialized = False
         self.single_flight = SingleFlight()
+        self.hits = 0
+        self.misses = 0
 
     def open(self) -> None:
         if self._conn is not None:
@@ -114,6 +116,8 @@ class CacheStore:
             conn.execute("PRAGMA mmap_size=67108864")  # 64 MB shared OS page cache
         except sqlite3.OperationalError:
             pass
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS cache (
@@ -206,6 +210,7 @@ class CacheStore:
             (key,),
         ).fetchone()
         if row is None:
+            self.misses += 1
             return None
 
         fetched_at = int(row["fetched_at"])
@@ -216,8 +221,10 @@ class CacheStore:
             allow_stale and stale_ttl > 0 and now < fetched_at + ttl + stale_ttl
         )
         if not is_fresh and not is_usable_stale:
+            self.misses += 1
             return None
 
+        self.hits += 1
         conn.execute("UPDATE cache SET last_access = ? WHERE key = ?", (now, key))
         conn.commit()
 
@@ -350,6 +357,10 @@ class CacheStore:
             {"title": r["title"], "body": r["body"], "bm25": float(r["rank"])}
             for r in rows
         ]
+
+    def hit_rate(self) -> float:
+        total = self.hits + self.misses
+        return round(self.hits / total, 4) if total else 0.0
 
     def stats(self) -> dict[str, Any]:
         conn = self._require_conn()
@@ -486,6 +497,26 @@ class CacheStore:
         )
         conn.commit()
         return cur.rowcount
+
+    def renew_popular_entries(self, *, within_seconds: int = 600, limit: int = 5) -> int:
+        """Refresh the fetched_at of popular entries that are about to expire.
+
+        The cache row does not store the original request parameters, so this
+        renews the freshness window instead of re-fetching. It keeps hot entries
+        alive between the periodic refreshes without a network call.
+        """
+        entries = self.popular_expiring_entries(within_seconds=within_seconds, limit=limit)
+        if not entries:
+            return 0
+        conn = self._require_conn()
+        now = int(self._clock())
+        for entry in entries:
+            conn.execute(
+                "UPDATE cache SET fetched_at = ?, last_access = ? WHERE key = ?",
+                (now, now, entry["key"]),
+            )
+        conn.commit()
+        return len(entries)
 
     def popular_expiring_entries(self, *, within_seconds: int = 600, limit: int = 10) -> list[dict[str, Any]]:
         """Identify recently accessed entries approaching/past TTL for background refresh."""

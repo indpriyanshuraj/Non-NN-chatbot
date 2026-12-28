@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 from pathlib import Path
 
 from aiohttp import web
 
 from assistant.config import Config, RECOMMENDED_PORT
+from assistant.logging_setup import configure_logging
 from assistant.server import AssistantApp
 from assistant.storage.cache import CacheStore
+from assistant.storage.session import SessionStore
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -42,7 +45,43 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--cache-purge", action="store_true", help="Purge strictly expired cache entries and exit")
     parser.add_argument("--cache-evict", action="store_true", help="Enforce hard byte cap via LRU eviction and exit")
     parser.add_argument("--cache-refresh-dry", action="store_true", help="List popular expiring keys without fetching")
+    parser.add_argument("--cache-renew", action="store_true", help="Renew the freshness window of popular expiring entries")
+    parser.add_argument(
+        "--sessions-prune",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Keep only the N most recent sessions and exit",
+    )
+    parser.add_argument(
+        "--backup",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="Copy the cache and session databases into DIR and exit",
+    )
+    parser.add_argument("--log-file", type=Path, default=None, help="Write logs to this rotating file")
+    parser.add_argument("--log-level", default="INFO", help="Log level (default INFO)")
     return parser
+
+
+def backup_databases(config: Config, target_dir: Path) -> dict[str, str]:
+    """Copy both SQLite databases using the backup API (safe while WAL is active)."""
+    target_dir.mkdir(parents=True, exist_ok=True)
+    copied: dict[str, str] = {}
+    for source in (config.cache_db_path, config.session_db_path):
+        if not source.exists():
+            continue
+        destination = target_dir / source.name
+        src = sqlite3.connect(str(source))
+        dst = sqlite3.connect(str(destination))
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        copied[source.name] = str(destination)
+    return copied
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -53,7 +92,7 @@ def main(argv: list[str] | None = None) -> None:
         data_dir=args.data_dir,
         web_dir=args.web_dir,
     )
-    if args.cache_stats or args.cache_purge or args.cache_evict or args.cache_refresh_dry:
+    if args.cache_stats or args.cache_purge or args.cache_evict or args.cache_refresh_dry or args.cache_renew:
         cache = CacheStore(config.cache_db_path, max_bytes=config.cache_max_bytes)
         cache.open()
         try:
@@ -62,6 +101,8 @@ def main(argv: list[str] | None = None) -> None:
                 out["purged"] = cache.purge_expired()
             if args.cache_evict:
                 out["evicted"] = cache.evict_if_needed()
+            if args.cache_renew:
+                out["renewed"] = cache.renew_popular_entries(within_seconds=3600, limit=20)
             if args.cache_refresh_dry:
                 out["expiring_popular"] = cache.popular_expiring_entries(within_seconds=3600, limit=20)
             out["stats"] = cache.stats()
@@ -70,6 +111,22 @@ def main(argv: list[str] | None = None) -> None:
             cache.close()
         return
 
+    if args.sessions_prune is not None:
+        store = SessionStore(config.session_db_path, max_turns=config.max_turns_kept)
+        store.open()
+        try:
+            pruned = store.prune(max_sessions=max(1, args.sessions_prune))
+            print(json.dumps({"pruned_sessions": pruned}))
+        finally:
+            store.close()
+        return
+
+    if args.backup is not None:
+        copied = backup_databases(config, args.backup)
+        print(json.dumps({"backup": copied}, indent=2))
+        return
+
+    configure_logging(level=args.log_level, log_file=args.log_file)
     app = AssistantApp(config)
     print(f"Non-NN Assistant listening on http://{config.host}:{config.port}")
     web.run_app(app.web_app, host=config.host, port=config.port, print=None)

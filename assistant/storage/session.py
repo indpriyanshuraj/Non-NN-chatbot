@@ -56,6 +56,8 @@ class SessionStore:
             conn.execute("PRAGMA journal_mode=WAL")
         except sqlite3.OperationalError:
             conn.execute("PRAGMA journal_mode=DELETE")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS sessions (
@@ -631,6 +633,32 @@ class SessionStore:
         state.profile.pop(key, None)
         self.save_state(state)
         return state
+
+    def prune(self, *, max_sessions: int = 200, max_age_days: int = 90) -> int:
+        """Drop the oldest sessions beyond the cap or older than the age limit."""
+        conn = self._require_conn()
+        now = int(time.time())
+        cutoff = now - int(max_age_days * 86400)
+        keep = conn.execute(
+            """
+            SELECT session_id FROM sessions
+            ORDER BY updated_at DESC
+            LIMIT ?
+            """,
+            (max(1, max_sessions),),
+        ).fetchall()
+        keep_ids = {row["session_id"] for row in keep}
+        rows = conn.execute("SELECT session_id, updated_at FROM sessions").fetchall()
+        doomed = [
+            row["session_id"]
+            for row in rows
+            if row["session_id"] not in keep_ids or int(row["updated_at"] or 0) < cutoff
+        ]
+        for session_id in doomed:
+            self.clear(session_id)
+        conn.execute("PRAGMA optimize")
+        conn.commit()
+        return len(doomed)
 
     def clear(self, session_id: str) -> None:
         conn = self._require_conn()

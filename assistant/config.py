@@ -181,6 +181,7 @@ class Config:
     user_agent: str = DEFAULT_USER_AGENT
     cache_max_bytes: int = DEFAULT_CACHE_MAX_BYTES
     max_input_chars: int = 20_000
+    max_request_bytes: int = 1024 * 1024
     long_input_word_threshold: int = 500
     max_turns_kept: int = 20
     request_deadline_ms: int = 10000

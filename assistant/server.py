@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -17,6 +18,8 @@ from typing import Any
 from urllib.parse import urlparse
 
 from aiohttp import web
+
+logger = logging.getLogger("assistant.server")
 
 from assistant import __version__
 from assistant.config import (
@@ -139,10 +142,15 @@ class AssistantApp:
         )
         self._tasks: OrderedDict[str, _TaskStream] = OrderedDict()
         self._refresh_task: asyncio.Task[None] | None = None
+        self.requests_total = 0
+        self.request_errors = 0
         self.web_app = self._build_web_app()
 
     def _build_web_app(self) -> web.Application:
-        app = web.Application(middlewares=[self._security_and_cors_middleware])
+        app = web.Application(
+            middlewares=[self._error_and_log_middleware, self._security_and_cors_middleware],
+            client_max_size=self.config.max_request_bytes,
+        )
         app.on_startup.append(self._on_startup)
         app.on_cleanup.append(self._on_cleanup)
 
@@ -171,6 +179,47 @@ class AssistantApp:
         if self.config.web_dir.is_dir():
             app.router.add_get("/static/{filename:.+}", self.handle_static)
         return app
+
+    @web.middleware
+    async def _error_and_log_middleware(
+        self, request: web.Request, handler: Any
+    ) -> web.StreamResponse:
+        """Catch unhandled errors, return a JSON error shape, log every request."""
+        request_id = uuid.uuid4().hex[:8]
+        started = time.perf_counter()
+        self.requests_total += 1
+        try:
+            resp = await handler(request)
+        except web.HTTPException:
+            raise
+        except asyncio.TimeoutError:
+            self.request_errors += 1
+            logger.warning("request timeout id=%s %s %s", request_id, request.method, request.path)
+            return web.json_response(
+                {"error": "request_timeout", "request_id": request_id},
+                status=504,
+                headers={"X-Request-Id": request_id},
+            )
+        except Exception:
+            self.request_errors += 1
+            logger.exception("unhandled error id=%s %s %s", request_id, request.method, request.path)
+            return web.json_response(
+                {"error": "internal_error", "request_id": request_id},
+                status=500,
+                headers={"X-Request-Id": request_id},
+            )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        resp.headers["X-Request-Id"] = request_id
+        if request.path not in {"/health"}:
+            logger.info(
+                "%s %s -> %s in %.1f ms (id=%s)",
+                request.method,
+                request.path,
+                resp.status,
+                elapsed_ms,
+                request_id,
+            )
+        return resp
 
     @web.middleware
     async def _security_and_cors_middleware(
@@ -213,7 +262,9 @@ class AssistantApp:
                 await asyncio.sleep(interval_s)
                 self.cache.purge_expired()
                 self.cache.evict_if_needed()
-                _ = self.cache.popular_expiring_entries(within_seconds=600, limit=5)
+                renewed = self.cache.renew_popular_entries(within_seconds=600, limit=5)
+                if renewed:
+                    logger.info("renewed %d popular cache entries", renewed)
         except asyncio.CancelledError:
             return
 
@@ -385,6 +436,13 @@ class AssistantApp:
             "adapters": self.sources.status(),
             "extractors": extractor_status(),
             "cache": cache_stats,
+            "metrics": {
+                "requests_total": self.requests_total,
+                "request_errors": self.request_errors,
+                "cache_hits": self.cache.hits,
+                "cache_misses": self.cache.misses,
+                "cache_hit_rate": self.cache.hit_rate(),
+            },
             "streaming": {
                 "fetch_post_stream": "/stream",
                 "eventsource_get_stream": "/events/{task_id}",
