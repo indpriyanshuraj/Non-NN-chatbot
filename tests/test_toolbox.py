@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import io
 import tempfile
 import unittest
@@ -29,6 +30,11 @@ class TestCompression(unittest.TestCase):
             tb.decompress("not base64 !!", "gzip")
 
 
+HAS_CRYPTO = importlib.util.find_spec("cryptography") is not None
+HAS_PIL = importlib.util.find_spec("PIL") is not None
+
+
+@unittest.skipUnless(HAS_CRYPTO, "cryptography is not installed")
 class TestEncryption(unittest.TestCase):
     def test_roundtrip(self) -> None:
         enc = tb.encrypt_text("secret message", "hunter2")
@@ -86,6 +92,7 @@ class TestMetadata(unittest.TestCase):
         with self.assertRaises(tb.ToolboxError):
             tb.file_metadata("/nope/does-not-exist")
 
+    @unittest.skipUnless(HAS_PIL, "Pillow is not installed")
     def test_image_metadata(self) -> None:
         from PIL import Image
 
