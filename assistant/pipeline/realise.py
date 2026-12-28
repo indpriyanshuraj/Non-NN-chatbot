@@ -535,9 +535,16 @@ def realise(
             "I will not guess or fabricate an answer."
         )
 
+    q_hint = str(data.get("query") or data.get("target") or "").strip()
+    if q_hint:
+        return (
+            f"I analyzed `{q_hint}` locally across memory, cached knowledge, WordNet, and symbolic rules "
+            "without finding grounded evidence yet. Paste relevant text, attach a file with `@filename`, "
+            "or ask with explicit concepts (e.g. `pros of ...`, `why does ...`, `A vs B`) so I can reason through it directly."
+        )
     return (
-        "I am not sure how to handle that yet. "
-        "Try asking a factoid question, checking weather in a city, asking the local time/date, or telling me your name."
+        "I checked local memory, cached sections, WordNet, and symbolic rules without finding enough grounded evidence yet. "
+        "Share a bit more context or paste/attach source text and I'll reason through it step by step."
     )
 
 

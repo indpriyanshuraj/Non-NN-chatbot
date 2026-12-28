@@ -892,6 +892,105 @@ class PipelineEngine:
 
             break
 
+        # 8. Deep reasoning fallback (replaces canned "not sure how to handle that" wall).
+        # Fires when verification failed on non-safety/non-empty turns that are either
+        # unknown/ambiguous OR carry an explicit reasoning cue (causal/counterfactual/decision/
+        # relation/quantitative/problem_solving) — never overrides honest safety/factoid abstentions!
+        from assistant.pipeline.reasoning import classify_reasoning_mode as _classify_rm
+
+        _rm_mode = _classify_rm(norm.raw) if (not verification.passed and norm.word_count >= 2) else "general_synthesis"
+        if (
+            not verification.passed
+            and frame.intent not in {"abstain_honest", "empty", "too_long", "unsupported_language", "ambiguous", "contradictory_constraints"}
+            and (
+                routing.question_class in {"unknown", "ambiguous"}
+                or _rm_mode != "general_synthesis"
+            )
+            and not reused_case
+            and norm.word_count >= 2
+        ):
+            from assistant.pipeline.reasoning import deep_reason
+
+            t_r = time.perf_counter()
+            reason_res = await deep_reason(
+                norm.raw,
+                session=session,
+                session_store=self.session_store,
+                cache=self.cache,
+                discourse=discourse,
+                sources=effective_sources,
+            )
+            await emit(
+                TraceEvent(
+                    stage="execute",
+                    decision="deep_reasoning",
+                    score=reason_res.confidence,
+                    evidence={
+                        "mode": reason_res.mode,
+                        "concepts": reason_res.concepts,
+                        "sub_goals": reason_res.sub_goals,
+                        "evidence_sources": reason_res.evidence_sources,
+                        "rules_fired": reason_res.rules_fired,
+                        "derived_count": len(reason_res.derived_facts),
+                        "grounded": reason_res.grounded,
+                    },
+                    elapsed_ms=(time.perf_counter() - t_r) * 1000.0,
+                )
+            )
+            final_answer = reason_res.answer
+            citations = list(reason_res.citations) or citations
+            total_ms = (time.perf_counter() - total_start) * 1000.0
+            if routing.question_class in {"unknown", "ambiguous"} and not reason_res.grounded:
+                effective_route = routing.question_class
+            elif routing.question_class == "comparison":
+                effective_route = "comparison"
+            else:
+                effective_route = "reasoning"
+            sugs = build_suggestions(
+                question=norm.raw,
+                answer=final_answer,
+                route_class=effective_route,
+                citations=citations,
+            )
+            if not norm.is_empty:
+                session.last_intent = f"reasoning:{reason_res.mode}"
+                session.discourse = self.session_store.get_discourse(request.session_id).to_dict()
+                self.session_store.append_turn(
+                    session, "user", request.text.strip() or norm.raw.strip(), f"reasoning:{reason_res.mode}", lang.language
+                )
+                self.session_store.append_turn(
+                    session, "assistant", final_answer, effective_route, "en"
+                )
+            if consume_turn_scope:
+                self.session_store.decay_turn_memories(request.session_id)
+            latest_disc = self.session_store.get_discourse(request.session_id)
+            turn_id = session.turns[-1].turn_id if session.turns else ""
+            updated_disc = update_discourse_after_turn(
+                latest_disc,
+                ir=ir,
+                session=session,
+                final_answer=final_answer,
+                citations=citations,
+                suggestions=sugs,
+                route_class=effective_route,
+                primary_kind=f"reasoning_{reason_res.mode}",
+                turn_id=turn_id,
+            )
+            self.session_store.save_discourse(request.session_id, updated_disc)
+            return AnswerResponse(
+                answer=final_answer,
+                trace=trace,
+                citations=citations,
+                confidence=reason_res.confidence,
+                language=lang,
+                session_id=request.session_id,
+                elapsed_ms=total_ms,
+                route_class=effective_route,
+                thinking=build_thinking(trace),
+                model=model_profile.id,
+                suggestions=sugs,
+            )
+
         # 8. realise
         t0 = time.perf_counter()
         draft = realise(verification, lang, session)
