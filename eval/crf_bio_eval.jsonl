@@ -1,0 +1,12 @@
+{"tokens": ["write", "an", "email", "to", "alice@firm.org", "cc", "team@firm.org", "about", "quarterly", "plan"], "tags": ["O", "O", "O", "O", "B-RECIP", "O", "B-CC", "O", "B-TOPIC", "I-TOPIC"]}
+{"tokens": ["draft", "mail", "to", "Sofia", "bcc", "sec@firm.org", "about", "server", "outage", "tone", "urgent"], "tags": ["O", "O", "O", "B-RECIP", "O", "B-BCC", "O", "B-TOPIC", "I-TOPIC", "O", "B-TONE"]}
+{"tokens": ["send", "sms", "to", "Mateo", "about", "flight", "delay", "on", "Thursday"], "tags": ["O", "O", "O", "B-RECIP", "O", "B-TOPIC", "I-TOPIC", "O", "B-DATE"]}
+{"tokens": ["email", "to", "kiran@edu.in", ",", "pooja@edu.in", "cc", "dean@edu.in", "about", "lab", "schedule"], "tags": ["O", "O", "B-RECIP", "O", "B-RECIP", "O", "B-CC", "O", "B-TOPIC", "I-TOPIC"]}
+{"tokens": ["compare", "Rust", "and", "Go"], "tags": ["O", "B-ENTITY", "O", "B-ENTITY"]}
+{"tokens": ["write", "formal", "letter", "to", "Director", "about", "fee", "waiver", "tone", "polite"], "tags": ["O", "B-TONE", "O", "O", "B-RECIP", "O", "B-TOPIC", "I-TOPIC", "O", "B-TONE"]}
+{"tokens": ["add", "ops@site.io", "in", "cc"], "tags": ["O", "B-CC", "O", "O"]}
+{"tokens": ["put", "ceo@site.io", "in", "bcc"], "tags": ["O", "B-BCC", "O", "O"]}
+{"tokens": ["who", "created", "Linux", "?"], "tags": ["O", "O", "B-ENTITY", "O"]}
+{"tokens": ["pros", "of", "Solar", "Power"], "tags": ["O", "O", "B-ENTITY", "I-ENTITY"]}
+{"tokens": ["message", "to", "Dad", "about", "groceries", "tonight", "tone", "friendly"], "tags": ["O", "O", "B-RECIP", "O", "B-TOPIC", "B-DATE", "O", "B-TONE"]}
+{"tokens": ["to", ":", "neha@x.com", "cc", ":", "bob@x.com", "subject", ":", "Launch", "Checklist"], "tags": ["O", "O", "B-RECIP", "O", "O", "B-CC", "O", "O", "B-TOPIC", "I-TOPIC"]}

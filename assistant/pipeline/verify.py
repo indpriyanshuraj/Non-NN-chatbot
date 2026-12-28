@@ -21,6 +21,7 @@ class VerificationResult:
     all_results: tuple[TaskResult, ...] = ()
     answer_status: str = "unverified"  # verified | derived | unverified
     claim_checks: tuple[dict[str, object], ...] = ()
+    psl_score: float | None = None
 
 
 def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> VerificationResult:
@@ -227,6 +228,22 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
     else:
         reasons.append("local_handler_verified")
 
+    psl_score: float | None = None
+    if kind in {"factoid_wiki", "factoid_wikidata", "file_qa", "file_compare"}:
+        from assistant.pipeline.psl_verify import verify_claim_psl
+
+        has_contra = any(c.get("contradictions") for c in claim_checks)
+        is_stale = bool(primary.value.get("stale"))
+        psl = verify_claim_psl(
+            passage_support=max(0.0, min(1.0, float(primary.confidence))),
+            source_freshness=0.45 if is_stale else 0.95,
+            contradiction=0.9 if has_contra else 0.0,
+            multi_source_agree=0.8 if len(primary.citations) >= 2 else 0.0,
+            is_derived=(answer_status == "derived"),
+        )
+        psl_score = psl.claim_score
+        reasons.append(f"psl_score:{psl.claim_score:.2f}")
+
     return VerificationResult(
         passed=True,
         confidence=primary.confidence,
@@ -235,4 +252,5 @@ def verify(results: list[TaskResult], *, min_confidence: float = 0.4) -> Verific
         all_results=tuple(results),
         answer_status=answer_status,
         claim_checks=tuple(claim_checks),
+        psl_score=psl_score,
     )
