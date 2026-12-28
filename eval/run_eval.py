@@ -174,29 +174,39 @@ class _FixtureWikipedia:
         return None
 
     async def search(self, query: str, *, limit: int = 5) -> list[dict[str, Any]]:
-        import re as _re
+        from assistant.pipeline.ir_v2 import score_and_rank_rows
         from assistant.types import Citation
 
-        toks = {t.casefold() for t in _re.findall(r"[a-z0-9]{3,}", query)}
-        scored: list[tuple[int, str, dict[str, str]]] = []
-        for title, item in self._data.items():
-            hay = f"{title} {item.get('extract', '')}".casefold()
-            overlap = sum(1 for t in toks if t in hay)
-            if overlap > 0:
-                scored.append((overlap, title, item))
-        scored.sort(key=lambda pair: pair[0], reverse=True)
+        cand_rows = [
+            {
+                "title": title,
+                "heading": "",
+                "body": str(item.get("extract") or ""),
+                "url": str(item.get("url") or ""),
+            }
+            for title, item in self._data.items()
+        ]
+        ranked = score_and_rank_rows(query, cand_rows, doc_id_fn=lambda r: str(r["title"]))
         out: list[dict[str, Any]] = []
-        for _, title, item in scored[:limit]:
-            extract = str(item.get("extract") or "")
-            url = str(item.get("url") or "")
+        for sd in ranked[:limit]:
+            # Require at least weak lexical or char-ngram relevance (reject pure noise).
+            if sd.bm25f < 0.35 and sd.char_cos < 0.14:
+                continue
+            extract = str(sd.row.get("body") or "")
+            url = str(sd.row.get("url") or "")
             out.append(
                 {
-                    "title": title,
+                    "title": sd.row["title"],
                     "snippet": extract[:220],
                     "url": url,
                     "stale": False,
                     "from_cache": True,
-                    "citation": Citation(source="wikipedia_search", title=title, url=url, snippet=extract[:220]),
+                    "citation": Citation(
+                        source="wikipedia_search",
+                        title=sd.row["title"],
+                        url=url,
+                        snippet=extract[:220],
+                    ),
                 }
             )
         return out

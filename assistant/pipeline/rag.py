@@ -164,7 +164,7 @@ def _rerank_rows_rrf(
         for r in sorted(rows, key=_exact_score, reverse=True)
     ]
 
-    # 3. Expanded alias / WordNet lexical overlap order
+    # 3. Expanded alias / WordNet lexical overlap order (now backed by 24k WordNet synset graph!)
     exp_terms = set(_content_set(query))
     for a in aliases[:10]:
         exp_terms.update(_content_set(a))
@@ -172,8 +172,8 @@ def _rerank_rows_rrf(
         from assistant.nlp.wordnet_lite import lookup_senses
 
         for t in list(_content_set(topic))[:3]:
-            for s in lookup_senses(t)[:1]:
-                for syn in s.synonyms[:4]:
+            for s in lookup_senses(t)[:2]:
+                for syn in s.synonyms[:5]:
                     exp_terms.update(_content_set(syn))
                 for hyp in s.hypernyms[:3]:
                     exp_terms.update(_content_set(hyp))
@@ -190,6 +190,22 @@ def _rerank_rows_rrf(
     ]
 
     ranked_lists = [bm25_order, exact_order, lex_order]
+
+    # 3b. Tier 1 Classical IR v2: BM25F + char 3-5 gram TF-IDF + RM3 Pseudo-Relevance Feedback.
+    try:
+        from assistant.pipeline.ir_v2 import score_and_rank_rows
+
+        ir2_ranked = score_and_rank_rows(
+            f"{topic} {query}",
+            rows,
+            doc_id_fn=lambda r: f"{r['title']}#{r['section_idx']}",
+        )
+        if ir2_ranked:
+            ranked_lists.append([sd.doc_id for sd in sorted(ir2_ranked, key=lambda x: (-x.bm25f, x.doc_id))])
+            ranked_lists.append([sd.doc_id for sd in sorted(ir2_ranked, key=lambda x: (-x.char_cos, x.doc_id))])
+            ranked_lists.append([sd.doc_id for sd in sorted(ir2_ranked, key=lambda x: (-x.rm3, x.doc_id))])
+    except Exception:
+        pass
 
     # 4. Sparse PPMI+SVD semantic vector similarity (when artifacts are loaded)
     if vectors is None:
@@ -411,9 +427,18 @@ async def retrieve_aspect_answer(
     if not rows:
         rows = cache.search_article_sections(expanded_query, limit=6)
         if rows:
-            # Keep only rows whose title or body actually mentions the topic.
+            # Keep only rows whose title or body actually mentions the topic (or strong char-ngram match for typos).
             topic_l = topic.casefold()
-            rows = [r for r in rows if topic_l in r["title"].casefold() or topic_l in r["body"].casefold()]
+            filtered = [r for r in rows if topic_l in r["title"].casefold() or topic_l in r["body"].casefold()]
+            if not filtered:
+                try:
+                    from assistant.pipeline.ir_v2 import compute_char_ngram_scores
+
+                    c_scores = compute_char_ngram_scores(topic, rows)
+                    filtered = [r for r, cs in zip(rows, c_scores) if cs >= 0.25]
+                except Exception:
+                    filtered = []
+            rows = filtered
             src_tag = "article_sections_cross_bm25"
 
     if not rows:

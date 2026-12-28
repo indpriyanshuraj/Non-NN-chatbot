@@ -6,11 +6,57 @@ and dictionary sense glosses with Lesk disambiguation weighted by IDF-like overl
 
 from __future__ import annotations
 
+import gzip
+import json
 import math
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 
 from assistant.nlp.stemmer import stemmed_tokens
+
+_GRAPH_PATH = Path(__file__).resolve().parent.parent.parent / "data" / "lexicon" / "wordnet_graph.json.gz"
+_GRAPH_CACHE: dict[str, tuple[WordSense, ...]] | None = None
+
+
+def _load_graph() -> dict[str, tuple[WordSense, ...]]:
+    """Lazy-load 24k-word offline WordNet 3.0 synonym/gloss graph (zero idle RAM cost)."""
+    global _GRAPH_CACHE
+    if _GRAPH_CACHE is not None:
+        return _GRAPH_CACHE
+    parsed: dict[str, tuple[WordSense, ...]] = {}
+    if _GRAPH_PATH.is_file():
+        try:
+            with gzip.open(_GRAPH_PATH, "rb") as f:
+                raw = json.loads(f.read().decode("utf-8"))
+            if isinstance(raw, dict):
+                for word, items in raw.items():
+                    if not isinstance(items, list):
+                        continue
+                    senses: list[WordSense] = []
+                    for idx, it in enumerate(items, start=1):
+                        if not isinstance(it, list) or len(it) < 3:
+                            continue
+                        pos = str(it[0])
+                        gloss = str(it[1])
+                        syns = tuple(str(s) for s in (it[2] or []))
+                        senses.append(WordSense(f"{word}.{pos[:1]}.{idx}", pos, gloss, syns, ()))
+                    if senses:
+                        parsed[str(word)] = tuple(senses)
+        except OSError:
+            pass
+    _GRAPH_CACHE = parsed
+    return _GRAPH_CACHE
+
+
+def wordnet_stats() -> dict[str, int]:
+    g = _load_graph()
+    return {
+        "curated_words": len(_LEXICON),
+        "graph_words": len(g),
+        "graph_senses": sum(len(v) for v in g.values()),
+        "graph_synonym_edges": sum(len(s.synonyms) for v in g.values() for s in v),
+    }
 
 _STOP = frozenset(
     {
@@ -136,13 +182,22 @@ for _a, _b in _ANTONYM_PAIRS:
 
 
 def lookup_senses(word: str) -> tuple[WordSense, ...]:
-    return _LEXICON.get(word.casefold().strip(), ())
+    low = word.casefold().strip()
+    if not low:
+        return ()
+    if low in _LEXICON:
+        return _LEXICON[low]
+    return _load_graph().get(low, ())
 
 
 def synonyms_for(word: str) -> set[str]:
     low = word.casefold().strip()
+    if not low:
+        return set()
     out: set[str] = set()
     for sense in _LEXICON.get(low, ()):
+        out.update(sense.synonyms)
+    for sense in _load_graph().get(low, ()):
         out.update(sense.synonyms)
     return out
 

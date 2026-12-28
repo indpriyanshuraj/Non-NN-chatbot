@@ -462,23 +462,25 @@ def _collect_local_evidence(
             snippets.append((f"discourse:{discourse.active_topic.topic}", art_txt[:600]))
             sources_used.append("discourse_context")
 
-    # 6. WordNet-lite lexical taxonomy / definition hints (always offline!).
-    for c in concepts[:4]:
-        senses = lookup_senses(c.casefold())
-        if senses:
-            s0 = senses[0]
-            ants = sorted(antonyms_for(c.casefold()))
-            parts = [f"**{c}**: {s0.gloss}"]
-            if s0.hypernyms:
-                parts.append(f"broader category: {', '.join(s0.hypernyms[:3])}")
-            if s0.synonyms:
-                parts.append(f"related: {', '.join(s0.synonyms[:3])}")
-            if ants:
-                parts.append(f"opposite: {', '.join(ants[:2])}")
-            wn_notes.append("; ".join(parts))
-            snippets.append(("wordnet_lite", f"{c} is a {s0.hypernyms[0]}." if s0.hypernyms else s0.gloss))
-    if wn_notes:
-        sources_used.append("wordnet_lite")
+    # 6. WordNet-lite lexical taxonomy / definition hints (always offline; skip raw code snippets!).
+    is_code_like = bool(re.search(r"__\w+__|\)\.\w+\(|\(\s*['\"]", query))
+    if not is_code_like:
+        for c in concepts[:4]:
+            senses = lookup_senses(c.casefold())
+            if senses:
+                s0 = senses[0]
+                ants = sorted(antonyms_for(c.casefold()))
+                parts = [f"**{c}**: {s0.gloss}"]
+                if s0.hypernyms:
+                    parts.append(f"broader category: {', '.join(s0.hypernyms[:3])}")
+                if s0.synonyms:
+                    parts.append(f"related: {', '.join(s0.synonyms[:3])}")
+                if ants:
+                    parts.append(f"opposite: {', '.join(ants[:2])}")
+                wn_notes.append("; ".join(parts))
+                snippets.append(("wordnet_lite", f"{c} is a {s0.hypernyms[0]}." if s0.hypernyms else s0.gloss))
+        if wn_notes:
+            sources_used.append("wordnet_lite")
 
     return snippets, citations[:6], list(dict.fromkeys(sources_used)), wn_notes
 
@@ -748,7 +750,7 @@ async def deep_reason(
 
     if wn_notes:
         sections.append("**Concept definitions & taxonomy (WordNet):**\n" + "\n".join(f"- {w}" for w in wn_notes))
-        if answer_status == "unverified":
+        if answer_status == "unverified" and mode != "decision":
             answer_status = "derived"
 
     if derived_lines:

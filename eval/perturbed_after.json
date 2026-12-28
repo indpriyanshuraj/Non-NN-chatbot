@@ -1,0 +1,81 @@
+{
+  "rows_evaluated": 82,
+  "by_mode": {
+    "clean": {
+      "route_acc": 0.9878,
+      "fact_em": 0.6111,
+      "hit_at_1": 0.7736,
+      "counts": {
+        "route_ok": 81,
+        "route_n": 82,
+        "em_ok": 44,
+        "em_n": 72,
+        "hit_ok": 41,
+        "hit_n": 53
+      }
+    },
+    "filler_wrap": {
+      "route_acc": 0.9512,
+      "fact_em": 0.5417,
+      "hit_at_1": 0.7736,
+      "counts": {
+        "route_ok": 78,
+        "route_n": 82,
+        "em_ok": 39,
+        "em_n": 72,
+        "hit_ok": 41,
+        "hit_n": 53
+      }
+    },
+    "synonym_swap": {
+      "route_acc": 0.939,
+      "fact_em": 0.5556,
+      "hit_at_1": 0.7736,
+      "counts": {
+        "route_ok": 77,
+        "route_n": 82,
+        "em_ok": 40,
+        "em_n": 72,
+        "hit_ok": 41,
+        "hit_n": 53
+      }
+    },
+    "typo_noise": {
+      "route_acc": 0.9146,
+      "fact_em": 0.4583,
+      "hit_at_1": 0.5094,
+      "counts": {
+        "route_ok": 75,
+        "route_n": 82,
+        "em_ok": 33,
+        "em_n": 72,
+        "hit_ok": 27,
+        "hit_n": 53
+      }
+    },
+    "punct_case_drop": {
+      "route_acc": 0.9878,
+      "fact_em": 0.6111,
+      "hit_at_1": 0.7736,
+      "counts": {
+        "route_ok": 81,
+        "route_n": 82,
+        "em_ok": 44,
+        "em_n": 72,
+        "hit_ok": 41,
+        "hit_n": 53
+      }
+    }
+  },
+  "summary": {
+    "clean_route_acc": 0.9878,
+    "avg_perturbed_route_acc": 0.9482,
+    "route_gap": 0.0396,
+    "clean_fact_em": 0.6111,
+    "avg_perturbed_fact_em": 0.5417,
+    "fact_em_gap": 0.0694,
+    "clean_hit_at_1": 0.7736,
+    "avg_perturbed_hit_at_1": 0.7075,
+    "hit_at_1_gap": 0.0661
+  }
+}

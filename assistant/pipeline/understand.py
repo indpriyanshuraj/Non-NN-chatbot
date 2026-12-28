@@ -190,10 +190,13 @@ _COMPUTE_RE = re.compile(
     r"\d+\s*!\s*$|\d+\s*\^\s*\d+|-?\d+,\s*-?\d+,\s*-?\d+,\s*\?)",
     re.IGNORECASE,
 )
-_DEFINE_RE = re.compile(r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+)\b", re.IGNORECASE)
+_DEFINE_RE = re.compile(
+    r"\b(?:what does .+ mean|define\s+\w+|definition of\s+\w+|meaning of\s+\w+)\b",
+    re.IGNORECASE,
+)
 _WEATHER_RE = re.compile(r"\b(?:weather|wheater|weater|wether|forecast|temperature|rain|umbrella)\b", re.IGNORECASE)
 _PLACE_RE = re.compile(r"\b(?:how far|distance|directions|route to|near me)\b", re.IGNORECASE)
-_COMPARE_RE = re.compile(r"\b(?:vs\.?|versus|compare|difference(?:s)?)\b", re.IGNORECASE)
+_COMPARE_RE = re.compile(r"\b(?:vs\.?|versus|compare|contrast|difference(?:s)?)\b", re.IGNORECASE)
 _NEWS_RE = re.compile(
     r"\b(?:latest |top |recent |some )?(?:news|headlines?|top stories)\b|\blatest\s+new\b|\bwhat(?:\'?s| is) happening in the world\b",
     re.IGNORECASE,
@@ -243,7 +246,7 @@ _SUGGEST_RE = re.compile(
     re.IGNORECASE,
 )
 _FACTOID_RE = re.compile(
-    r"\b(?:who|what|when|where|which|capital of|population of|invented|discovered|"
+    r"\b(?:who|what|when|where|which|(?:main\s+)?capital(?:\s+city)?\s+of|population of|invented|discovered|"
     r"explain|describe|go deep on|tell (?:me )?about|tell (?:me )?more about|want to know about|teach me about|find (?:out )?about|"
     r"created|wrote|painted|chemical symbol|atomic number|most abundant|"
     r"tallest|largest|speed of light|tell me about|founded|designed|developed|"
@@ -262,7 +265,7 @@ _PRAGMATIC_DISPROPORTION_RE = re.compile(
 )
 
 _WIKIDATA_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bcapital of\s+(?:the\s+)?(.+?)[?.!]*$", re.IGNORECASE), "capital"),
+    (re.compile(r"\b(?:main\s+)?capital(?:\s+city)?\s+of\s+(?:the\s+)?(.+?)[?.!]*$", re.IGNORECASE), "capital"),
     (re.compile(r"\bpopulation of\s+(?:the\s+)?(.+?)(?:\s+today)?[?.!]*$", re.IGNORECASE), "population"),
     (re.compile(r"\bchemical symbol for\s+(.+?)[?.!]*$", re.IGNORECASE), "chemical_symbol"),
     (re.compile(r"\batomic number of\s+(.+?)[?.!]*$", re.IGNORECASE), "atomic_number"),
@@ -285,9 +288,38 @@ _WEATHER_PLACE_RE = re.compile(
 )
 
 _DEFINE_TERM_RE = re.compile(
-    r"(?:what does\s+(?:the word\s+)?([A-Za-z\-]+)\s+mean|define\s+([A-Za-z\-]+)|definition of\s+([A-Za-z\-]+))",
+    r"(?:what does\s+(?:the word\s+)?([A-Za-z\-]+)\s+mean|define\s+([A-Za-z\-]+)|(?:definition|meaning)\s+of\s+(?:the word\s+)?([A-Za-z\-]+))",
     re.IGNORECASE,
 )
+
+_LEAD_WRAPPER_RE = re.compile(
+    r"^(?:(?:hey|hi|hello|excuse me|quick question|sorry|btw|well)[,\s—\-:]+|"
+    r"(?:i\s+was\s+wondering|just\s+wondering|could\s+you|can\s+you|would\s+you|will\s+you|please)[,\s—\-]+|"
+    r"(?:help\s+me\s+(?:check|find|get|understand)|tell\s+me|show\s+me|check|share|give\s+me\s+(?:info(?:rmation)?|details)\s+(?:on|about))[,\s]+)+",
+    re.IGNORECASE,
+)
+_TAIL_WRAPPER_RE = re.compile(
+    r"(?:[,\s]+(?:if\s+possible|if\s+you\s+(?:can|could)|please|thanks|thank\s+you|right\s+now|for\s+me|asap))+[?.!]*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_conversational_wrappers(text: str) -> str:
+    """Trim generic polite lead-ins and trailing filler without discarding core question content."""
+    s = text.strip()
+    if len(s.split()) <= 3:
+        return s
+    # Keep greeting-only / identity / smalltalk messages intact.
+    if re.match(r"^(?:hi|hello|hey|thanks?|thank you|good\s+(?:morning|afternoon|evening|night))[.!?\s]*$", s, re.IGNORECASE):
+        return s
+    # Preserve explicit "tell me more about" / "tell me about" / "tell me N joke" lead-ins!
+    out = _TAIL_WRAPPER_RE.sub("", s).strip(" ,")
+    if re.match(r"^(?:hey|hi|hello|quick question|excuse me|i\s+was\s+wondering|could\s+you|can\s+you|would\s+you|please)\b", out, re.IGNORECASE):
+        cand = _LEAD_WRAPPER_RE.sub("", out).strip(" ,—-:")
+        if cand and len(cand.split()) >= 2:
+            # Don't strip "what is"/"who is" — those stay at front of cand.
+            out = cand
+    return out or s
 _ROUTE_BETWEEN_RE = re.compile(
     r"(?:how far is\s+(.+?)\s+from\s+(.+?)|distance\s+(?:between|from)\s+(.+?)\s+(?:and|to)\s+(.+?)|route to\s+(.+?)\s+from\s+(.+?))[?.!]*$",
     re.IGNORECASE,
@@ -393,6 +425,18 @@ def understand(
         base_constraint["coref_antecedent"] = coref.antecedent
         base_constraint["coref_pronoun"] = coref.pronoun or ""
         base_constraint["coref_resolved"] = coref.resolved_text
+
+    # Tier 1 paraphrase robustness: strip generic polite lead-ins & trailing filler
+    # (e.g. "Hey, could you please tell me ... if possible?") on matching/slot view only!
+    if not coref.antecedent:
+        unwrapped = _strip_conversational_wrappers(target_text)
+        if unwrapped != target_text:
+            target_text = unwrapped
+            text_for_match = unwrapped.casefold()
+            if lang.language == "en" and norm.spell_changes:
+                # Re-apply already computed spell changes on the unwrapped view.
+                for orig_w, fix_w in norm.spell_changes:
+                    text_for_match = re.sub(rf"\b{re.escape(orig_w.casefold())}\b", fix_w.casefold(), text_for_match)
 
     # High-precision deterministic guards first (match repair on raw before spell correction).
     if _REPAIR_RE.search(working_raw.casefold()):
@@ -708,7 +752,7 @@ def understand(
         return SemanticFrame(intent="definition", target=target_text, constraint=dslots, confidence=0.84)
     if _COMPARE_RE.search(working_raw):
         pair = extract_comparison_pair(target_text)
-        if pair or re.search(r"\b(?:vs\.?|versus|compare)\b", working_raw, re.IGNORECASE):
+        if pair or re.search(r"\b(?:vs\.?|versus|compare|contrast)\b", working_raw, re.IGNORECASE):
             if pair:
                 base_constraint["comparison_pair"] = list(pair)
             return SemanticFrame(

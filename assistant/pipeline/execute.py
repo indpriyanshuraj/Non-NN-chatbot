@@ -130,7 +130,7 @@ _QUESTION_VERBS = frozenset(
 
 
 def _is_relevant_wiki_hit(subject: str, raw_query: str, title: str, extract_or_snippet: str) -> bool:
-    """Reject irrelevant Wikipedia hits while allowing natural paraphrased questions."""
+    """Reject irrelevant Wikipedia hits while tolerating paraphrases, synonyms, and typos."""
     subj_terms = _content_terms(subject)
     core_terms = subj_terms - _QUESTION_VERBS
     if len(core_terms) >= 2:
@@ -142,7 +142,24 @@ def _is_relevant_wiki_hit(subject: str, raw_query: str, title: str, extract_or_s
     if subj_terms:
         hits_in_title = sum(1 for t in subj_terms if t in title_low)
         hits_in_hay = sum(1 for t in subj_terms if t in haystack)
+        # WordNet synonym tolerance for paraphrased predicates/nouns.
+        if hits_in_hay / len(subj_terms) < 0.5:
+            from assistant.nlp.wordnet_lite import expand_query_terms
+
+            exp_hay_hits = sum(
+                1 for t in subj_terms
+                if t in haystack or any(s in haystack for s in expand_query_terms({t}) if len(s) >= 4)
+            )
+            if exp_hay_hits / len(subj_terms) >= 0.5:
+                return True
+        # Char 3-5 gram typo tolerance strictly against the title (e.g. "Einstien" -> "Einstein").
         if hits_in_title == 0:
+            from assistant.pipeline.ir_v2 import char_ngrams, _cosine_counter
+
+            q_ng = {k: float(v) for k, v in char_ngrams(subject).items()}
+            t_ng = {k: float(v) for k, v in char_ngrams(title).items()}
+            if _cosine_counter(q_ng, t_ng) >= 0.36:
+                return True
             if len(subj_terms) <= 2 and hits_in_hay < len(subj_terms):
                 return False
             if len(subj_terms) >= 3 and hits_in_hay < 2:
@@ -450,15 +467,24 @@ async def _execute_factoid(
             had_source_error = True
             last_error = str(exc)
             hits = []
-        subj_terms = _content_terms(subject)
-        hits.sort(
-            key=lambda h: (
-                h["title"].casefold() == subject.casefold(),
-                sum(1 for t in subj_terms if t in h["title"].casefold()) / max(1, len(subj_terms)),
-                -len(h["title"]),
-            ),
-            reverse=True,
-        )
+        # Tier 1 IR v2 ranking over returned search hits (exact match + BM25F + char n-grams + RM3).
+        if len(hits) > 1:
+            try:
+                from assistant.pipeline.ir_v2 import score_and_rank_rows
+
+                ranked_h = score_and_rank_rows(
+                    f"{subject} {raw_query}".strip(),
+                    [{"title": h["title"], "heading": "", "body": h.get("snippet", ""), "_orig": h} for h in hits],
+                    doc_id_fn=lambda r: str(r["title"]),
+                )
+                subj_l = subject.casefold()
+                ranked_h.sort(
+                    key=lambda sd: (1 if sd.row["title"].casefold() == subj_l else 0, sd.combined),
+                    reverse=True,
+                )
+                hits = [sd.row["_orig"] for sd in ranked_h]
+            except Exception:
+                pass
         for hit in hits:
             if not _is_relevant_wiki_hit(subject, raw_query, hit["title"], hit["snippet"]):
                 continue

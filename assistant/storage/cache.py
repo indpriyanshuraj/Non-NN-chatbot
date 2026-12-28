@@ -579,12 +579,65 @@ class CacheStore:
             ORDER BY rank ASC
             LIMIT ?
             """,
-            (fts_query, limit),
+            (fts_query, max(limit * 3, 12)),
         ).fetchall()
-        return [
+        cand = [
             {"title": r["title"], "body": r["body"], "bm25": float(r["rank"])}
             for r in rows
         ]
+        # Tier 1 fallback: OR query ONLY over informative content tokens when strict AND misses.
+        if len(cand) < limit and len(safe_tokens) >= 2:
+            from assistant.pipeline.ir_v2 import _STOP as _IR_STOP
+
+            content_toks = [t for t in safe_tokens if len(t) >= 3 and t.casefold() not in _IR_STOP]
+            if len(content_toks) >= 2:
+                or_query = " OR ".join(f'"{tok}"' for tok in content_toks[:8])
+                or_rows = conn.execute(
+                    """
+                    SELECT title, body, bm25(articles_fts) AS rank
+                    FROM articles_fts
+                    WHERE articles_fts MATCH ?
+                    ORDER BY rank ASC
+                    LIMIT ?
+                    """,
+                    (or_query, max(limit * 3, 15)),
+                ).fetchall()
+                seen_titles = {c["title"] for c in cand}
+                min_hits = max(2, (len(content_toks) + 1) // 2)
+                for r in or_rows:
+                    if r["title"] in seen_titles:
+                        continue
+                    hay_l = f"{r['title']} {r['body']}".casefold()
+                    hit_n = sum(1 for t in content_toks if t.casefold() in hay_l)
+                    if hit_n >= min_hits:
+                        cand.append({"title": r["title"], "body": r["body"], "bm25": float(r["rank"])})
+                        seen_titles.add(r["title"])
+        # Tier 1 typo fallback: strict title char 3-5 gram similarity over up to 200 cached articles
+        # (never returns random noise for code/gibberish like `__import__('os')`).
+        if not cand and not re.search(r"[(){};=<>\[\]]", query):
+            from assistant.pipeline.ir_v2 import char_ngrams, _cosine_counter
+
+            all_rows = conn.execute(
+                "SELECT title, body FROM articles_fts LIMIT 200"
+            ).fetchall()
+            q_ng = {k: float(v) for k, v in char_ngrams(query).items()}
+            typo_hits: list[tuple[float, dict[str, Any]]] = []
+            for r in all_rows:
+                t_ng = {k: float(v) for k, v in char_ngrams(str(r["title"])).items()}
+                sim = _cosine_counter(q_ng, t_ng)
+                if sim >= 0.34:
+                    typo_hits.append((sim, {"title": r["title"], "body": r["body"], "bm25": 0.0}))
+            typo_hits.sort(key=lambda pair: -pair[0])
+            cand = [row for _, row in typo_hits[: max(limit * 2, 6)]]
+        if len(cand) > 1:
+            try:
+                from assistant.pipeline.ir_v2 import score_and_rank_rows
+
+                ranked = score_and_rank_rows(query, cand, doc_id_fn=lambda r: str(r["title"]))
+                return [sd.row for sd in ranked[:limit]]
+            except Exception:
+                pass
+        return cand[:limit]
 
     def log_feedback(
         self,
