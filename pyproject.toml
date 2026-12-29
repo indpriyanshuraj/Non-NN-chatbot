@@ -1,12 +1,13 @@
 [project]
 name = "non-nn-assistant"
-version = "0.1.0"
+version = "1.0.0"
 description = "Online-first classical-NLP assistant for Termux with a thin browser frontend"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "aiohttp>=3.9",
   "numpy>=1.26",
+  "scipy>=1.11",
   "sympy>=1.12",
   "langid>=1.1.6",
   "pyspellchecker>=0.9.1",

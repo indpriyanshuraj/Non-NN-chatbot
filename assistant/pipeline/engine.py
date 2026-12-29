@@ -1808,14 +1808,34 @@ class PipelineEngine:
             from assistant.pipeline.repair import apply_sticky_style
 
             final_answer = apply_sticky_style(final_answer, latest_disc.active_style)
+        # Guard against stale suggestion chips (Gemini review: never bleed previous turn's
+        # `active_topic` headings onto a brand-new entity like "Mahatma Gandhi"!).
+        _prev_topic = latest_disc.active_topic.topic.strip() if latest_disc.active_topic else ""
+        _cite_blob = " ".join(c.title for c in citations).casefold()
+        _topic_matches_turn = bool(
+            _prev_topic
+            and (
+                (_prev_topic.casefold() in _cite_blob)
+                or (_prev_topic.casefold() in norm.raw.casefold())
+                or (ir.resolved_topic and ir.resolved_topic.casefold() == _prev_topic.casefold())
+            )
+        )
         sugs = build_suggestions(
             question=norm.raw,
             answer=final_answer,
             route_class=effective_route,
             citations=citations,
-            available_headings=latest_disc.active_topic.available_headings if latest_disc.active_topic else None,
-            covered_sections=latest_disc.active_topic.covered_sections if latest_disc.active_topic else None,
-            topic=latest_disc.active_topic.topic if latest_disc.active_topic else "",
+            available_headings=(
+                latest_disc.active_topic.available_headings
+                if (_topic_matches_turn and latest_disc.active_topic)
+                else None
+            ),
+            covered_sections=(
+                latest_disc.active_topic.covered_sections
+                if (_topic_matches_turn and latest_disc.active_topic)
+                else None
+            ),
+            topic=_prev_topic if _topic_matches_turn else "",
         )
         # Re-read discourse so creative keys persisted during execute_plan are never clobbered.
         turn_id = session.turns[-1].turn_id if session.turns else ""

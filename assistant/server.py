@@ -515,8 +515,10 @@ class AssistantApp:
 
     async def handle_health(self, _request: web.Request) -> web.Response:
         cache_stats = self.cache.stats()
+        lex_dir = Path(__file__).resolve().parent.parent / "data" / "lexicon"
         payload = {
             "status": "ok",
+            "ready": True,
             "version": __version__,
             "uptime_seconds": round(time.monotonic() - self.started_at, 2),
             "rss_mb": read_rss_mb(),
@@ -531,6 +533,9 @@ class AssistantApp:
                 "ppm_model": load_language_layer().ppm_model is not None,
                 "kneser_ney": load_language_layer().kn_model is not None,
                 "word_vectors": load_language_layer().vectors is not None,
+                "dictionary_mini": (lex_dir / "dictionary_mini.json.gz").is_file(),
+                "pos_lexicon": (lex_dir / "pos_lexicon.json.gz").is_file(),
+                "wordnet_graph": (lex_dir / "wordnet_graph.json.gz").is_file(),
                 "models_disk_bytes": load_language_layer().disk_bytes,
             },
             "adapters": self.sources.status(),

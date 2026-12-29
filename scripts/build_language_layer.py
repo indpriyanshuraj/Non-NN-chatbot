@@ -177,7 +177,6 @@ def main(argv: list[str] | None = None) -> None:
 
     lines = args.corpus.read_text(encoding="utf-8").splitlines()
     train_lines, held_lines = _split_lines_heldout(lines, train_ratio=0.9)
-    train_text = "\n".join(train_lines)
     all_docs = train_lines + held_lines
 
     bench = (

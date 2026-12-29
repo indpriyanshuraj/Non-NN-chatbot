@@ -15,7 +15,7 @@ from assistant.nlp.intent_classifier import get_intent_classifier
 from assistant.nlp.slots import detect_contradictions, extract_comparison_pair, extract_slots, split_multi_questions
 from assistant.nlp.spelling import SymSpellCorrector
 from assistant.nlp.stemmer import stem_token, tokenize_for_language
-from assistant.nlp.textrank import summarize_text, textrank_summarize
+from assistant.nlp.textrank import summarize_text
 from assistant.pipeline.engine import PipelineEngine
 from assistant.pipeline.language import identify_language_and_script
 from assistant.sources.base import HttpSourceClient

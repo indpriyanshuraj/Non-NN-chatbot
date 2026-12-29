@@ -13,7 +13,7 @@ MIN_PORT = 1024  # Android blocks privileged ports under 1024 (build-plan §2)
 RECOMMENDED_PORT = 8080
 
 DEFAULT_USER_AGENT = (
-    "NonNNAssistant/0.1 (local-dev; contact@example.invalid) aiohttp"
+    "NonNNAssistant/1.0 (local-dev; contact@example.invalid) aiohttp"
 )
 
 

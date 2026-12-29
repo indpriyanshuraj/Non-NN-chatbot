@@ -3,25 +3,16 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from aiohttp import web
-from aiohttp.test_utils import AioHTTPTestCase, TestServer
+from aiohttp.test_utils import AioHTTPTestCase
 
 from assistant.config import Config
 from assistant.server import AssistantApp
-from assistant.sources.base import HttpSourceClient
-from assistant.sources.reference import FrankfurterClient
-from assistant.sources.registry import SourceRegistry
-from assistant.storage.cache import CacheStore
-from assistant.storage.session import SessionStore
 from assistant.tools.inference import FactTuple, SymbolicEngine, propagate_constraints
 from assistant.tools.maths import solve_maths, try_currency_parse, try_date_arithmetic
-from assistant.pipeline.engine import PipelineEngine
-from assistant.types import AnswerRequest, Attachment
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

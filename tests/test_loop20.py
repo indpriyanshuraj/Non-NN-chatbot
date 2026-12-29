@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,7 +13,7 @@ from assistant.nlp.length_control import compute_length_spec
 from assistant.nlp.numbers import normalize_word_numbers, parse_number_words
 from assistant.nlp.spelling import get_spell_corrector
 from assistant.nonfact.compositions import detect_composition_kind, parse_composition_spec
-from assistant.nonfact.creative import find_rhymes, generate_story
+from assistant.nonfact.creative import find_rhymes
 from assistant.nonfact.pragmatics import analyze_pragmatics
 from assistant.pipeline.engine import PipelineEngine
 from assistant.sources.registry import SourceRegistry

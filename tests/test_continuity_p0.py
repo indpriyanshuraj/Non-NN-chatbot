@@ -11,7 +11,7 @@ from pathlib import Path
 
 from assistant.config import Config
 from assistant.pipeline.engine import PipelineEngine
-from assistant.pipeline.source_detect import detect_aspect, detect_input_topology, parse_memory_ops
+from assistant.pipeline.source_detect import detect_aspect, detect_input_topology
 from assistant.storage.session import SessionStore
 from assistant.types import AnswerRequest, Attachment, Citation, DiscourseState, TopicFrame
 

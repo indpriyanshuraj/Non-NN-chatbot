@@ -10,7 +10,6 @@ from pathlib import Path
 from assistant.config import Config
 from assistant.pipeline.engine import PipelineEngine
 from assistant.pipeline.rag import (
-    match_aspect_headings,
     retrieve_aspect_answer,
     select_mmr_sentences,
     split_wikipedia_sections,
@@ -18,7 +17,7 @@ from assistant.pipeline.rag import (
 from assistant.pipeline.source_detect import detect_aspect
 from assistant.storage.cache import CacheStore, make_cache_key
 from assistant.storage.session import SessionStore
-from assistant.types import AnswerRequest, DiscourseState, TopicFrame
+from assistant.types import AnswerRequest, DiscourseState
 
 _RAIN_EXTRACT = """
 Rain is liquid water in the form of droplets that have condensed from atmospheric water vapor.

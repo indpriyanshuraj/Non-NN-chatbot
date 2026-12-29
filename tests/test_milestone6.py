@@ -10,7 +10,6 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
 
 from assistant.cli import main as cli_main
 from assistant.config import Config

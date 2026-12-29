@@ -11,7 +11,7 @@ from unittest.mock import patch
 from assistant.config import Config
 from assistant.pipeline.engine import PipelineEngine
 from assistant.storage.session import SessionStore
-from assistant.types import AnswerRequest, Attachment, Citation, DiscourseState, TaskResult, TopicFrame, TraceEvent
+from assistant.types import AnswerRequest, Citation, DiscourseState, TaskResult, TopicFrame, TraceEvent
 
 
 class _DummySources:

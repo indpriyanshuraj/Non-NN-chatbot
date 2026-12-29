@@ -744,7 +744,7 @@ def understand(
         return SemanticFrame(intent="computation", target=math_target, constraint=base_constraint, confidence=0.86)
     if _DEFINE_RE.search(text_for_match):
         dslots = dict(base_constraint)
-        dm = _DEFINE_TERM_RE.search(target_text)
+        dm = _DEFINE_TERM_RE.search(target_text) or _DEFINE_TERM_RE.search(text_for_match)
         if dm:
             term = next((g for g in dm.groups() if g), "")
             if term:
@@ -942,7 +942,7 @@ def understand(
         if pred_label == "pragmatic":
             base_constraint["pragmatic_cue"] = "classifier_effort_or_tone"
         elif pred_label == "definition":
-            dm_t = _DEFINE_TERM_RE.search(target_text)
+            dm_t = _DEFINE_TERM_RE.search(target_text) or _DEFINE_TERM_RE.search(text_for_match)
             if dm_t:
                 base_constraint["term"] = next((g for g in dm_t.groups() if g), "").strip(" ?!.,")
             elif crf_slots.entities:

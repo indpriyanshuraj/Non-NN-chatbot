@@ -74,6 +74,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="auto",
         help="Server reasoning profile (auto, creative-lm, maths-tutor, strict-verified, fast-classical, offline-only)",
     )
+    parser.add_argument("--doctor", action="store_true", help="Check runtime health, SQLite FTS5, packages, offline artifacts, and RAM")
     parser.add_argument("--cache-stats", action="store_true", help="Print SQLite cache/case-base stats and exit")
     parser.add_argument("--cache-purge", action="store_true", help="Purge strictly expired cache entries and exit")
     parser.add_argument("--cache-evict", action="store_true", help="Enforce hard byte cap via LRU eviction and exit")
@@ -270,6 +271,66 @@ async def _cli_chat(
         await app._on_cleanup(None)  # type: ignore[arg-type]
 
 
+def run_doctor(config: Config) -> dict[str, Any]:
+    """Verify runtime prerequisites, offline artifacts, SQLite FTS5, and process RAM."""
+    import importlib
+    import sys
+
+    from assistant import __version__
+    from assistant.server import read_rss_mb
+
+    repo_root = Path(__file__).resolve().parent.parent
+    required_pkgs = ("aiohttp", "numpy", "scipy", "sympy", "langid", "spellchecker", "cmudict")
+    pkg_status: dict[str, bool] = {}
+    for pkg in required_pkgs:
+        try:
+            importlib.import_module(pkg)
+            pkg_status[pkg] = True
+        except Exception:
+            pkg_status[pkg] = False
+
+    # Check SQLite FTS5 capability in-memory.
+    fts5_ok = False
+    try:
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE VIRTUAL TABLE t USING fts5(x)")
+        conn.close()
+        fts5_ok = True
+    except sqlite3.Error:
+        fts5_ok = False
+
+    artifacts = {
+        "ppm_model": repo_root / "data" / "models" / "ppm_model.json.gz",
+        "kneser_ney": repo_root / "data" / "models" / "kneser_ney.json.gz",
+        "ppmi_svd_optional": repo_root / "data" / "models" / "ppmi_svd.npz",
+        "dictionary_mini": repo_root / "data" / "lexicon" / "dictionary_mini.json.gz",
+        "pos_lexicon": repo_root / "data" / "lexicon" / "pos_lexicon.json.gz",
+        "wordnet_graph": repo_root / "data" / "lexicon" / "wordnet_graph.json.gz",
+    }
+    art_status = {
+        name: {"exists": p.is_file(), "bytes": p.stat().st_size if p.is_file() else 0}
+        for name, p in artifacts.items()
+    }
+    required_arts_ok = all(
+        art_status[k]["exists"]
+        for k in ("ppm_model", "kneser_ney", "dictionary_mini", "pos_lexicon", "wordnet_graph")
+    )
+    ok = fts5_ok and all(pkg_status.values()) and required_arts_ok
+    from assistant.uvloop_setup import uvloop_status
+
+    return {
+        "status": "ok" if ok else "degraded",
+        "version": __version__,
+        "python": sys.version.split()[0],
+        "sqlite_fts5": fts5_ok,
+        "packages": pkg_status,
+        "artifacts": art_status,
+        "event_loop": uvloop_status(),
+        "data_dir": str(config.data_dir),
+        "rss_mb": read_rss_mb(),
+    }
+
+
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     config = Config.from_env(
@@ -278,6 +339,10 @@ def main(argv: list[str] | None = None) -> None:
         data_dir=args.data_dir,
         web_dir=args.web_dir,
     )
+    if args.doctor:
+        report = run_doctor(config)
+        print(json.dumps(report, indent=2))
+        raise SystemExit(0 if report["status"] == "ok" else 1)
     if args.cache_stats or args.cache_purge or args.cache_evict or args.cache_refresh_dry or args.cache_renew:
         cache = CacheStore(config.cache_db_path, max_bytes=config.cache_max_bytes)
         cache.open()
