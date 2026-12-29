@@ -28,7 +28,7 @@
   },
   "devDependencies": {
     "@valibot/to-json-schema": "^1.8.0",
-    "@vite-pwa/assets-generator": "^1.0.4",
+    "@vite-pwa/assets-generator": "^2.0.0",
     "@vitest/coverage-v8": "^5.1.2",
     "@vituum/vite-plugin-posthtml": "^2.0.1",
     "comlink": "^4.4.2",
