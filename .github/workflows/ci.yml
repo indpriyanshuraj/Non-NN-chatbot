@@ -26,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install aiohttp numpy sympy langid mypy cryptography pillow pyspellchecker
+          pip install aiohttp numpy scipy sympy langid mypy cryptography pillow pyspellchecker cmudict
 
       - name: Byte-compile check
         run: python -m compileall -q assistant

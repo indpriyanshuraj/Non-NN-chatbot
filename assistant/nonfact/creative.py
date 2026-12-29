@@ -28,9 +28,11 @@ from assistant.nonfact.story_library import (
     pick_fresh_name,
 )
 
-_cmudict_pkg: Any | None
+_cmudict_pkg: Any = None
 try:
-    import cmudict as _cmudict_pkg
+    import cmudict as _cmudict_mod
+
+    _cmudict_pkg = _cmudict_mod
 except Exception:  # pragma: no cover
     _cmudict_pkg = None
 
